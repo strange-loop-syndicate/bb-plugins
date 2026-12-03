@@ -52,10 +52,12 @@ export class GoogleAuth {
     for (const [key, pending] of this.pending) {
       if (pending.expires <= Date.now()) this.pending.delete(key);
     }
+    let awaitingCompletion = 0;
     for (const [key, item] of this.staged) {
       if (item.expires <= Date.now()) this.staged.delete(key);
+      else if (item.account) awaitingCompletion++;
     }
-    if (this.pending.size + this.staged.size >= 32) throw new Error('Too many pending sign-ins. Try again in ten minutes.');
+    if (this.pending.size + awaitingCompletion >= 32) throw new Error('Too many pending sign-ins. Try again in ten minutes.');
     const state = randomBytes(32).toString('base64url');
     const verifier = randomBytes(48).toString('base64url');
     const receipt = randomBytes(32).toString('base64url');

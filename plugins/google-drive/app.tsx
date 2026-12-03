@@ -95,7 +95,7 @@ function GoogleAccounts() {
       </li>)}</ul>
     {status && !status.accounts.length && <p>No Google accounts connected.</p>}
     <label className="flex flex-wrap items-center gap-2">New account access
-      <select className={button} value={access} onChange={e => { setAccess(e.target.value as Access); setUrl(''); setSignIn(null); }}>
+      <select className={button} disabled={busy} value={access} onChange={e => { setAccess(e.target.value as Access); setUrl(''); setSignIn(null); }}>
         <option value="limited">Files created or opened with this app</option>
         <option value="full">Entire Drive, including existing files</option>
       </select>
