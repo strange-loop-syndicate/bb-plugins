@@ -32,7 +32,7 @@ async function tokens(params: Record<string, string>) {
 
 export class GoogleAuth {
   private pending = new Map<string, Pending>();
-  private staged = new Map<string, { account: Account; expires: number }>();
+  private staged = new Map<string, { account?: Account; expires: number }>();
   private settings: () => Promise<Config>;
   private accounts: Accounts;
   constructor(settings: () => Promise<Config>, accounts: Accounts) {
@@ -93,22 +93,17 @@ export class GoogleAuth {
     } });
   }
 
-  private awaiting(receipt: string) {
+  complete(receipt: string) {
     const item = this.staged.get(receipt);
-    if (item && item.expires > Date.now()) return item.account;
-    this.staged.delete(receipt);
-    return undefined;
-  }
-
-  preview(receipt: string) {
-    return this.awaiting(receipt)?.email ?? null;
-  }
-
-  confirm(receipt: string) {
-    const account = this.awaiting(receipt);
-    if (!account) throw new Error('No matching completed sign-in. Start again from Settings.');
-    this.accounts.save(account);
-    this.staged.delete(receipt);
+    if (!item || item.expires <= Date.now()) {
+      this.staged.delete(receipt);
+      return 'waiting';
+    }
+    if (!item.account) return 'already-connected';
+    this.accounts.save(item.account);
+    // Keep only an acknowledgement so a lost RPC response can be retried.
+    this.staged.set(receipt, { expires: item.expires });
+    return 'connected';
   }
 
   async authorize(selector?: string) {

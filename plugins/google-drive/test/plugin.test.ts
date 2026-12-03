@@ -56,19 +56,22 @@ test('settings OAuth, agent tools and disconnect work through BB entry points', 
   }
   async function connect() {
     const callback = await begin() + '&code=test';
+    assert.equal(await harness.callRpc('complete', { receipt }), false);
     assert.equal((await harness.fetchHttp('GET', callback)).status, 200);
     assert.equal((await harness.fetchHttp('GET', callback)).status, 400);
-    assert.equal(await harness.callRpc('preview', { receipt }), identity + '@example.test');
-    await assert.rejects(harness.callRpc('confirm', { receipt: 'wrong' }));
-    assert.ok(!String(await harness.callAgentTool('gdrive_accounts', {})).includes(identity + '@example.test'));
-    await harness.callRpc('confirm', { receipt });
-    await assert.rejects(harness.callRpc('confirm', { receipt }));
+    assert.equal(await harness.callRpc('complete', { receipt: 'wrong' }), false);
+    assert.equal(await harness.callRpc('complete', { receipt }), true);
+    assert.equal(await harness.callRpc('complete', { receipt }), true);
+    const status = await harness.callRpc('status') as { accounts: { id: string; access: string }[] };
+    assert.deepEqual(status.accounts.filter(a => a.id === identity).map(a => a.access), [access]);
   }
   assert.equal((await harness.fetchHttp('GET', await begin())).status, 400);
   assert.equal((await harness.fetchHttp('GET', '/oauth/callback?state=bad&code=x')).status, 400);
   declinedScope = true;
   assert.equal((await harness.fetchHttp('GET', await begin() + '&code=test')).status, 400);
   declinedScope = false;
+  await connect();
+  access = 'limited';
   await connect();
   identity = 'second';
   access = 'limited';

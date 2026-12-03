@@ -10,7 +10,7 @@
 2. Configure its OAuth consent screen. Add the intended Google users if the app is in testing.
 3. Create a **Web application** OAuth client. Save its client ID and secret in BB's Google Drive settings.
 4. Register the exact redirect URI shown in the plugin as an authorized redirect URI for the Google client. If BB has no public URL configured, enter your BB origin and refresh the settings. The browser must reach that address.
-5. Choose the access level, select **Connect account**, then **Continue to Google**. Return to the original settings tab and confirm the displayed email. Repeat for each account.
+5. Choose the access level, select **Connect account**, then **Continue to Google**. Keep the BB settings tab open during Google sign-in. The verified email and access level appear there automatically. Repeat for each account.
 
 **Try it in a new BB session.** Ask “List my connected Drive accounts,” then “Create a spreadsheet named Weekly budget using my work account.” Use the account email when several are connected.
 
@@ -53,6 +53,6 @@ Google documents the native requests for [Docs](https://developers.google.com/wo
 
 ## Storage and verification
 
-BB stores the OAuth client secret in a secret setting. The backend keeps refresh tokens in an atomically replaced, owner-only file in the plugin's private directory. Access tokens stay in memory. Google account IDs identify persisted connections across email changes. Short-lived, one-use state, PKCE and a separate settings-tab confirmation bind the sign-in flow.
+BB stores the OAuth client secret in a secret setting. The backend keeps refresh tokens in an atomically replaced, owner-only file in the plugin's private directory. Access tokens stay in memory. Google account IDs identify persisted connections across email changes. Short-lived, one-use state, PKCE and an automatic receipt check in the initiating settings tab bind the sign-in flow.
 
 Run `npm test` and `npm run typecheck`. The tests use BB's plugin SDK test host and simulated Google endpoints. For a live smoke test, connect two accounts you control, create a file of each type, update it, and read it back with the same account.
