@@ -9,8 +9,7 @@ const account = z.object({ id: z.string(), email: z.string(), access });
 export const rpcContract = defineRpcContract({
   status: { input: z.null(), output: z.object({ accounts: z.array(account), redirect: z.string(), ready: z.boolean() }) },
   connect: { input: z.object({ access }), output: z.object({ url: z.string(), receipt: z.string() }) },
-  preview: { input: z.object({ receipt: z.string() }), output: z.string().nullable() },
-  confirm: { input: z.object({ receipt: z.string() }), output: z.null() },
+  complete: { input: z.object({ receipt: z.string() }), output: z.boolean() },
   disconnect: { input: z.object({ id: z.string() }), output: z.null() },
 });
 
@@ -34,11 +33,10 @@ export default function plugin(bb: BbPluginApi) {
       return { accounts: accounts.list(), redirect, ready: Boolean(redirect && clientId && clientSecret) };
     },
     connect: ({ access }) => auth.begin(access),
-    preview: async ({ receipt }) => auth.preview(receipt),
-    confirm: async ({ receipt }) => {
-      auth.confirm(receipt);
-      bb.realtime.publish(channel, {});
-      return null;
+    complete: async ({ receipt }) => {
+      const result = auth.complete(receipt);
+      if (result === 'connected') bb.realtime.publish(channel, {});
+      return result !== 'waiting';
     },
     disconnect: async ({ id }) => {
       accounts.remove(id);
@@ -52,7 +50,7 @@ export default function plugin(bb: BbPluginApi) {
     try {
       await auth.finish(c.req.query('state') ?? '', c.req.query('code'));
       bb.realtime.publish('signin-completed', {});
-      return c.text('Return to the Google Drive settings tab in BB to confirm this account.');
+      return c.text('Google sign-in succeeded. Return to BB Settings to see your connected account.');
     } catch (error) {
       // Only fixed authorization errors leave the callback. Network errors may carry request details.
       const message = error instanceof Error && /^(Google (sign-in was cancelled|authorization expired)|Sign-in expired)/.test(error.message)
