@@ -1,0 +1,161 @@
+import {
+  DEFAULT_VIEW,
+  countActiveFilters,
+  filterTodos,
+  groupTodos,
+  parseView,
+  relativeTime,
+  sortTodos,
+  type QueueView,
+} from "../lib/queue";
+import type { Todo } from "../shared/model";
+import { makeTodo } from "./fixtures";
+
+const label = (todo: Todo) => todo.threadTitle ?? "";
+const view = (patch: Partial<QueueView>): QueueView => ({ ...DEFAULT_VIEW, ...patch });
+const ids = (todos: Todo[]) => todos.map((todo) => todo.id);
+
+const todos = [
+  makeTodo({ id: 1, priority: "normal", type: "decide", createdAtMs: 100, updatedAtMs: 900 }),
+  makeTodo({
+    id: 2,
+    priority: "urgent",
+    type: "approve",
+    createdAtMs: 300,
+    updatedAtMs: 300,
+    threadId: "thr_b",
+    threadTitle: "Deploy",
+    projectId: "proj_2",
+    title: "Approve the production deploy",
+  }),
+  makeTodo({ id: 3, priority: "high", type: "ask", createdAtMs: 200, updatedAtMs: 200 }),
+  makeTodo({ id: 4, priority: "urgent", type: "review", createdAtMs: 50, updatedAtMs: 50 }),
+];
+
+describe("filterTodos", () => {
+  it("keeps everything with no filters", () => {
+    expect(ids(filterTodos(todos, DEFAULT_VIEW, label))).toEqual([1, 2, 3, 4]);
+  });
+
+  it("filters by type, priority, project and thread together", () => {
+    expect(ids(filterTodos(todos, view({ types: ["ask", "review"] }), label))).toEqual([3, 4]);
+    expect(ids(filterTodos(todos, view({ priorities: ["urgent"] }), label))).toEqual([2, 4]);
+    expect(ids(filterTodos(todos, view({ projectId: "proj_2" }), label))).toEqual([2]);
+    expect(ids(filterTodos(todos, view({ threadId: "thr_a" }), label))).toEqual([1, 3, 4]);
+    expect(
+      ids(filterTodos(todos, view({ priorities: ["urgent"], threadId: "thr_a" }), label)),
+    ).toEqual([4]);
+  });
+
+  it("searches title, options, thread name and id, every word required", () => {
+    expect(ids(filterTodos(todos, view({ query: "production approve" }), label))).toEqual([2]);
+    expect(ids(filterTodos(todos, view({ query: "bullmq" }), label))).toEqual([1, 2, 3, 4]);
+    expect(ids(filterTodos(todos, view({ query: "deploy" }), label))).toEqual([2]);
+    expect(ids(filterTodos(todos, view({ query: "#3" }), label))).toEqual([3]);
+    expect(ids(filterTodos(todos, view({ query: "nothing-matches" }), label))).toEqual([]);
+  });
+});
+
+describe("sortTodos", () => {
+  it("defaults to urgency, then the oldest first", () => {
+    expect(ids(sortTodos(todos, "priority", label))).toEqual([4, 2, 3, 1]);
+  });
+
+  it("sorts by age, update time, type and thread", () => {
+    expect(ids(sortTodos(todos, "newest", label))).toEqual([2, 3, 1, 4]);
+    expect(ids(sortTodos(todos, "oldest", label))).toEqual([4, 1, 3, 2]);
+    expect(ids(sortTodos(todos, "updated", label))).toEqual([1, 2, 3, 4]);
+    expect(ids(sortTodos(todos, "type", label))).toEqual([3, 1, 4, 2]);
+    expect(ids(sortTodos(todos, "thread", label))).toEqual([2, 4, 3, 1]);
+  });
+
+  it("keeps open todos ahead of finished ones in every order", () => {
+    const mixed = [
+      makeTodo({ id: 9, status: "answered", priority: "urgent", createdAtMs: 999 }),
+      ...todos,
+    ];
+    expect(ids(sortTodos(mixed, "priority", label)).at(-1)).toBe(9);
+    expect(ids(sortTodos(mixed, "newest", label)).at(-1)).toBe(9);
+  });
+
+  it("does not reorder the list it was given", () => {
+    const before = ids(todos);
+    sortTodos(todos, "newest", label);
+    expect(ids(todos)).toEqual(before);
+  });
+});
+
+describe("groupTodos", () => {
+  const sorted = sortTodos(todos, "priority", label);
+
+  it("returns one unlabelled group when ungrouped, none when empty", () => {
+    expect(groupTodos(sorted, "none", label)).toEqual([
+      { key: "all", label: null, todos: sorted },
+    ]);
+    expect(groupTodos([], "none", label)).toEqual([]);
+  });
+
+  it("groups by thread in the order threads first appear", () => {
+    const groups = groupTodos(sorted, "thread", label);
+    expect(groups.map((group) => [group.label, ids(group.todos)])).toEqual([
+      ["Queue work", [4, 3, 1]],
+      ["Deploy", [2]],
+    ]);
+  });
+
+  it("groups by type and priority in their fixed order", () => {
+    expect(groupTodos(sorted, "type", label).map((group) => group.label)).toEqual([
+      "Ask",
+      "Decide",
+      "Review",
+      "Approve",
+    ]);
+    expect(
+      groupTodos(sorted, "priority", label).map((group) => [group.label, ids(group.todos)]),
+    ).toEqual([
+      ["Urgent", [4, 2]],
+      ["High", [3]],
+      ["Normal", [1]],
+    ]);
+  });
+});
+
+describe("parseView", () => {
+  it("restores a stored view", () => {
+    const stored = view({
+      status: "done",
+      types: ["ask"],
+      priorities: ["high"],
+      sort: "newest",
+      group: "thread",
+      query: "deploy",
+      projectId: "proj_2",
+    });
+    expect(parseView(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
+  });
+
+  it("falls back field by field on anything it does not recognise", () => {
+    expect(parseView(null)).toEqual(DEFAULT_VIEW);
+    expect(parseView("open")).toEqual(DEFAULT_VIEW);
+    expect(
+      parseView({ status: "weird", types: ["ask", "nope"], sort: 7, query: 3 }),
+    ).toEqual(view({ types: ["ask"] }));
+  });
+});
+
+describe("countActiveFilters", () => {
+  it("ignores status, sort and grouping", () => {
+    expect(countActiveFilters(view({ status: "all", sort: "type", group: "type" }))).toBe(0);
+    expect(countActiveFilters(view({ types: ["ask"], query: " x ", threadId: "t" }))).toBe(3);
+  });
+});
+
+describe("relativeTime", () => {
+  const now = Date.UTC(2026, 11, 7, 12, 0, 0);
+  it("steps from minutes to hours to days", () => {
+    expect(relativeTime(now - 20_000, now)).toBe("just now");
+    expect(relativeTime(now - 5 * 60_000, now)).toBe("5m ago");
+    expect(relativeTime(now - 3 * 3_600_000, now)).toBe("3h ago");
+    expect(relativeTime(now - 2 * 86_400_000, now)).toBe("2d ago");
+  });
+});

@@ -1,0 +1,45 @@
+Agents stop writing you long messages when they need something. Each ask
+becomes one short todo with a recommended option, and you answer it with a
+click.
+
+## What you get
+
+- A **Todos** page in the sidebar with every open todo from every thread. Filter
+  by type, priority, project or thread, search, sort and group. The sidebar
+  badge counts open todos and turns red when one is urgent.
+- A **Todos** tab in each thread's side panel, plus a chip above the composer
+  and a count on the thread's row.
+- Six types: ask, decide, review, approve, do and FYI. Three priorities:
+  urgent, high and normal. Urgent todos send a push notification.
+- A **Done** view with every answered, dismissed and withdrawn todo and the
+  answer you gave.
+
+## How a todo reads
+
+The title is the ask. Under it sits the agent's recommendation in one sentence,
+up to three supporting points, and two to five options with the recommended one
+marked. Pick an option, add a note, or type your own answer. Optional details
+fold under the todo and render diagrams and UI cards the same way chat does.
+
+## What happens to your answer
+
+The plugin records the answer and sends it to the thread that asked, so the
+agent carries on. If the thread cannot be reached, the answer is kept and you
+can send it again.
+
+## One todo per topic
+
+When new information comes up, the agent updates the open todo in place with a
+one-line note on what changed. You see an Updated marker instead of a second
+todo. Each thread has a cap on open todos.
+
+## You control the length
+
+Settings choose a brevity preset (tight, standard or roomy), the cap on open
+todos per thread, and whether agents may attach details. A todo that runs over
+a limit is rejected, and the agent is told by how much.
+
+## Privacy
+
+Todos live in this plugin's storage on your BB server. Nothing leaves the
+machine, and the plugin needs no account or API key.

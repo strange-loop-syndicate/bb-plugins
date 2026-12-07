@@ -1,0 +1,103 @@
+# Todo Queue for BB
+
+**Agents file what they need from you as short todos.** Each one has the ask, a recommendation, up to three reasons and options with one marked. You answer with a click, a note or your own text.
+
+**One todo per topic.** When new information comes up, the agent updates the open todo in place and says what changed. Nothing stacks.
+
+## Where you see them
+
+- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping. The badge counts open todos and turns red when one is urgent.
+- **Todos tab** in a thread's side panel. That thread's todos. It appears once the thread has one.
+- **Chip above the composer** and a **count on the thread's row**.
+- **Done** status on the page and the tab. Every answered, dismissed and withdrawn todo, with the answer you gave.
+
+## Answering
+
+- **Pick an option**, add a note, or type a free-text answer.
+- **Your answer goes to the thread** as a message, so the agent carries on. The plugin also records it.
+- **Send again** appears when a thread could not be reached. The answer is kept.
+- **Dismiss** closes a todo without an answer and tells the thread to stop waiting.
+
+## Settings
+
+| Setting | Default | Effect |
+|---|---|---|
+| Brevity | Standard | Character limits for every field: tight, standard or roomy |
+| Open todos per thread | 5 | At the cap, an agent must update or close one first |
+| Allow a details section | On | Off rejects extra markdown under a todo |
+| Notify me about urgent todos | On | Push through the Push Notifications plugin |
+| Answer delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |
+
+## Limits
+
+- **Answers are not authenticated.** Any caller of the plugin's `answer` RPC counts as you. Agents get no answer tool or command.
+- **One user.** The queue belongs to the BB server's owner.
+- **New sessions only.** Agent tools reach sessions that start after the install. A running session can use `bb todo`.
+
+---
+
+🤖 **For agents — format, tools, installation and verification**
+
+## Todo format
+
+| Field | Rule |
+|---|---|
+| `type` | `ask`, `decide`, `review`, `approve`, `do` or `fyi` |
+| `priority` | `urgent`, `high` or `normal` (default) |
+| `title` | The ask, one line |
+| `recommendation` | The answer in one sentence. Required except for `fyi`. |
+| `points` | Up to 3 supporting points |
+| `options` | Up to 5. `decide` needs at least 2. `review`, `approve`, `do` and `fyi` get default options when none are given. |
+| `recommended` | 1-based option number. Required with 2 or more options. |
+| `details` | Optional markdown, folded under the todo. Renders `ui` and `mermaid` blocks the way chat does. |
+
+The layout is a Minto pyramid: the ask, the answer, then the support. Options must be mutually exclusive and cover every sensible choice. The plugin rejects duplicate labels and catch-all labels such as "Other", because the user can always type an answer.
+
+Character limits per brevity preset:
+
+| Field | Tight | Standard | Roomy |
+|---|---|---|---|
+| Title | 60 | 80 | 120 |
+| Recommendation | 120 | 160 | 240 |
+| Point | 90 | 120 | 180 |
+| Option label | 32 | 40 | 60 |
+| Option detail | 80 | 120 | 180 |
+| Details | 800 | 1500 | 4000 |
+| Update note | 100 | 120 | 160 |
+
+A todo over a limit is rejected with every overage listed.
+
+## Native tools and CLI
+
+| Tool | CLI | Operation |
+|---|---|---|
+| `user_todo_add` | `bb todo add --spec '<json>'` | File a todo for this thread. Refused at the thread's cap. |
+| `user_todo_update` | `bb todo update <id> --spec '<json>'` | Replace fields of an open todo. Needs a one-line `note` on what changed. |
+| `user_todo_close` | `bb todo close <id> --reason '<why>'` | Withdraw a todo that is no longer needed. |
+| `user_todo_list` | `bb todo list [--status open\|done\|all] [--all]` | List this thread's todos, or every thread's with `--all`. |
+| | `bb todo show <id>` | Print one todo in full. |
+
+A thread changes only its own todos. The bundled `todo-queue` skill explains how to write one.
+
+## Answers and thread events
+
+- **Answer message:** `[Todo #12 answered] decide: "<title>"`, then `Choice: option 2, "<label>"` and an optional `Note:`. A free-text answer arrives as `Answer:`.
+- **Dismiss message:** `[Todo #12 dismissed]`, with an instruction to stop waiting.
+- **Stale answer:** an answer names the revision the user saw. The plugin refuses it when the agent has updated the todo since.
+- **Thread archived:** open todos stay open and show a marker. **Thread deleted:** open todos are withdrawn.
+
+## Local installation
+
+Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci --include=dev`, `npm run build`, then `bb plugin install .`. Keep the source directory in place for a local-path installation.
+
+## Layout and verification
+
+| Path | Holds |
+|---|---|
+| `shared/model.ts` | Types, limits and the validation both sides use |
+| `server.ts`, `server/` | Settings, tools, RPC, CLI, thread events, storage and rules |
+| `app.tsx`, `components/`, `hooks/`, `lib/` | Page, tab, chip, row marker, cards, filters and sorting |
+| `skills/todo-queue/` | The agent skill |
+| `tests/` | Model, server, queue and UI tests |
+
+Run `npm run typecheck` and `npm test`. The tests use BB's plugin SDK test host and a rendered app. For a live smoke test, run `bb todo add --spec '<json>'` in a thread, answer the todo on the Todos page, and confirm the answer message arrives in that thread.

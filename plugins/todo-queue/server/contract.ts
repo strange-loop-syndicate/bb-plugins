@@ -1,0 +1,60 @@
+// The RPC contract between the frontend and the server. app.tsx imports only
+// its type, so nothing here reaches the browser bundle.
+import { defineRpcContract } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+import { MAX_ANSWER_TEXT, STATUS_SCOPES, todoSchema } from "../shared/model";
+
+const todoId = z.number().int().positive();
+
+const threadCountsSchema = z.object({
+  open: z.number().int().nonnegative(),
+  urgent: z.number().int().nonnegative(),
+  high: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+});
+
+export const summarySchema = z.object({
+  open: z.number().int().nonnegative(),
+  urgent: z.number().int().nonnegative(),
+  high: z.number().int().nonnegative(),
+  byThread: z.record(z.string(), threadCountsSchema),
+});
+
+export const rpcContract = defineRpcContract({
+  /** Todos of one thread, or of every thread when `threadId` is left out. */
+  list: {
+    input: z
+      .object({
+        threadId: z.string().min(1).optional(),
+        status: z.enum(STATUS_SCOPES),
+      })
+      .strict(),
+    output: z.object({ todos: z.array(todoSchema), truncated: z.boolean() }),
+  },
+  /** Open counts for the navigation badge and per-thread markers. */
+  summary: { input: z.null(), output: summarySchema },
+  answer: {
+    input: z
+      .object({
+        id: todoId,
+        revision: z.number().int().positive(),
+        option: z.number().int().positive().nullable(),
+        text: z.string().max(MAX_ANSWER_TEXT * 4).nullable(),
+      })
+      .strict(),
+    output: todoSchema,
+  },
+  dismiss: {
+    input: z
+      .object({ id: todoId, note: z.string().max(2000).nullable() })
+      .strict(),
+    output: todoSchema,
+  },
+  redeliver: { input: z.object({ id: todoId }).strict(), output: todoSchema },
+  markSeen: {
+    input: z.object({ ids: z.array(todoId).max(500) }).strict(),
+    output: z.object({ updated: z.number().int().nonnegative() }),
+  },
+});
+
+export type QueueSummaryDto = z.infer<typeof summarySchema>;

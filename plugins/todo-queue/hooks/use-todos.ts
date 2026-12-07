@@ -1,0 +1,152 @@
+// Data hooks for the queue: one list read per surface, and one shared summary
+// for the badge, the thread markers and the tab's visibility.
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useRealtime,
+  useRealtimeConnectionState,
+  useRpc,
+} from "@get-bb/plugin-sdk/app";
+import type { QueueSummaryDto, rpcContract } from "../server/contract";
+import { TODOS_CHANGED, type StatusScope, type Todo } from "../shared/model";
+
+type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
+
+function messageOf(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * Run `refresh` when the realtime socket comes back. Signals sent while it
+ * was down are not replayed, so the data may have changed unseen.
+ */
+function useRefreshOnReconnect(refresh: () => void): void {
+  const connection = useRealtimeConnectionState();
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    if (connection !== "connected") return;
+    if (wasConnected.current) refresh();
+    wasConnected.current = true;
+  }, [connection, refresh]);
+}
+
+export interface TodoListState {
+  /** Null until the first read returns. */
+  todos: Todo[] | null;
+  truncated: boolean;
+  error: string | null;
+  refetch(): void;
+  rpc: Rpc;
+}
+
+/** The todos of one thread, or of every thread, kept current. */
+export function useTodoList(input: {
+  threadId?: string;
+  status: StatusScope;
+  /** False pauses reads, for a tab that is mounted but not showing. */
+  enabled?: boolean;
+}): TodoListState {
+  const { threadId, status, enabled = true } = input;
+  const rpc = useRpc<typeof rpcContract>();
+  const [result, setResult] = useState<{
+    key: string;
+    todos: Todo[];
+    truncated: boolean;
+  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const latestRequest = useRef(0);
+  const key = `${threadId ?? "*"}:${status}`;
+
+  const refetch = useCallback(() => {
+    if (!enabled) return;
+    const request = ++latestRequest.current;
+    rpc
+      .call("list", { ...(threadId === undefined ? {} : { threadId }), status })
+      .then(
+        (next) => {
+          // A slower, older read must not overwrite a newer one.
+          if (request !== latestRequest.current) return;
+          setResult({ key, ...next });
+          setError(null);
+        },
+        (cause: unknown) => {
+          if (request !== latestRequest.current) return;
+          setError(messageOf(cause));
+        },
+      );
+  }, [rpc, threadId, status, enabled, key]);
+
+  useEffect(() => {
+    refetch();
+  }, [refetch]);
+  useRealtime(TODOS_CHANGED, refetch);
+  useRefreshOnReconnect(refetch);
+
+  // Rows of another status or thread are not this view's rows.
+  const current = result !== null && result.key === key ? result : null;
+  return {
+    todos: current?.todos ?? null,
+    truncated: current?.truncated ?? false,
+    error,
+    refetch,
+    rpc,
+  };
+}
+
+// The summary is read by several small hooks at once (badge, row markers, tab
+// visibility in each pane). They share one copy so a change costs one request.
+let summary: QueueSummaryDto | null = null;
+let inFlight = false;
+let staleWhileInFlight = false;
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function refreshSummary(rpc: Rpc): void {
+  if (inFlight) {
+    // A change arrived mid-read; the answer on its way may predate it.
+    staleWhileInFlight = true;
+    return;
+  }
+  inFlight = true;
+  rpc
+    .call("summary")
+    .then(
+      (next) => {
+        summary = next;
+        for (const listener of listeners) listener();
+      },
+      () => {
+        // Keep the last good summary; the next change or reconnect retries.
+      },
+    )
+    .finally(() => {
+      inFlight = false;
+      if (staleWhileInFlight) {
+        staleWhileInFlight = false;
+        refreshSummary(rpc);
+      }
+    });
+}
+
+/** Open counts for the whole queue and per thread; null until first loaded. */
+export function useQueueSummary(): QueueSummaryDto | null {
+  const rpc = useRpc<typeof rpcContract>();
+  const refresh = useCallback(() => refreshSummary(rpc), [rpc]);
+  useEffect(() => {
+    if (summary === null) refresh();
+  }, [refresh]);
+  useRealtime(TODOS_CHANGED, refresh);
+  useRefreshOnReconnect(refresh);
+  return useSyncExternalStore(subscribe, () => summary);
+}
+
+/** Forget the shared summary between tests. */
+export function resetQueueSummaryForTests(): void {
+  summary = null;
+  inFlight = false;
+  staleWhileInFlight = false;
+  listeners.clear();
+}
