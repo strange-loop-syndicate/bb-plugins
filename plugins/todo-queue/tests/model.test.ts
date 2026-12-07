@@ -41,11 +41,16 @@ describe("normalizeDraft", () => {
         title: "Pick the queue backend",
         recommendation: "Use pg-boss: it reuses our Postgres.",
         points: ["No new infrastructure", "2k jobs/s is enough"],
-        options: [
-          { label: "pg-boss", detail: "Runs on the existing database" },
-          { label: "BullMQ", detail: "Needs a Redis instance" },
+        questions: [
+          {
+            ask: null,
+            options: [
+              { label: "pg-boss", detail: "Runs on the existing database" },
+              { label: "BullMQ", detail: "Needs a Redis instance" },
+            ],
+            recommended: 1,
+          },
         ],
-        recommended: 1,
         details: null,
       },
     });
@@ -142,9 +147,13 @@ describe("normalizeDraft", () => {
         { type, title: "Do it", recommendation: "Yes." },
         policy,
       );
-      return result.ok
-        ? { labels: result.todo.options.map((o) => o.label), pick: result.todo.recommended }
-        : null;
+      const question = result.ok ? result.todo.questions[0] : undefined;
+      return question === undefined
+        ? null
+        : {
+            labels: question.options.map((o) => o.label),
+            pick: question.recommended,
+          };
     };
     expect(labels("approve")).toEqual({ labels: ["Approve", "Reject"], pick: 1 });
     expect(labels("review")).toEqual({
@@ -164,8 +173,9 @@ describe("normalizeDraft", () => {
       },
       policy,
     );
-    expect(result.ok && result.todo.options).toEqual([]);
-    expect(result.ok && result.todo.recommended).toBeNull();
+    expect(result.ok && result.todo.questions).toEqual([
+      { ask: null, options: [], recommended: null },
+    ]);
   });
 
   it("enforces the details limit and the details switch", () => {
@@ -178,6 +188,135 @@ describe("normalizeDraft", () => {
   });
 });
 
+describe("several questions in one todo", () => {
+  const launch: TodoDraft = {
+    type: "decide",
+    title: "Pricing page launch",
+    recommendation: "Ship Pro first, next Tuesday.",
+    questions: [
+      {
+        ask: "Which plan goes live first?",
+        options: [{ label: "Pro", detail: "Most signups" }, { label: "Basic" }],
+        recommended: 1,
+      },
+      {
+        ask: "When do we ship?",
+        options: [{ label: "Tuesday" }, { label: "After the audit" }],
+        recommended: 2,
+      },
+    ],
+  };
+
+  it("stores each question with its own options and recommended one", () => {
+    const result = normalizeDraft(launch, policy);
+    expect(result.ok && result.todo.questions).toEqual([
+      {
+        ask: "Which plan goes live first?",
+        options: [
+          { label: "Pro", detail: "Most signups" },
+          { label: "Basic", detail: null },
+        ],
+        recommended: 1,
+      },
+      {
+        ask: "When do we ship?",
+        options: [
+          { label: "Tuesday", detail: null },
+          { label: "After the audit", detail: null },
+        ],
+        recommended: 2,
+      },
+    ]);
+  });
+
+  it("lets a question in an ask have no options, for a free-text answer", () => {
+    const result = normalizeDraft(
+      {
+        type: "ask",
+        title: "Staging setup",
+        recommendation: "Mirror production.",
+        questions: [
+          { ask: "Which domain?" },
+          {
+            ask: "Which region?",
+            options: [{ label: "eu-west-1" }, { label: "us-east-1" }],
+            recommended: 1,
+          },
+        ],
+      },
+      policy,
+    );
+    expect(result.ok && result.todo.questions[0]).toEqual({
+      ask: "Which domain?",
+      options: [],
+      recommended: null,
+    });
+  });
+
+  it("refuses questions together with top-level options", () => {
+    expect(
+      problemsOf({ ...launch, options: [{ label: "A" }, { label: "B" }], recommended: 1 }),
+    ).toEqual([
+      "give either questions or options, not both: with questions, each question carries its own options and recommended.",
+    ]);
+  });
+
+  it("names the question and the field that breaks a rule", () => {
+    expect(
+      problemsOf({
+        ...launch,
+        questions: [
+          { ask: "Which plan goes live first?", options: [{ label: "Pro" }, { label: "Basic" }] },
+          { ask: "q".repeat(81), options: [{ label: "Tuesday" }], recommended: 1 },
+          { ask: " ", options: [{ label: "Yes" }, { label: "Other" }], recommended: 3 },
+        ],
+      }),
+    ).toEqual([
+      "questions[1].recommended is required: give the 1-based position of the option you recommend.",
+      "questions[2].ask is 81 characters; the limit is 80.",
+      "questions[2] needs at least 2 options in a decide todo.",
+      "questions[3].ask is empty.",
+      'questions[3].options[2] "Other" is a catch-all. Remove it: the user can always type a free-text answer.',
+      "questions[3].recommended is 3; it must be between 1 and 2.",
+    ]);
+  });
+
+  it("refuses a lone option outside a decide, where free text is the alternative", () => {
+    expect(
+      problemsOf({
+        type: "ask",
+        title: "Staging setup",
+        recommendation: "Mirror production.",
+        questions: [
+          { ask: "Which domain?", options: [{ label: "staging.example.com" }], recommended: 1 },
+        ],
+      }),
+    ).toEqual([
+      "questions[1] has 1 option; give at least 2, or none for a free-text answer.",
+    ]);
+  });
+
+  it("caps the number of questions and refuses repeats and an empty list", () => {
+    const question = (ask: string) => ({
+      ask,
+      options: [{ label: "Yes" }, { label: "No" }],
+      recommended: 1,
+    });
+    expect(
+      problemsOf({
+        ...launch,
+        questions: ["A?", "B?", "C?", "D?", "E?"].map(question),
+      }),
+    ).toEqual(["questions has 5 entries; the limit is 4. Keep a todo to one topic."]);
+    expect(
+      problemsOf({ ...launch, questions: [question("Ship it?"), question("ship it?")] }),
+    ).toEqual(["questions repeat each other; each must ask something else."]);
+    expect(problemsOf({ ...launch, questions: [] })).toEqual([
+      "questions is empty: give at least one, or leave it out and use options.",
+    ]);
+  });
+});
+
 describe("applyPatch", () => {
   const stored = {
     type: "decide",
@@ -185,11 +324,16 @@ describe("applyPatch", () => {
     title: "Pick the queue backend",
     recommendation: "Use pg-boss.",
     points: ["No new infrastructure"],
-    options: [
-      { label: "pg-boss", detail: null },
-      { label: "BullMQ", detail: "Needs Redis" },
+    questions: [
+      {
+        ask: null,
+        options: [
+          { label: "pg-boss", detail: null },
+          { label: "BullMQ", detail: "Needs Redis" },
+        ],
+        recommended: 1,
+      },
     ],
-    recommended: 1,
     details: "Old details",
   } as Todo;
 
@@ -223,5 +367,65 @@ describe("applyPatch", () => {
       policy,
     );
     expect(result.ok && result.todo.details).toBeNull();
+  });
+
+  const several = {
+    ...stored,
+    title: "Pricing page launch",
+    questions: [
+      {
+        ask: "Which plan goes live first?",
+        options: [
+          { label: "Pro", detail: "Most signups" },
+          { label: "Basic", detail: null },
+        ],
+        recommended: 1,
+      },
+      { ask: "Who announces it?", options: [], recommended: null },
+    ],
+  } as Todo;
+
+  it("keeps the questions a patch leaves out", () => {
+    const draft = applyPatch(several, { note: "raised", priority: "urgent" });
+    expect(draft.options).toBeUndefined();
+    expect(draft.questions).toEqual([
+      {
+        ask: "Which plan goes live first?",
+        options: [{ label: "Pro", detail: "Most signups" }, { label: "Basic" }],
+        recommended: 1,
+      },
+      { ask: "Who announces it?", options: [] },
+    ]);
+    expect(problemsOf({ ...draft, type: "ask" })).toEqual([]);
+  });
+
+  it("replaces every question, or folds them into one with new options", () => {
+    const replaced = applyPatch(several, {
+      note: "one left",
+      questions: [{ ask: "Who announces it?" }],
+    });
+    expect(replaced.questions).toEqual([{ ask: "Who announces it?" }]);
+
+    const folded = applyPatch(several, {
+      note: "settled the rest",
+      options: [{ label: "Pro" }, { label: "Basic" }],
+      recommended: 2,
+    });
+    expect(folded.questions).toBeUndefined();
+    expect(folded.options).toEqual([{ label: "Pro" }, { label: "Basic" }]);
+    expect(folded.recommended).toBe(2);
+  });
+
+  it("turns one titled question into several without keeping the old pick", () => {
+    const draft = applyPatch(stored, {
+      note: "split",
+      questions: [
+        { ask: "Which backend?", options: [{ label: "pg-boss" }, { label: "BullMQ" }], recommended: 1 },
+        { ask: "Who runs it?" },
+      ],
+    });
+    expect(draft.options).toBeUndefined();
+    expect(draft.recommended).toBeUndefined();
+    expect(problemsOf({ ...draft, type: "ask" })).toEqual([]);
   });
 });

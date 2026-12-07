@@ -2,8 +2,10 @@ import {
   createFakePluginHost,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
+import Database from "better-sqlite3";
 import plugin from "../server";
-import { TODOS_CHANGED, type Todo } from "../shared/model";
+import { MIGRATIONS, TodoStore } from "../server/store";
+import { TODOS_CHANGED, todoSchema, type Todo } from "../shared/model";
 
 const THREAD = { threadId: "thr_a", projectId: "proj_1" };
 const OTHER_THREAD = { threadId: "thr_b", projectId: "proj_1" };
@@ -94,7 +96,7 @@ async function setup(
 }
 
 describe("agent tools", () => {
-  it("tells every agent that the queue is how to reach the user", async () => {
+  it("tells every agent that the queue is the only way to ask the user", async () => {
     const { harness } = await setup();
     const tools = harness.inspection.registrations.agentTools;
 
@@ -107,8 +109,11 @@ describe("agent tools", () => {
     // One block of guidance, attached once so it is not repeated per tool.
     expect(tools.filter((tool) => tool.instructions !== null)).toHaveLength(1);
     const instructions = tools[0]?.instructions ?? "";
-    expect(instructions).toContain("is how you reach the user");
-    expect(instructions).toContain("File a todo whenever work depends on the user");
+    expect(instructions).toContain("is the only way to ask the user");
+    // Other plugins and chat stay for showing things, not for asking.
+    expect(instructions).toContain("Ask only through a todo");
+    expect(instructions).toContain("Use UI blocks and other plugins only to show things");
+    expect(instructions).toContain("go in one todo as `questions` (up to 4)");
     expect(instructions).toContain("call user_todo_update on the existing todo");
     expect(instructions.length).toBeLessThanOrEqual(4096);
   });
@@ -132,7 +137,7 @@ describe("agent tools", () => {
       priority: "normal",
       revision: 1,
       seenRevision: 0,
-      recommended: 1,
+      questions: [{ ask: null, recommended: 1 }],
     });
     expect(harness.inspection.realtimeSignals.map((signal) => signal.channel)).toEqual([
       TODOS_CHANGED,
@@ -178,7 +183,7 @@ describe("agent tools", () => {
       id: 1,
       revision: 2,
       priority: "high",
-      recommended: 2,
+      questions: [{ recommended: 2 }],
       recommendation: "Use BullMQ: the benchmark needs its throughput.",
       changeNote: "Benchmarks are in: BullMQ is 4x faster",
       title: "Pick the queue backend",
@@ -289,18 +294,19 @@ describe("answering", () => {
     const answered = await rpc<Todo>("answer", {
       id: 1,
       revision: 1,
-      option: 2,
-      text: "Use the shared Redis cluster",
+      answers: [{ option: 2, text: "Use the shared Redis cluster" }],
     });
 
     expect(answered).toMatchObject({
       status: "answered",
       delivery: "sent",
-      answer: {
-        option: 2,
-        optionLabel: "BullMQ",
-        text: "Use the shared Redis cluster",
-      },
+      answers: [
+        {
+          option: 2,
+          optionLabel: "BullMQ",
+          text: "Use the shared Redis cluster",
+        },
+      ],
     });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ threadId: "thr_a", mode: "auto" });
@@ -329,15 +335,12 @@ describe("answering", () => {
     const answered = await rpc<Todo>("answer", {
       id: 1,
       revision: 1,
-      option: null,
-      text: "stage.example.com",
+      answers: [{ option: null, text: "stage.example.com" }],
     });
 
-    expect(answered.answer).toEqual({
-      option: null,
-      optionLabel: null,
-      text: "stage.example.com",
-    });
+    expect(answered.answers).toEqual([
+      { option: null, optionLabel: null, text: "stage.example.com" },
+    ]);
     expect(sent[0]?.input[0]?.text).toBe(
       '[Todo #1 answered] ask: "Name the staging domain"\nAnswer: stage.example.com',
     );
@@ -348,10 +351,10 @@ describe("answering", () => {
     await tool("user_todo_add", decide);
 
     await expect(
-      rpc("answer", { id: 1, revision: 1, option: null, text: "  " }),
+      rpc("answer", { id: 1, revision: 1, answers: [{ option: null, text: "  " }] }),
     ).rejects.toThrow("Pick an option or type an answer.");
     await expect(
-      rpc("answer", { id: 1, revision: 1, option: 3, text: null }),
+      rpc("answer", { id: 1, revision: 1, answers: [{ option: 3, text: null }] }),
     ).rejects.toThrow("has no option 3");
     expect(sent).toEqual([]);
     expect((await only()).status).toBe("open");
@@ -368,7 +371,7 @@ describe("answering", () => {
     });
 
     await expect(
-      rpc("answer", { id: 1, revision: 1, option: 1, text: null }),
+      rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] }),
     ).rejects.toThrow("was updated while you were answering");
     expect(sent).toEqual([]);
     expect((await only()).status).toBe("open");
@@ -388,17 +391,17 @@ describe("answering", () => {
     });
 
     await expect(
-      rpc("answer", { id: 1, revision: 1, option: 3, text: null }),
+      rpc("answer", { id: 1, revision: 1, answers: [{ option: 3, text: null }] }),
     ).rejects.toThrow("was updated while you were answering");
   });
 
   it("answers once: a second answer is refused and nothing is re-sent", async () => {
     const { tool, rpc, sent } = await setup();
     await tool("user_todo_add", decide);
-    await rpc("answer", { id: 1, revision: 1, option: 1, text: null });
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
 
     await expect(
-      rpc("answer", { id: 1, revision: 1, option: 2, text: null }),
+      rpc("answer", { id: 1, revision: 1, answers: [{ option: 2, text: null }] }),
     ).rejects.toThrow("is answered, not open");
     expect(sent).toHaveLength(1);
   });
@@ -416,14 +419,13 @@ describe("answering", () => {
     const answered = await rpc<Todo>("answer", {
       id: 1,
       revision: 1,
-      option: 1,
-      text: null,
+      answers: [{ option: 1, text: null }],
     });
     expect(answered).toMatchObject({
       status: "answered",
       delivery: "failed",
       deliveryError: "thread is archived",
-      answer: { option: 1, optionLabel: "pg-boss" },
+      answers: [{ option: 1, optionLabel: "pg-boss" }],
     });
 
     failing = false;
@@ -442,7 +444,7 @@ describe("answering", () => {
       settings: { deliveryMode: "steer-if-active" },
     });
     await tool("user_todo_add", decide);
-    await rpc("answer", { id: 1, revision: 1, option: 1, text: null });
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
     expect(sent[0]?.mode).toBe("steer-if-active");
   });
 
@@ -455,7 +457,7 @@ describe("answering", () => {
     expect(dismissed).toMatchObject({
       status: "dismissed",
       closeReason: "Not now",
-      answer: null,
+      answers: null,
     });
     expect(sent[0]?.input[0]?.text).toBe(
       [
@@ -464,6 +466,248 @@ describe("answering", () => {
         "Note: Not now",
       ].join("\n"),
     );
+  });
+});
+
+describe("several questions in one todo", () => {
+  const launch = {
+    type: "decide",
+    title: "Pricing page launch",
+    recommendation: "Ship Pro first, after the audit.",
+    questions: [
+      {
+        ask: "Which plan goes live first?",
+        options: [{ label: "Pro", detail: "Most signups" }, { label: "Basic" }],
+        recommended: 1,
+      },
+      {
+        ask: "When do we ship?",
+        options: [{ label: "Tuesday" }, { label: "After the audit" }],
+        recommended: 2,
+      },
+    ],
+  };
+  const setup2 = {
+    type: "ask",
+    title: "Staging setup",
+    recommendation: "Mirror production.",
+    questions: [
+      { ask: "Which domain?" },
+      {
+        ask: "Which region?",
+        options: [{ label: "eu-west-1" }, { label: "us-east-1" }],
+        recommended: 1,
+      },
+    ],
+  };
+
+  it("lists each question with its options", async () => {
+    const { tool } = await setup();
+    expect((await tool("user_todo_add", launch)).isError).toBe(false);
+
+    expect((await tool("user_todo_list", {})).text).toBe(
+      [
+        '#1 [decide · normal] "Pricing page launch"',
+        "  Recommendation: Ship Pro first, after the audit.",
+        "  Q1. Which plan goes live first?",
+        "    1. Pro (recommended) — Most signups",
+        "    2. Basic",
+        "  Q2. When do we ship?",
+        "    1. Tuesday",
+        "    2. After the audit (recommended)",
+      ].join("\n"),
+    );
+  });
+
+  it("records one answer per question and sends them in one message", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", launch);
+
+    const answered = await rpc<Todo>("answer", {
+      id: 1,
+      revision: 1,
+      answers: [
+        { option: 1, text: null },
+        { option: 1, text: " The audit can follow " },
+      ],
+    });
+
+    expect(answered.answers).toEqual([
+      { option: 1, optionLabel: "Pro", text: null },
+      { option: 1, optionLabel: "Tuesday", text: "The audit can follow" },
+    ]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.input[0]?.text).toBe(
+      [
+        '[Todo #1 answered] decide: "Pricing page launch"',
+        "Q1. Which plan goes live first?",
+        '  Choice: option 1, "Pro" (your recommendation)',
+        "Q2. When do we ship?",
+        '  Choice: option 1, "Tuesday" (not your recommendation; you recommended option 2, "After the audit")',
+        "  Note: The audit can follow",
+      ].join("\n"),
+    );
+    expect((await tool("user_todo_list", { status: "done" })).text).toBe(
+      [
+        '#1 [decide · normal] "Pricing page launch" — answered',
+        "  Recommendation: Ship Pro first, after the audit.",
+        "  Q1. Which plan goes live first?",
+        "    1. Pro (recommended) — Most signups",
+        "    2. Basic",
+        '    Answer: option 1, "Pro"',
+        "  Q2. When do we ship?",
+        "    1. Tuesday",
+        "    2. After the audit (recommended)",
+        '    Answer: option 1, "Tuesday"',
+        "    Note: The audit can follow",
+      ].join("\n"),
+    );
+  });
+
+  it("takes free text for a question without options", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", setup2);
+
+    await rpc<Todo>("answer", {
+      id: 1,
+      revision: 1,
+      answers: [
+        { option: null, text: "stage.example.com" },
+        { option: 2, text: null },
+      ],
+    });
+
+    expect(sent[0]?.input[0]?.text).toBe(
+      [
+        '[Todo #1 answered] ask: "Staging setup"',
+        "Q1. Which domain?",
+        "  Answer: stage.example.com",
+        "Q2. Which region?",
+        '  Choice: option 2, "us-east-1" (not your recommendation; you recommended option 1, "eu-west-1")',
+      ].join("\n"),
+    );
+  });
+
+  it("needs an answer to every question and names the one that is missing", async () => {
+    const { tool, rpc, sent, only } = await setup();
+    await tool("user_todo_add", setup2);
+
+    await expect(
+      rpc("answer", { id: 1, revision: 1, answers: [{ option: null, text: "stage" }] }),
+    ).rejects.toThrow("Todo #1 has 2 questions; got 1 answer.");
+    await expect(
+      rpc("answer", {
+        id: 1,
+        revision: 1,
+        answers: [
+          { option: null, text: " " },
+          { option: 1, text: null },
+        ],
+      }),
+    ).rejects.toThrow("Question 1: Type an answer.");
+    await expect(
+      rpc("answer", {
+        id: 1,
+        revision: 1,
+        answers: [
+          { option: null, text: "stage" },
+          { option: null, text: null },
+        ],
+      }),
+    ).rejects.toThrow("Question 2: Pick an option or type an answer.");
+    await expect(
+      rpc("answer", {
+        id: 1,
+        revision: 1,
+        answers: [
+          { option: 1, text: null },
+          { option: 1, text: null },
+        ],
+      }),
+    ).rejects.toThrow("Question 1 of todo #1 has no option 1.");
+    expect(sent).toEqual([]);
+    expect((await only()).status).toBe("open");
+  });
+
+  it("replaces the questions in an update and keeps them otherwise", async () => {
+    const { tool, only } = await setup();
+    await tool("user_todo_add", launch);
+
+    await tool("user_todo_update", { id: 1, note: "Audit moved up", priority: "high" });
+    expect((await only()).questions).toHaveLength(2);
+
+    const result = await tool("user_todo_update", {
+      id: 1,
+      note: "Date is settled",
+      questions: [launch.questions[0]],
+    });
+    expect(result.isError).toBe(false);
+    const todo = await only();
+    expect(todo.revision).toBe(3);
+    expect(todo.questions).toEqual([
+      {
+        ask: "Which plan goes live first?",
+        options: [
+          { label: "Pro", detail: "Most signups" },
+          { label: "Basic", detail: null },
+        ],
+        recommended: 1,
+      },
+    ]);
+  });
+});
+
+describe("upgrading stored todos", () => {
+  it("turns each old todo into one titled question and keeps its answer", () => {
+    const db = new Database(":memory:");
+    db.exec(MIGRATIONS[0] ?? "");
+    const insert = db.prepare(
+      `INSERT INTO todos
+        (project_id, thread_id, type, priority, status, title, options,
+         recommended, answer_option, answer_label, answer_text,
+         created_at_ms, updated_at_ms)
+       VALUES ('proj_1', 'thr_a', ?, 'normal', ?, ?, ?, ?, ?, ?, ?, 1, 1)`,
+    );
+    const options = JSON.stringify([
+      { label: "pg-boss", detail: "Runs on the existing database" },
+      { label: "BullMQ", detail: null },
+    ]);
+    insert.run("decide", "answered", "Pick the queue", options, 1, 2, "BullMQ", "Shared Redis");
+    insert.run("ask", "answered", "Name the domain", "[]", null, null, null, "stage.example.com");
+    insert.run("decide", "open", "Pick the region", options, 2, null, null, null);
+    insert.run("decide", "dismissed", "Pick the cache", options, 1, null, null, null);
+
+    for (const statement of MIGRATIONS.slice(1)) db.exec(statement);
+
+    const store = new TodoStore(db);
+    expect(store.get(1)).toMatchObject({
+      questions: [
+        {
+          ask: null,
+          options: [
+            { label: "pg-boss", detail: "Runs on the existing database" },
+            { label: "BullMQ", detail: null },
+          ],
+          recommended: 1,
+        },
+      ],
+      answers: [{ option: 2, optionLabel: "BullMQ", text: "Shared Redis" }],
+    });
+    expect(store.get(2)).toMatchObject({
+      questions: [{ ask: null, options: [], recommended: null }],
+      answers: [{ option: null, optionLabel: null, text: "stage.example.com" }],
+    });
+    expect(store.get(3)).toMatchObject({
+      status: "open",
+      questions: [{ ask: null, recommended: 2 }],
+      answers: null,
+    });
+    expect(store.get(4)).toMatchObject({ status: "dismissed", answers: null });
+    // The upgraded rows satisfy the same schema the app reads.
+    for (const id of [1, 2, 3, 4]) {
+      expect(todoSchema.safeParse(store.get(id)).success).toBe(true);
+    }
+    db.close();
   });
 });
 
@@ -477,7 +721,7 @@ describe("the queue across threads", () => {
       { ...decide, title: "Third", priority: "urgent" },
       OTHER_THREAD,
     );
-    await rpc("answer", { id: 1, revision: 1, option: 1, text: null });
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
 
     expect((await list({ status: "open" })).map((todo) => todo.title)).toEqual([
       "Third",

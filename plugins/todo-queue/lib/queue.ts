@@ -118,7 +118,10 @@ function matchesQuery(todo: Todo, query: string, threadLabel: string): boolean {
     todo.title,
     todo.recommendation ?? "",
     ...todo.points,
-    ...todo.options.map((option) => option.label),
+    ...todo.questions.flatMap((question) => [
+      question.ask ?? "",
+      ...question.options.map((option) => option.label),
+    ]),
     threadLabel,
   ]
     .join("\n")

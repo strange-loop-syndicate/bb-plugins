@@ -1,5 +1,6 @@
-// One todo as a card: the ask, the recommendation pyramid, the options, and
-// the controls to answer it. Finished todos show their outcome instead.
+// One todo as a card: the ask, the recommendation pyramid, its questions with
+// their options, and the controls to answer them. Finished todos show their
+// outcome instead.
 import { useEffect, useState, type ReactNode } from "react";
 import { Markdown } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -10,14 +11,23 @@ import {
   MAX_ANSWER_TEXT,
   PRIORITY_INFO,
   TYPE_INFO,
+  asksInTitle,
   type Todo,
   type TodoPriority,
+  type TodoQuestion,
 } from "../shared/model";
 
 export type Freshness = "new" | "updated";
 
+/** The user's answer to one question, as the card sends it. */
+export interface AnswerInput {
+  option: number | null;
+  text: string | null;
+}
+
 export interface TodoCardActions {
-  answer(todo: Todo, option: number | null, text: string | null): Promise<void>;
+  /** One answer per question of the todo, in order. */
+  answer(todo: Todo, answers: AnswerInput[]): Promise<void>;
   dismiss(todo: Todo, note: string | null): Promise<void>;
   redeliver(todo: Todo): Promise<void>;
   openThread(todo: Todo): void;
@@ -191,9 +201,11 @@ function Outcome({
   let headline: string;
   let body: string | null = null;
   if (todo.status === "answered") {
-    const label = todo.answer?.optionLabel ?? null;
+    // With several questions each one shows its own answer above.
+    const only = todo.questions.length === 1 ? todo.answers?.[0] : undefined;
+    const label = only?.optionLabel ?? null;
     headline = label === null ? `You answered${when}` : `You chose "${label}"${when}`;
-    body = todo.answer?.text ?? null;
+    body = only?.text ?? null;
   } else if (todo.status === "dismissed") {
     headline = `You dismissed this${when}`;
     body = todo.closeReason;
@@ -276,6 +288,23 @@ function Disclosure({
 const TEXTAREA_CLASS =
   "block w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
 
+/** What the user has entered so far for one question. */
+interface AnswerDraft {
+  /** The question this draft belongs to, to tell when an update replaced it. */
+  ask: string | null;
+  option: number | null;
+  text: string;
+  noteOpen: boolean;
+}
+
+function QuestionHeading({ position, ask }: { position: number; ask: string }) {
+  return (
+    <p className="text-sm font-medium leading-snug text-foreground">
+      <span className="text-muted-foreground">{position}.</span> {ask}
+    </p>
+  );
+}
+
 function AnswerForm({
   todo,
   busy,
@@ -287,81 +316,175 @@ function AnswerForm({
   run(work: () => Promise<void>): void;
   actions: TodoCardActions;
 }) {
-  const hasOptions = todo.options.length > 0;
-  const singleOption = todo.options.length === 1;
-  const [selected, setSelected] = useState<number | null>(null);
-  const [text, setText] = useState("");
-  // With no options the text is the answer, so its field is always shown.
-  const [noteOpen, setNoteOpen] = useState(!hasOptions);
+  const { questions } = todo;
+  const several = questions.length > 1;
+  const only = several ? undefined : questions[0];
+  // One option alone needs no list: the send button carries its label.
+  const singleOption = only !== undefined && only.options.length === 1;
+  const blank = (question: TodoQuestion): AnswerDraft => ({
+    ask: question.ask,
+    option: null,
+    text: "",
+    // With no options the text is the answer, so its field is always shown.
+    noteOpen: question.options.length === 0,
+  });
+  const [drafts, setDrafts] = useState<AnswerDraft[]>(() => questions.map(blank));
   const [confirmingDismiss, setConfirmingDismiss] = useState(false);
 
-  // An update can reorder or replace the options; a selection made against
-  // the old list must not carry over to whatever now sits at that position.
-  const optionsKey = todo.options.map((entry) => entry.label).join("\n");
+  // An update can reorder or replace questions and options. A pick made
+  // against the old list must not carry over to whatever now sits at that
+  // position; text typed for a question that is still there is kept.
+  const questionsKey = JSON.stringify(
+    questions.map((question) => [
+      question.ask,
+      question.options.map((entry) => entry.label),
+    ]),
+  );
   useEffect(() => {
-    setSelected(null);
-  }, [optionsKey]);
+    setDrafts((previous) =>
+      questions.map((question, index) => {
+        const before = previous[index];
+        const fresh = blank(question);
+        return before === undefined || before.ask !== question.ask
+          ? fresh
+          : {
+              ...fresh,
+              text: before.text,
+              noteOpen: fresh.noteOpen || before.noteOpen,
+            };
+      }),
+    );
+    // The key stands for the questions' content.
+  }, [questionsKey]);
 
-  const trimmed = text.trim();
-  const option = singleOption ? 1 : selected;
-  const canSend = hasOptions ? option !== null || trimmed !== "" : trimmed !== "";
-  const send = () => {
-    run(() => actions.answer(todo, option, trimmed === "" ? null : trimmed));
+  const edit = (index: number, change: Partial<AnswerDraft>) => {
+    setDrafts((previous) =>
+      previous.map((draft, at) => (at === index ? { ...draft, ...change } : draft)),
+    );
   };
-  const sendLabel = singleOption
-    ? (todo.options[0]?.label ?? "Send")
-    : option === null && trimmed !== "" && hasOptions
-      ? "Send as free text"
-      : "Send answer";
+  const answers = questions.map((question, index) => {
+    const draft = drafts[index] ?? blank(question);
+    const trimmed = draft.text.trim();
+    return {
+      option: singleOption ? 1 : draft.option,
+      text: trimmed === "" ? null : trimmed,
+    };
+  });
+  const answeredCount = answers.filter(
+    (answer) => answer.option !== null || answer.text !== null,
+  ).length;
+  const canSend = answeredCount === questions.length;
+  const send = () => {
+    run(() => actions.answer(todo, answers));
+  };
+  const first = answers[0];
+  const sendLabel = several
+    ? "Send answers"
+    : singleOption
+      ? (only?.options[0]?.label ?? "Send")
+      : first?.option === null &&
+          first.text !== null &&
+          (only?.options.length ?? 0) > 0
+        ? "Send as free text"
+        : "Send answer";
+  // The footer's note button serves a todo with one question; with several,
+  // each question has its own.
+  const footerNote =
+    !several && only !== undefined && !(drafts[0]?.noteOpen ?? false);
+  const dismissNote = several ? null : (first?.text ?? null);
 
   return (
-    <div className="space-y-2">
-      {hasOptions && !singleOption ? (
-        <ul role="radiogroup" aria-label="Options" className="space-y-1.5">
-          {todo.options.map((entry, index) => {
-            const position = index + 1;
-            return (
-              <OptionRow
-                key={entry.label}
-                label={entry.label}
-                detail={entry.detail}
-                recommended={position === todo.recommended}
-                chosen={false}
-                selected={selected === position}
-                onSelect={() =>
-                  setSelected((current) => (current === position ? null : position))
+    <div className={several ? "space-y-3" : "space-y-2"}>
+      {questions.map((question, index) => {
+        const draft = drafts[index] ?? blank(question);
+        const hasOptions = question.options.length > 0;
+        const position = index + 1;
+        const ask = question.ask ?? todo.title;
+        return (
+          <div
+            key={`${position}:${ask}`}
+            role={several ? "group" : undefined}
+            aria-label={several ? `Question ${position}: ${ask}` : undefined}
+            className="space-y-1.5"
+          >
+            {several ? <QuestionHeading position={position} ask={ask} /> : null}
+            {hasOptions && !singleOption ? (
+              <ul
+                role="radiogroup"
+                aria-label={several ? `Options for question ${position}` : "Options"}
+                className="space-y-1.5"
+              >
+                {question.options.map((entry, at) => {
+                  const pick = at + 1;
+                  return (
+                    <OptionRow
+                      key={entry.label}
+                      label={entry.label}
+                      detail={entry.detail}
+                      recommended={pick === question.recommended}
+                      chosen={false}
+                      selected={draft.option === pick}
+                      onSelect={() =>
+                        edit(index, {
+                          option: draft.option === pick ? null : pick,
+                        })
+                      }
+                    />
+                  );
+                })}
+              </ul>
+            ) : null}
+            {draft.noteOpen ? (
+              <textarea
+                value={draft.text}
+                onChange={(event) => edit(index, { text: event.target.value })}
+                maxLength={MAX_ANSWER_TEXT}
+                rows={hasOptions ? 2 : 3}
+                disabled={busy}
+                aria-label={
+                  (hasOptions ? "Note" : "Your answer") +
+                  (several ? ` for question ${position}` : "")
                 }
+                placeholder={
+                  hasOptions
+                    ? "Add a note, or type your own answer instead of picking"
+                    : "Type your answer"
+                }
+                className={TEXTAREA_CLASS}
               />
-            );
-          })}
-        </ul>
-      ) : null}
-      {noteOpen ? (
-        <textarea
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          maxLength={MAX_ANSWER_TEXT}
-          rows={hasOptions ? 2 : 3}
-          disabled={busy}
-          aria-label={hasOptions ? "Note" : "Your answer"}
-          placeholder={
-            hasOptions
-              ? "Add a note, or type your own answer instead of picking"
-              : "Type your answer"
-          }
-          className={TEXTAREA_CLASS}
-        />
-      ) : null}
+            ) : several ? (
+              <button
+                type="button"
+                onClick={() => edit(index, { noteOpen: true })}
+                aria-label={`Add note for question ${position}`}
+                className="flex cursor-pointer items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                <Icon name="Edit" className="size-3.5" aria-hidden />
+                Add note
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" disabled={busy || !canSend} onClick={send}>
           {sendLabel}
         </Button>
-        {noteOpen ? null : (
-          <Button size="sm" variant="ghost" onClick={() => setNoteOpen(true)}>
+        {footerNote ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => edit(0, { noteOpen: true })}
+          >
             <Icon name="Edit" aria-hidden />
             Add note
           </Button>
-        )}
+        ) : null}
+        {several && !canSend ? (
+          <span className="text-xs text-muted-foreground">
+            {answeredCount} of {questions.length} answered
+          </span>
+        ) : null}
         <span className="flex-1" />
         {confirmingDismiss ? (
           <>
@@ -372,9 +495,7 @@ function AnswerForm({
               size="sm"
               variant="destructive"
               disabled={busy}
-              onClick={() =>
-                run(() => actions.dismiss(todo, trimmed === "" ? null : trimmed))
-              }
+              onClick={() => run(() => actions.dismiss(todo, dismissNote))}
             >
               Dismiss todo
             </Button>
@@ -398,6 +519,56 @@ function AnswerForm({
         )}
       </div>
     </div>
+  );
+}
+
+/** The questions of a finished todo, each with what the user answered. */
+function AnsweredQuestions({ todo }: { todo: Todo }) {
+  const titled = asksInTitle(todo);
+  const several = todo.questions.length > 1;
+  return (
+    <>
+      {todo.questions.map((question, index) => {
+        const position = index + 1;
+        const ask = question.ask ?? todo.title;
+        const answer = todo.answers?.[index];
+        // One option alone is not a choice worth listing.
+        const listed = question.options.length > 1;
+        // A todo with one question shows its text answer in the outcome box.
+        const text = several ? (answer?.text ?? null) : null;
+        if (titled && !listed) return null;
+        return (
+          <div key={`${position}:${ask}`} className="space-y-1.5">
+            {titled ? null : <QuestionHeading position={position} ask={ask} />}
+            {listed ? (
+              <ul
+                aria-label={several ? `Options for question ${position}` : "Options"}
+                className="space-y-1.5"
+              >
+                {question.options.map((entry, at) => (
+                  <OptionRow
+                    key={entry.label}
+                    label={entry.label}
+                    detail={entry.detail}
+                    recommended={at + 1 === question.recommended}
+                    chosen={answer?.option === at + 1}
+                    selected={false}
+                  />
+                ))}
+              </ul>
+            ) : null}
+            {text === null ? null : (
+              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  {answer?.option === null ? "Your answer: " : "Your note: "}
+                </span>
+                {text}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </>
   );
 }
 
@@ -507,20 +678,7 @@ export function TodoCard({
         <AnswerForm todo={todo} busy={busy} run={run} actions={actions} />
       ) : (
         <>
-          {todo.options.length > 1 ? (
-            <ul aria-label="Options" className="space-y-1.5">
-              {todo.options.map((entry, index) => (
-                <OptionRow
-                  key={entry.label}
-                  label={entry.label}
-                  detail={entry.detail}
-                  recommended={index + 1 === todo.recommended}
-                  chosen={todo.answer?.option === index + 1}
-                  selected={false}
-                />
-              ))}
-            </ul>
-          ) : null}
+          <AnsweredQuestions todo={todo} />
           <Outcome
             todo={todo}
             nowMs={nowMs}

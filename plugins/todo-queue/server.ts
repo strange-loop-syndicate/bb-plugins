@@ -29,6 +29,7 @@ import {
   BREVITY_PRESETS,
   MAX_OPTIONS,
   MAX_POINTS,
+  MAX_QUESTIONS,
   STATUS_SCOPES,
   TODOS_CHANGED,
   todoDraftSchema,
@@ -40,13 +41,15 @@ import {
 const DELIVERY_MODES = ["auto", "steer-if-active", "queue-if-active"] as const;
 
 const AGENT_INSTRUCTIONS = [
-  "The user's todo queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list) is how you reach the user for anything you need from them: an answer, a decision, a review, an approval, an action only they can take, or an FYI. The user sees each todo in this thread's Todos tab and on one Todos page for all threads. Their answer arrives in this thread as a message.",
-  "- File a todo whenever work depends on the user and they are not answering you live in this thread. A question left only in chat can go unseen. Skip the todo when the user answers you in a live chat.",
-  "- One todo per topic. When new information arrives, call user_todo_update on the existing todo. Never add a second todo or send a follow-up message for the same topic. Close a todo you no longer need with user_todo_close.",
+  "The user's todo queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list) is the only way to ask the user for anything: an answer, a decision, a review, an approval, an action only they can take, or an FYI. The user sees each todo in this thread's Todos tab and on one Todos page for all threads. Their answer arrives in this thread as a message.",
+  "- Ask only through a todo. Do not put a question, a choice or a request for approval in chat text, in a question tool such as AskUserQuestion, or in UI controls (forms, buttons, pick lists). Use UI blocks and other plugins only to show things. In chat, say in one line that you filed the todo.",
+  `- One todo per topic. Related questions on the same task go in one todo as \`questions\` (up to ${MAX_QUESTIONS}), each with its own options and recommended one; the title then names the topic. Unrelated asks get separate todos.`,
+  "- When new information arrives, call user_todo_update on the existing todo. Never add a second todo or send a follow-up message for the same topic. Close a todo you no longer need with user_todo_close. If the user answers in chat instead, act on that and close the todo.",
   "- Write it as a pyramid: the title is the ask, the recommendation is your answer in one sentence, then up to 3 supporting points. Points and options must not overlap and must leave no gap (MECE).",
-  "- Always recommend: mark the option you would pick.",
+  "- Always recommend: mark the option you would pick, for every question.",
   "- Priority: urgent only when work has stopped and cannot wait (it notifies the user), high when it is needed today, normal otherwise.",
   "- Keep it short. Every field has a hard length limit, and an over-long todo is rejected with the exact overages. Use `details` only when the user needs a diagram, table or UI card to answer.",
+  "- Never ask for a password, key or token in a todo: an answer is stored and sent to the thread as plain text. Request secrets with the secrets plugin.",
   "- After filing a todo, carry on with any work that does not depend on the answer.",
 ].join("\n");
 
@@ -91,7 +94,7 @@ async function runRpc<T>(body: () => T | Promise<T>): Promise<T> {
 function describeLimits(policy: ServicePolicy): string {
   const { limits } = policy;
   return [
-    `Limits (characters): title ${limits.title}, recommendation ${limits.recommendation}, each point ${limits.point} (max ${MAX_POINTS} points), option label ${limits.optionLabel}, option detail ${limits.optionDetail} (max ${MAX_OPTIONS} options)`,
+    `Limits (characters): title ${limits.title}, recommendation ${limits.recommendation}, each point ${limits.point} (max ${MAX_POINTS} points), option label ${limits.optionLabel}, option detail ${limits.optionDetail} (max ${MAX_OPTIONS} options), each question ${limits.title} (max ${MAX_QUESTIONS} questions)`,
     policy.allowDetails ? `, details ${limits.details}` : ", details off",
     `, update note ${limits.note}. At most ${policy.maxOpenPerThread} open todos per thread.`,
   ].join("");
@@ -240,7 +243,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.agents.registerTool({
     name: "user_todo_add",
-    description: `Add one todo to the user's queue for this thread: something you need them to answer, decide, review, approve, do, or read. Structured and brief: the ask, your recommended answer, up to ${MAX_POINTS} supporting points, and options with the one you recommend. If an open todo already covers the topic, call user_todo_update instead. ${limitsText}`,
+    description: `Add one todo to the user's queue for this thread: something you need them to answer, decide, review, approve, do, or read. Structured and brief: the ask, your recommended answer, up to ${MAX_POINTS} supporting points, and options with the one you recommend. Several related questions on one topic go in one todo as \`questions\`. If an open todo already covers the topic, call user_todo_update instead. ${limitsText}`,
     instructions: AGENT_INSTRUCTIONS,
     presentation: {
       label: {
@@ -273,7 +276,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.agents.registerTool({
     name: "user_todo_update",
-    description: `Change one of this thread's open todos in place when new information arrives: pass its id, a one-line note on what changed, and only the fields to replace. A new options list needs \`recommended\` again. The user sees the todo marked as updated with your note. ${limitsText}`,
+    description: `Change one of this thread's open todos in place when new information arrives: pass its id, a one-line note on what changed, and only the fields to replace. A new options list needs \`recommended\` again; \`questions\` replaces every question. The user sees the todo marked as updated with your note. ${limitsText}`,
     presentation: {
       label: {
         pending: "Updating a todo for the user",
@@ -392,7 +395,7 @@ export default async function plugin(bb: BbPluginApi) {
     type: "string",
     required: true,
     description:
-      'The todo as JSON, e.g. \'{"type":"decide","title":"Pick the queue","recommendation":"Use pg-boss: it reuses our Postgres.","options":[{"label":"pg-boss"},{"label":"BullMQ"}],"recommended":1}\'',
+      'The todo as JSON, e.g. \'{"type":"decide","title":"Pick the queue","recommendation":"Use pg-boss: it reuses our Postgres.","options":[{"label":"pg-boss"},{"label":"BullMQ"}],"recommended":1}\'. For several related questions use "questions":[{"ask":"…","options":[…],"recommended":1}] instead of options.',
   } as const;
 
   function cliError(cause: unknown): never {

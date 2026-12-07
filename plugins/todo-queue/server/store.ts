@@ -10,7 +10,7 @@ import {
   type Todo,
   type TodoAnswer,
   type TodoHistoryEntry,
-  type TodoOption,
+  type TodoQuestion,
   type TodoPriority,
   type TodoStatus,
   type TodoType,
@@ -49,6 +49,21 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX todos_status ON todos(status, created_at_ms);
   CREATE INDEX todos_thread ON todos(thread_id, status);`,
+  // A todo may ask several questions. Each old row becomes one question that
+  // its title asks, and its answer becomes that question's answer.
+  `ALTER TABLE todos ADD COLUMN questions TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE todos ADD COLUMN answers TEXT;
+  UPDATE todos SET
+    questions = json_array(json_object(
+      'ask', NULL, 'options', json(options), 'recommended', recommended)),
+    answers = CASE WHEN status = 'answered' THEN json_array(json_object(
+      'option', answer_option, 'optionLabel', answer_label,
+      'text', answer_text)) ELSE NULL END;
+  ALTER TABLE todos DROP COLUMN options;
+  ALTER TABLE todos DROP COLUMN recommended;
+  ALTER TABLE todos DROP COLUMN answer_option;
+  ALTER TABLE todos DROP COLUMN answer_label;
+  ALTER TABLE todos DROP COLUMN answer_text;`,
 ];
 
 interface TodoRow {
@@ -63,8 +78,7 @@ interface TodoRow {
   title: string;
   recommendation: string | null;
   points: string;
-  options: string;
-  recommended: number | null;
+  questions: string;
   details: string | null;
   revision: number;
   seen_revision: number;
@@ -73,16 +87,13 @@ interface TodoRow {
   created_at_ms: number;
   updated_at_ms: number;
   closed_at_ms: number | null;
-  answer_option: number | null;
-  answer_label: string | null;
-  answer_text: string | null;
+  answers: string | null;
   close_reason: string | null;
   delivery: Delivery | null;
   delivery_error: string | null;
 }
 
 function toTodo(row: TodoRow): Todo {
-  const answered = row.status === "answered";
   return {
     id: row.id,
     projectId: row.project_id,
@@ -95,8 +106,7 @@ function toTodo(row: TodoRow): Todo {
     title: row.title,
     recommendation: row.recommendation,
     points: JSON.parse(row.points) as string[],
-    options: JSON.parse(row.options) as TodoOption[],
-    recommended: row.recommended,
+    questions: JSON.parse(row.questions) as TodoQuestion[],
     details: row.details,
     revision: row.revision,
     seenRevision: row.seen_revision,
@@ -105,13 +115,10 @@ function toTodo(row: TodoRow): Todo {
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
     closedAtMs: row.closed_at_ms,
-    answer: answered
-      ? {
-          option: row.answer_option,
-          optionLabel: row.answer_label,
-          text: row.answer_text,
-        }
-      : null,
+    answers:
+      row.status === "answered" && row.answers !== null
+        ? (JSON.parse(row.answers) as TodoAnswer[])
+        : null,
     closeReason: row.close_reason,
     delivery: row.delivery,
     deliveryError: row.delivery_error,
@@ -173,9 +180,9 @@ export class TodoStore {
       .prepare(
         `INSERT INTO todos
           (project_id, thread_id, thread_title, type, priority, title,
-           recommendation, points, options, recommended, details,
+           recommendation, points, questions, details,
            created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.projectId,
@@ -186,8 +193,7 @@ export class TodoStore {
         todo.title,
         todo.recommendation,
         JSON.stringify(todo.points),
-        JSON.stringify(todo.options),
-        todo.recommended,
+        JSON.stringify(todo.questions),
         todo.details,
         input.nowMs,
         input.nowMs,
@@ -216,7 +222,7 @@ export class TodoStore {
         .prepare(
           `UPDATE todos SET
             type = ?, priority = ?, title = ?, recommendation = ?, points = ?,
-            options = ?, recommended = ?, details = ?, revision = ?,
+            questions = ?, details = ?, revision = ?,
             change_note = ?, history = ?, updated_at_ms = ?,
             thread_title = COALESCE(?, thread_title)
            WHERE id = ? AND status = 'open'`,
@@ -227,8 +233,7 @@ export class TodoStore {
           todo.title,
           todo.recommendation,
           JSON.stringify(todo.points),
-          JSON.stringify(todo.options),
-          todo.recommended,
+          JSON.stringify(todo.questions),
           todo.details,
           revision,
           input.note,
@@ -243,27 +248,24 @@ export class TodoStore {
   }
 
   /**
-   * Record the user's answer to the revision they saw. Null when the todo is
-   * not open any more or has been updated since.
+   * Record the user's answers, one per question, to the revision they saw.
+   * Null when the todo is not open any more or has been updated since.
    */
   answer(input: {
     id: number;
     revision: number;
-    answer: TodoAnswer;
+    answers: TodoAnswer[];
     nowMs: number;
   }): Todo | null {
     const result = this.db
       .prepare(
         `UPDATE todos SET
-          status = 'answered', answer_option = ?, answer_label = ?,
-          answer_text = ?, closed_at_ms = ?, updated_at_ms = ?,
-          seen_revision = revision
+          status = 'answered', answers = ?, closed_at_ms = ?,
+          updated_at_ms = ?, seen_revision = revision
          WHERE id = ? AND status = 'open' AND revision = ?`,
       )
       .run(
-        input.answer.option,
-        input.answer.optionLabel,
-        input.answer.text,
+        JSON.stringify(input.answers),
         input.nowMs,
         input.nowMs,
         input.id,

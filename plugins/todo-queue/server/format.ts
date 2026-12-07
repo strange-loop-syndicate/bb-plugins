@@ -1,6 +1,11 @@
 // Plain-text renderings of a todo: what agents read back from the tools and
 // the CLI, and the message a thread receives when the user answers.
-import { type Todo } from "../shared/model";
+import {
+  asksInTitle,
+  type Todo,
+  type TodoAnswer,
+  type TodoQuestion,
+} from "../shared/model";
 
 function quote(text: string): string {
   return `"${text}"`;
@@ -13,17 +18,48 @@ export function formatTodoLine(todo: Todo): string {
   return `#${todo.id} [${todo.type} · ${todo.priority}] ${quote(todo.title)}${revision}${status}`;
 }
 
-function formatOutcome(todo: Todo): string[] {
+function formatOptions(question: TodoQuestion, indent: string): string[] {
+  return question.options.map((option, index) => {
+    const position = index + 1;
+    const mark = position === question.recommended ? " (recommended)" : "";
+    const detail = option.detail === null ? "" : ` — ${option.detail}`;
+    return `${indent}${position}. ${option.label}${mark}${detail}`;
+  });
+}
+
+function formatAnswer(answer: TodoAnswer, indent: string): string[] {
   const lines: string[] = [];
-  if (todo.status === "answered" && todo.answer !== null) {
-    const { option, optionLabel, text } = todo.answer;
-    if (option !== null) {
-      lines.push(`  Answer: option ${option}, ${quote(optionLabel ?? "")}`);
-    }
-    if (text !== null) {
-      lines.push(`  ${option === null ? "Answer" : "Note"}: ${text}`);
-    }
-  } else if (todo.status === "dismissed") {
+  if (answer.option !== null) {
+    lines.push(
+      `${indent}Answer: option ${answer.option}, ${quote(answer.optionLabel ?? "")}`,
+    );
+  }
+  if (answer.text !== null) {
+    lines.push(
+      `${indent}${answer.option === null ? "Answer" : "Note"}: ${answer.text}`,
+    );
+  }
+  return lines;
+}
+
+/** Each question with its options and, once answered, the user's answer. */
+function formatQuestions(todo: Todo): string[] {
+  const titled = asksInTitle(todo);
+  const indent = titled ? "  " : "    ";
+  const lines: string[] = [];
+  todo.questions.forEach((question, index) => {
+    if (!titled) lines.push(`  Q${index + 1}. ${question.ask ?? todo.title}`);
+    lines.push(...formatOptions(question, indent));
+    const answer =
+      todo.status === "answered" ? todo.answers?.[index] : undefined;
+    if (answer !== undefined) lines.push(...formatAnswer(answer, indent));
+  });
+  return lines;
+}
+
+function formatClosure(todo: Todo): string[] {
+  const lines: string[] = [];
+  if (todo.status === "dismissed") {
     lines.push(
       `  Dismissed by the user without an answer${todo.closeReason === null ? "." : `: ${todo.closeReason}`}`,
     );
@@ -33,20 +69,15 @@ function formatOutcome(todo: Todo): string[] {
   return lines;
 }
 
-/** A todo with its recommendation, options, and outcome, for list output. */
+/** A todo with its recommendation, questions, and outcome, for list output. */
 export function formatTodoBlock(todo: Todo): string {
   const lines = [formatTodoLine(todo)];
   if (todo.recommendation !== null) {
     lines.push(`  Recommendation: ${todo.recommendation}`);
   }
   for (const point of todo.points) lines.push(`  - ${point}`);
-  todo.options.forEach((option, index) => {
-    const position = index + 1;
-    const mark = position === todo.recommended ? " (recommended)" : "";
-    const detail = option.detail === null ? "" : ` — ${option.detail}`;
-    lines.push(`  ${position}. ${option.label}${mark}${detail}`);
-  });
-  lines.push(...formatOutcome(todo));
+  lines.push(...formatQuestions(todo));
+  lines.push(...formatClosure(todo));
   return lines.join("\n");
 }
 
@@ -60,21 +91,33 @@ export function formatAnswerMessage(todo: Todo): string {
   const lines = [
     `[Todo #${todo.id} answered] ${todo.type}: ${quote(todo.title)}`,
   ];
-  const answer = todo.answer;
-  if (answer !== null && answer.option !== null) {
-    const verdict =
-      todo.recommended === null
-        ? ""
-        : answer.option === todo.recommended
-          ? " (your recommendation)"
-          : ` (not your recommendation; you recommended option ${todo.recommended}, ${quote(todo.options[todo.recommended - 1]?.label ?? "")})`;
-    lines.push(
-      `Choice: option ${answer.option}, ${quote(answer.optionLabel ?? "")}${verdict}`,
-    );
-  }
-  if (answer !== null && answer.text !== null) {
-    lines.push(`${answer.option === null ? "Answer" : "Note"}: ${answer.text}`);
-  }
+  const titled = asksInTitle(todo);
+  const indent = titled ? "" : "  ";
+  todo.questions.forEach((question, index) => {
+    if (!titled) lines.push(`Q${index + 1}. ${question.ask ?? todo.title}`);
+    const answer = todo.answers?.[index];
+    if (answer === undefined) {
+      lines.push(`${indent}No answer.`);
+      return;
+    }
+    if (answer.option !== null) {
+      const { recommended } = question;
+      const verdict =
+        recommended === null
+          ? ""
+          : answer.option === recommended
+            ? " (your recommendation)"
+            : ` (not your recommendation; you recommended option ${recommended}, ${quote(question.options[recommended - 1]?.label ?? "")})`;
+      lines.push(
+        `${indent}Choice: option ${answer.option}, ${quote(answer.optionLabel ?? "")}${verdict}`,
+      );
+    }
+    if (answer.text !== null) {
+      lines.push(
+        `${indent}${answer.option === null ? "Answer" : "Note"}: ${answer.text}`,
+      );
+    }
+  });
   return lines.join("\n");
 }
 

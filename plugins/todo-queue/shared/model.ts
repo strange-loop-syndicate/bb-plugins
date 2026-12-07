@@ -102,6 +102,8 @@ export const TODOS_CHANGED = "todos-changed";
 
 export const MAX_POINTS = 3;
 export const MAX_OPTIONS = 5;
+/** Questions one todo may hold; they must belong to the same topic. */
+export const MAX_QUESTIONS = 4;
 /** Change notes kept on a todo; older ones drop off. */
 export const MAX_HISTORY = 20;
 /** Longest free-text answer the user can send. */
@@ -164,6 +166,15 @@ const optionSchema = z.object({
   detail: z.string().nullable(),
 });
 
+const questionSchema = z.object({
+  /** The question's own wording; null when the todo's title is the question. */
+  ask: z.string().nullable(),
+  options: z.array(optionSchema),
+  /** 1-based index into `options`; null when there is nothing to pick. */
+  recommended: z.number().int().positive().nullable(),
+});
+export type TodoQuestion = z.infer<typeof questionSchema>;
+
 const historyEntrySchema = z.object({
   revision: z.number().int().positive(),
   atMs: z.number().int().nonnegative(),
@@ -171,8 +182,9 @@ const historyEntrySchema = z.object({
 });
 export type TodoHistoryEntry = z.infer<typeof historyEntrySchema>;
 
+/** The user's answer to one question. */
 const answerSchema = z.object({
-  /** 1-based index into `options`; null for a free-text answer. */
+  /** 1-based index into the question's options; null for a free-text answer. */
   option: z.number().int().positive().nullable(),
   optionLabel: z.string().nullable(),
   text: z.string().nullable(),
@@ -191,9 +203,8 @@ export const todoSchema = z.object({
   title: z.string(),
   recommendation: z.string().nullable(),
   points: z.array(z.string()),
-  options: z.array(optionSchema),
-  /** 1-based index into `options`; null when there is nothing to pick. */
-  recommended: z.number().int().positive().nullable(),
+  /** At least one. A todo with one question usually asks it in its title. */
+  questions: z.array(questionSchema).min(1),
   details: z.string().nullable(),
   revision: z.number().int().positive(),
   /** The last revision the user saw; 0 before the first view. */
@@ -203,7 +214,8 @@ export const todoSchema = z.object({
   createdAtMs: z.number().int().nonnegative(),
   updatedAtMs: z.number().int().nonnegative(),
   closedAtMs: z.number().int().nonnegative().nullable(),
-  answer: answerSchema.nullable(),
+  /** One answer per question, in order; null until the user answers. */
+  answers: z.array(answerSchema).nullable(),
   /** Why an agent withdrew it, or the user's note on a dismissal. */
   closeReason: z.string().nullable(),
   delivery: z.enum(DELIVERIES).nullable(),
@@ -224,6 +236,25 @@ const optionInputSchema = z
     detail: line
       .optional()
       .describe("One line: what happens if the user picks this option."),
+  })
+  .strict();
+
+const questionInputSchema = z
+  .object({
+    ask: line.describe("The question in one line."),
+    options: z
+      .array(optionInputSchema)
+      .optional()
+      .describe(
+        `2 to ${MAX_OPTIONS} mutually exclusive options. Omit when the answer is free text.`,
+      ),
+    recommended: z
+      .number()
+      .int()
+      .optional()
+      .describe(
+        "1-based position of the option you recommend. Required when the question has options.",
+      ),
   })
   .strict();
 
@@ -258,7 +289,7 @@ export const todoDraftSchema = z
       .array(optionInputSchema)
       .optional()
       .describe(
-        `Up to ${MAX_OPTIONS} mutually exclusive options that together cover the realistic choices. Required for decide. Omit for approve, review, do and fyi to get the standard pair. Omit for ask when the answer is free text.`,
+        `For a todo with one question (its title): up to ${MAX_OPTIONS} mutually exclusive options that together cover the realistic choices. Required for decide. Omit for approve, review, do and fyi to get the standard pair. Omit for ask when the answer is free text.`,
       ),
     recommended: z
       .number()
@@ -266,6 +297,12 @@ export const todoDraftSchema = z
       .optional()
       .describe(
         "1-based position of the option you recommend. Required when you give two or more options.",
+      ),
+    questions: z
+      .array(questionInputSchema)
+      .optional()
+      .describe(
+        `Use instead of options when one topic needs several answers: up to ${MAX_QUESTIONS} related questions, each with its own options and recommended. The title then names the topic. Do not also pass options or recommended.`,
       ),
     details: z
       .string()
@@ -295,8 +332,7 @@ export interface NormalizedTodo {
   title: string;
   recommendation: string | null;
   points: string[];
-  options: TodoOption[];
-  recommended: number | null;
+  questions: TodoQuestion[];
   details: string | null;
 }
 
@@ -329,6 +365,168 @@ function checkLength(
   if (length > limit) {
     problems.push(`${field} is ${length} characters; the limit is ${limit}.`);
   }
+}
+
+type OptionInput = z.infer<typeof optionInputSchema>;
+
+/** Clean an option list and report what breaks the format. */
+function normalizeOptions(
+  problems: string[],
+  field: string,
+  given: readonly OptionInput[],
+  limits: TodoLimits,
+): TodoOption[] {
+  const options = given.map((option) => {
+    const detail = singleLine(option.detail ?? "");
+    return {
+      label: singleLine(option.label),
+      detail: detail === "" ? null : detail,
+    };
+  });
+  if (options.length > MAX_OPTIONS) {
+    problems.push(
+      `${field} has ${options.length} entries; the limit is ${MAX_OPTIONS}.`,
+    );
+  }
+  options.forEach((option, index) => {
+    const entry = `${field}[${index + 1}]`;
+    if (option.label === "") problems.push(`${entry}.label is empty.`);
+    checkLength(problems, `${entry}.label`, option.label, limits.optionLabel);
+    if (option.detail !== null) {
+      checkLength(
+        problems,
+        `${entry}.detail`,
+        option.detail,
+        limits.optionDetail,
+      );
+    }
+    if (CATCH_ALL_OPTION.test(option.label)) {
+      problems.push(
+        `${entry} "${option.label}" is a catch-all. Remove it: the user can always type a free-text answer.`,
+      );
+    }
+  });
+  const labels = options.map((option) => option.label.toLowerCase());
+  if (new Set(labels).size < labels.length) {
+    problems.push(
+      `${field} repeat a label; options must be mutually exclusive.`,
+    );
+  }
+  return options;
+}
+
+/** Which option is recommended, or a problem when it is missing or off the list. */
+function resolveRecommended(
+  problems: string[],
+  field: string,
+  options: readonly TodoOption[],
+  given: number | undefined,
+  /** True when the plugin may pick option 1 itself. */
+  defaultsToFirst: boolean,
+): number | null {
+  if (options.length === 0) {
+    if (given !== undefined) {
+      problems.push(`${field} is set but there are no options.`);
+    }
+    return null;
+  }
+  if (given === undefined) {
+    if (defaultsToFirst) return 1;
+    problems.push(
+      `${field} is required: give the 1-based position of the option you recommend.`,
+    );
+    return null;
+  }
+  if (given < 1 || given > options.length) {
+    problems.push(
+      `${field} is ${given}; it must be between 1 and ${options.length}.`,
+    );
+    return null;
+  }
+  return given;
+}
+
+/** The one question of a todo that asks it in its title. */
+function normalizeTitleQuestion(
+  problems: string[],
+  draft: TodoDraft,
+  limits: TodoLimits,
+): TodoQuestion {
+  const given = draft.options ?? [];
+  const usesDefaults = given.length === 0;
+  const options = usesDefaults
+    ? TYPE_INFO[draft.type].defaultOptions.map((label) => ({
+        label,
+        detail: null,
+      }))
+    : normalizeOptions(problems, "options", given, limits);
+  if (draft.type === "decide" && options.length < 2) {
+    problems.push("a decide todo needs at least 2 options.");
+  }
+  const recommended = resolveRecommended(
+    problems,
+    "recommended",
+    options,
+    draft.recommended,
+    usesDefaults || options.length === 1,
+  );
+  return { ask: null, options, recommended };
+}
+
+/** Several related questions under one topic. */
+function normalizeQuestionList(
+  problems: string[],
+  draft: TodoDraft,
+  given: readonly z.infer<typeof questionInputSchema>[],
+  limits: TodoLimits,
+): TodoQuestion[] {
+  if (draft.options !== undefined || draft.recommended !== undefined) {
+    problems.push(
+      "give either questions or options, not both: with questions, each question carries its own options and recommended.",
+    );
+  }
+  if (given.length === 0) {
+    problems.push(
+      "questions is empty: give at least one, or leave it out and use options.",
+    );
+  }
+  if (given.length > MAX_QUESTIONS) {
+    problems.push(
+      `questions has ${given.length} entries; the limit is ${MAX_QUESTIONS}. Keep a todo to one topic.`,
+    );
+  }
+  const questions = given.map((question, index) => {
+    const field = `questions[${index + 1}]`;
+    const ask = singleLine(question.ask);
+    if (ask === "") problems.push(`${field}.ask is empty.`);
+    checkLength(problems, `${field}.ask`, ask, limits.title);
+    const options = normalizeOptions(
+      problems,
+      `${field}.options`,
+      question.options ?? [],
+      limits,
+    );
+    if (draft.type === "decide" && options.length < 2) {
+      problems.push(`${field} needs at least 2 options in a decide todo.`);
+    } else if (options.length === 1) {
+      problems.push(
+        `${field} has 1 option; give at least 2, or none for a free-text answer.`,
+      );
+    }
+    const recommended = resolveRecommended(
+      problems,
+      `${field}.recommended`,
+      options,
+      question.recommended,
+      false,
+    );
+    return { ask, options, recommended };
+  });
+  const asks = questions.map((question) => question.ask.toLowerCase());
+  if (new Set(asks).size < asks.length) {
+    problems.push("questions repeat each other; each must ask something else.");
+  }
+  return questions;
 }
 
 /**
@@ -379,69 +577,10 @@ export function normalizeDraft(
     problems.push("points repeat each other; each point must be distinct.");
   }
 
-  const givenOptions = draft.options ?? [];
-  const usesDefaults = givenOptions.length === 0;
-  const options: TodoOption[] = usesDefaults
-    ? TYPE_INFO[type].defaultOptions.map((label) => ({ label, detail: null }))
-    : givenOptions.map((option) => {
-        const detail = singleLine(option.detail ?? "");
-        return {
-          label: singleLine(option.label),
-          detail: detail === "" ? null : detail,
-        };
-      });
-  if (type === "decide" && options.length < 2) {
-    problems.push("a decide todo needs at least 2 options.");
-  }
-  if (options.length > MAX_OPTIONS) {
-    problems.push(
-      `options has ${options.length} entries; the limit is ${MAX_OPTIONS}.`,
-    );
-  }
-  options.forEach((option, index) => {
-    const field = `options[${index + 1}]`;
-    if (option.label === "") problems.push(`${field}.label is empty.`);
-    checkLength(problems, `${field}.label`, option.label, limits.optionLabel);
-    if (option.detail !== null) {
-      checkLength(
-        problems,
-        `${field}.detail`,
-        option.detail,
-        limits.optionDetail,
-      );
-    }
-    if (CATCH_ALL_OPTION.test(option.label)) {
-      problems.push(
-        `${field} "${option.label}" is a catch-all. Remove it: the user can always type a free-text answer.`,
-      );
-    }
-  });
-  const labels = options.map((option) => option.label.toLowerCase());
-  if (new Set(labels).size < labels.length) {
-    problems.push(
-      "options repeat a label; options must be mutually exclusive.",
-    );
-  }
-
-  let recommended: number | null = draft.recommended ?? null;
-  if (options.length === 0) {
-    if (recommended !== null) {
-      problems.push("recommended is set but there are no options.");
-    }
-    recommended = null;
-  } else if (recommended === null) {
-    if (usesDefaults || options.length === 1) {
-      recommended = 1;
-    } else {
-      problems.push(
-        "recommended is required: give the 1-based position of the option you recommend.",
-      );
-    }
-  } else if (recommended < 1 || recommended > options.length) {
-    problems.push(
-      `recommended is ${recommended}; it must be between 1 and ${options.length}.`,
-    );
-  }
+  const questions =
+    draft.questions === undefined
+      ? [normalizeTitleQuestion(problems, draft, limits)]
+      : normalizeQuestionList(problems, draft, draft.questions, limits);
 
   const detailsText = (draft.details ?? "").trim();
   const details = detailsText === "" ? null : detailsText;
@@ -464,8 +603,7 @@ export function normalizeDraft(
       title,
       recommendation,
       points,
-      options,
-      recommended,
+      questions,
       details,
     },
   };
@@ -476,28 +614,60 @@ export function normalizeDraft(
  * left out of the patch keeps its stored value.
  */
 export function applyPatch(current: Todo, patch: TodoPatch): TodoDraft {
-  const optionsReplaced = patch.options !== undefined;
   const draft: TodoDraft = {
     type: patch.type ?? current.type,
     priority: patch.priority ?? current.priority,
     title: patch.title ?? current.title,
     recommendation: patch.recommendation ?? current.recommendation ?? undefined,
     points: patch.points ?? current.points,
-    options: optionsReplaced
-      ? patch.options
-      : current.options.map((option) => ({
-          label: option.label,
-          ...(option.detail === null ? {} : { detail: option.detail }),
-        })),
     details: patch.details ?? current.details ?? undefined,
   };
-  // A new option list invalidates the stored position, so the agent must
-  // restate which option it recommends.
-  const recommended =
-    patch.recommended ??
-    (optionsReplaced ? undefined : (current.recommended ?? undefined));
-  if (recommended !== undefined) draft.recommended = recommended;
+  const toInput = (option: TodoOption) => ({
+    label: option.label,
+    ...(option.detail === null ? {} : { detail: option.detail }),
+  });
+  if (patch.questions !== undefined) {
+    draft.questions = patch.questions;
+    // Passed through so the format check can refuse the mix.
+    if (patch.options !== undefined) draft.options = patch.options;
+    if (patch.recommended !== undefined) draft.recommended = patch.recommended;
+    return draft;
+  }
+  const titleQuestion = asksInTitle(current) ? current.questions[0] : undefined;
+  if (patch.options !== undefined || titleQuestion !== undefined) {
+    draft.options = patch.options ?? titleQuestion?.options.map(toInput) ?? [];
+    // A new option list invalidates the stored position, so the agent must
+    // restate which option it recommends.
+    const recommended =
+      patch.recommended ??
+      (patch.options === undefined
+        ? (titleQuestion?.recommended ?? undefined)
+        : undefined);
+    if (recommended !== undefined) draft.recommended = recommended;
+    return draft;
+  }
+  draft.questions = current.questions.map((question) => ({
+    ask: question.ask ?? current.title,
+    options: question.options.map(toInput),
+    ...(question.recommended === null
+      ? {}
+      : { recommended: question.recommended }),
+  }));
+  if (patch.recommended !== undefined) draft.recommended = patch.recommended;
   return draft;
+}
+
+/** True when the todo has one question and its title asks it. */
+export function asksInTitle(todo: Pick<Todo, "questions">): boolean {
+  return todo.questions.length === 1 && todo.questions[0]?.ask === null;
+}
+
+/** The wording of a question: its own, or the title for a title question. */
+export function questionText(
+  todo: Pick<Todo, "title" | "questions">,
+  index: number,
+): string {
+  return todo.questions[index]?.ask ?? todo.title;
 }
 
 export function isDone(status: TodoStatus): boolean {

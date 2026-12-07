@@ -188,12 +188,11 @@ export function QueueView({
 
   const actions = useMemo<TodoCardActions>(
     () => ({
-      async answer(todo, option, text) {
+      async answer(todo, answers) {
         const answered = await rpc.call("answer", {
           id: todo.id,
           revision: todo.revision,
-          option,
-          text,
+          answers,
         });
         refetch();
         if (answered.delivery === "failed") {

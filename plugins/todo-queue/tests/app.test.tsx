@@ -5,7 +5,7 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { resetQueueSummaryForTests } from "../hooks/use-todos";
 import type { QueueSummaryDto } from "../server/contract";
 import type { Todo } from "../shared/model";
-import { makeTodo } from "./fixtures";
+import { makeTodo, titleQuestion } from "./fixtures";
 
 const app = await loadPluginApp(() => import("../app"));
 const page = app.navPanels[0]!;
@@ -30,10 +30,7 @@ const urgentApprove = makeTodo({
   title: "Approve the production deploy",
   recommendation: "Approve: every check is green.",
   points: [],
-  options: [
-    { label: "Approve", detail: null },
-    { label: "Reject", detail: null },
-  ],
+  questions: titleQuestion(["Approve", "Reject"]),
   threadId: "thr_b",
   threadTitle: "Deploy",
   projectId: "proj_2",
@@ -187,7 +184,7 @@ describe("the Todos page", () => {
 
     await waitFor(() => {
       expect(backend.answered).toEqual([
-        { id: 1, revision: 3, option: 2, text: null },
+        { id: 1, revision: 3, answers: [{ option: 2, text: null }] },
       ]);
     });
   });
@@ -204,14 +201,14 @@ describe("the Todos page", () => {
 
     await waitFor(() => {
       expect(backend.answered).toEqual([
-        { id: 1, revision: 1, option: null, text: "Use SQS instead" },
+        { id: 1, revision: 1, answers: [{ option: null, text: "Use SQS instead" }] },
       ]);
     });
   });
 
   it("asks for typed text when a todo has no options", async () => {
     const { slot, backend } = renderPage([
-      makeTodo({ type: "ask", options: [], recommended: null }),
+      makeTodo({ type: "ask", questions: titleQuestion([]) }),
     ]);
     const card = await slot.findByRole("article");
 
@@ -225,7 +222,7 @@ describe("the Todos page", () => {
 
     await waitFor(() => {
       expect(backend.answered).toEqual([
-        { id: 1, revision: 1, option: null, text: "stage.example.com" },
+        { id: 1, revision: 1, answers: [{ option: null, text: "stage.example.com" }] },
       ]);
     });
   });
@@ -234,8 +231,7 @@ describe("the Todos page", () => {
     const { slot, backend } = renderPage([
       makeTodo({
         type: "fyi",
-        options: [{ label: "Acknowledge", detail: null }],
-        recommended: 1,
+        questions: titleQuestion(["Acknowledge"]),
       }),
     ]);
     const card = await slot.findByRole("article");
@@ -243,9 +239,144 @@ describe("the Todos page", () => {
 
     await waitFor(() => {
       expect(backend.answered).toEqual([
-        { id: 1, revision: 1, option: 1, text: null },
+        { id: 1, revision: 1, answers: [{ option: 1, text: null }] },
       ]);
     });
+  });
+
+  const launch = makeTodo({
+    title: "Pricing page launch",
+    questions: [
+      {
+        ask: "Which plan goes live first?",
+        options: [
+          { label: "Pro", detail: "Most signups" },
+          { label: "Basic", detail: null },
+        ],
+        recommended: 1,
+      },
+      { ask: "Who announces it?", options: [], recommended: null },
+    ],
+  });
+
+  it("asks several questions in one card and sends the answers together", async () => {
+    const { slot, backend } = renderPage([launch]);
+    const card = await slot.findByRole("article");
+
+    const first = within(card).getByRole("group", {
+      name: "Question 1: Which plan goes live first?",
+    });
+    const second = within(card).getByRole("group", {
+      name: "Question 2: Who announces it?",
+    });
+    expect(
+      within(first)
+        .getAllByRole("radio")
+        .map((option) => option.textContent),
+    ).toEqual(["ProRecommendedMost signups", "Basic"]);
+    expect(within(second).queryByRole("radio")).toBeNull();
+
+    // Every question needs an answer before the todo can be sent.
+    const send = within(card).getByRole("button", { name: "Send answers" });
+    expect(send).toHaveProperty("disabled", true);
+    fireEvent.click(within(first).getByRole("radio", { name: /Basic/u }));
+    expect(send).toHaveProperty("disabled", true);
+    expect(card.textContent).toContain("1 of 2 answered");
+    fireEvent.change(
+      within(second).getByRole("textbox", { name: "Your answer for question 2" }),
+      { target: { value: " Marketing " } },
+    );
+    expect(send).toHaveProperty("disabled", false);
+    fireEvent.click(send);
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        {
+          id: 1,
+          revision: 1,
+          answers: [
+            { option: 2, text: null },
+            { option: null, text: "Marketing" },
+          ],
+        },
+      ]);
+    });
+  });
+
+  it("takes a note per question", async () => {
+    const { slot, backend } = renderPage([launch]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("radio", { name: /Pro/u }));
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Add note for question 1" }),
+    );
+    fireEvent.change(
+      within(card).getByRole("textbox", { name: "Note for question 1" }),
+      { target: { value: "Annual billing only" } },
+    );
+    fireEvent.change(
+      within(card).getByRole("textbox", { name: "Your answer for question 2" }),
+      { target: { value: "Marketing" } },
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Send answers" }));
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        {
+          id: 1,
+          revision: 1,
+          answers: [
+            { option: 1, text: "Annual billing only" },
+            { option: null, text: "Marketing" },
+          ],
+        },
+      ]);
+    });
+  });
+
+  it("drops a pick when an update replaces that question's options", async () => {
+    const { slot, backend } = renderPage([launch]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("radio", { name: /Basic/u }));
+    fireEvent.change(
+      within(card).getByRole("textbox", { name: "Your answer for question 2" }),
+      { target: { value: "Marketing" } },
+    );
+
+    backend.todos = [
+      {
+        ...launch,
+        revision: 2,
+        questions: [
+          {
+            ask: "Which plan goes live first?",
+            options: [
+              { label: "Basic", detail: null },
+              { label: "Team", detail: null },
+            ],
+            recommended: 2,
+          },
+          { ask: "Who announces it?", options: [], recommended: null },
+        ],
+      },
+    ];
+    await slot.behavior.emitRealtime("todos-changed", {});
+
+    await within(card).findByRole("radio", { name: /Team/u });
+    // "Basic" moved to position 1; the old pick of position 2 must not turn
+    // into "Team". The typed answer to the unchanged question stays.
+    expect(
+      within(card)
+        .getAllByRole("radio")
+        .map((option) => option.getAttribute("aria-checked")),
+    ).toEqual(["false", "false"]);
+    expect(
+      within(card).getByRole("textbox", { name: "Your answer for question 2" }),
+    ).toHaveProperty("value", "Marketing");
+    expect(
+      within(card).getByRole("button", { name: "Send answers" }),
+    ).toHaveProperty("disabled", true);
   });
 
   it("filters by type and priority, and clears the filters", async () => {
@@ -324,7 +455,9 @@ describe("the Todos page", () => {
     const answered = makeTodo({
       status: "answered",
       closedAtMs: Date.now() - 60_000,
-      answer: { option: 2, optionLabel: "BullMQ", text: "Use the shared Redis" },
+      answers: [
+        { option: 2, optionLabel: "BullMQ", text: "Use the shared Redis" },
+      ],
       delivery: "sent",
     });
     const { slot, backend } = renderPage([answered]);
@@ -344,11 +477,54 @@ describe("the Todos page", () => {
     expect(slot.queryByRole("button", { name: "Send answer" })).toBeNull();
   });
 
+  it("shows the answer to each question of a finished todo", async () => {
+    const answered = makeTodo({
+      title: "Pricing page launch",
+      status: "answered",
+      closedAtMs: Date.now() - 60_000,
+      questions: [
+        {
+          ask: "Which plan goes live first?",
+          options: [
+            { label: "Pro", detail: null },
+            { label: "Basic", detail: null },
+          ],
+          recommended: 1,
+        },
+        { ask: "Who announces it?", options: [], recommended: null },
+      ],
+      answers: [
+        { option: 2, optionLabel: "Basic", text: "Annual billing only" },
+        { option: null, optionLabel: null, text: "Marketing" },
+      ],
+      delivery: "sent",
+    });
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ status: "done" }),
+    );
+    const { slot } = renderPage([answered]);
+
+    const card = await slot.findByRole("article");
+    expect(card.textContent).toContain("1. Which plan goes live first?");
+    expect(
+      within(within(card).getByRole("list", { name: "Options for question 1" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["ProRecommended", "BasicYour answer"]);
+    expect(card.textContent).toContain("Your note: Annual billing only");
+    expect(card.textContent).toContain("2. Who announces it?");
+    expect(card.textContent).toContain("Your answer: Marketing");
+    expect(within(card).getByTestId("outcome").textContent).toContain(
+      "You answered 1m ago",
+    );
+  });
+
   it("offers to send a failed delivery again", async () => {
     const failed = makeTodo({
       status: "answered",
       closedAtMs: Date.now(),
-      answer: { option: 1, optionLabel: "pg-boss", text: null },
+      answers: [{ option: 1, optionLabel: "pg-boss", text: null }],
       delivery: "failed",
       deliveryError: "thread is archived",
     });

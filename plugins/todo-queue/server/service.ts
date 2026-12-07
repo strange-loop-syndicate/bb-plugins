@@ -10,6 +10,7 @@ import {
   type Delivery,
   type StatusScope,
   type Todo,
+  type TodoAnswer,
   type TodoDraft,
   type TodoPatch,
   type TodoPolicy,
@@ -218,44 +219,64 @@ export class TodoService {
     id: number;
     /** The revision the user was looking at when they answered. */
     revision: number;
-    option: number | null;
-    text: string | null;
+    /** One entry per question, in order. */
+    answers: { option: number | null; text: string | null }[];
   }): Promise<Todo> {
     const current = this.get(input.id);
     if (current.status !== "open") throw this.notOpen(input.id);
     if (current.revision !== input.revision) throw this.updatedMeanwhile(input.id);
-    const trimmed = (input.text ?? "").trim();
-    const text = trimmed === "" ? null : trimmed;
-    if (text !== null && charLength(text) > MAX_ANSWER_TEXT) {
+    const { questions } = current;
+    if (input.answers.length !== questions.length) {
       throw new TodoError(
         "invalid",
-        `The answer is ${charLength(text)} characters; the limit is ${MAX_ANSWER_TEXT}.`,
+        `Todo #${input.id} has ${questions.length} ${questions.length === 1 ? "question" : "questions"}; got ${input.answers.length} ${input.answers.length === 1 ? "answer" : "answers"}.`,
       );
     }
-    const option = input.option;
-    if (option !== null && (option < 1 || option > current.options.length)) {
-      throw new TodoError(
-        "invalid",
-        `Todo #${input.id} has no option ${option}.`,
-      );
-    }
-    if (option === null && text === null) {
-      throw new TodoError(
-        "invalid",
-        current.options.length === 0
-          ? "Type an answer."
-          : "Pick an option or type an answer.",
-      );
-    }
+    // A todo with one question keeps the short wording; with several, each
+    // refusal names the question it is about.
+    const several = questions.length > 1;
+    const answers = questions.map((question, index): TodoAnswer => {
+      const given = input.answers[index] ?? { option: null, text: null };
+      const where = several ? `Question ${index + 1}: ` : "";
+      const trimmed = (given.text ?? "").trim();
+      const text = trimmed === "" ? null : trimmed;
+      if (text !== null && charLength(text) > MAX_ANSWER_TEXT) {
+        throw new TodoError(
+          "invalid",
+          `${where}The answer is ${charLength(text)} characters; the limit is ${MAX_ANSWER_TEXT}.`,
+        );
+      }
+      const { option } = given;
+      if (option !== null && (option < 1 || option > question.options.length)) {
+        throw new TodoError(
+          "invalid",
+          several
+            ? `Question ${index + 1} of todo #${input.id} has no option ${option}.`
+            : `Todo #${input.id} has no option ${option}.`,
+        );
+      }
+      if (option === null && text === null) {
+        throw new TodoError(
+          "invalid",
+          where +
+            (question.options.length === 0
+              ? "Type an answer."
+              : "Pick an option or type an answer."),
+        );
+      }
+      return {
+        option,
+        optionLabel:
+          option === null
+            ? null
+            : (question.options[option - 1]?.label ?? null),
+        text,
+      };
+    });
     const answered = this.deps.store.answer({
       id: input.id,
       revision: input.revision,
-      answer: {
-        option,
-        optionLabel:
-          option === null ? null : (current.options[option - 1]?.label ?? null),
-        text,
-      },
+      answers,
       nowMs: this.deps.now(),
     });
     if (answered === null) {

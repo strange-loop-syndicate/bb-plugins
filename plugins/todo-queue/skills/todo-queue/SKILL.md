@@ -1,20 +1,29 @@
 ---
 name: todo-queue
-description: File, update and close todos for the user in BB's Todo Queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list, or the `bb todo` CLI). Use when you need an answer, decision, review, approval or action from the user, when a pending ask changed, or when the user's answer arrives as a "[Todo #N answered]" message.
+description: File, update and close todos for the user in BB's Todo Queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list, or the `bb todo` CLI). The queue is the only way to ask the user. Use when you need an answer, decision, review, approval or action from the user, when you have several related questions, when a pending ask changed, or when the user's answer arrives as a "[Todo #N answered]" message.
 ---
 
 # Todo Queue
 
-A todo is one thing this thread needs from the user. The user sees it in the
+A todo is one topic this thread needs the user for. The user sees it in the
 thread's Todos tab and on the Todos page that lists every thread. Their answer
 comes back into this thread as a message.
 
-## When to file
+## Ask only through a todo
 
-File a todo whenever work depends on the user and they are not answering you
-live in this thread: a decision, an approval, a blocker only they can clear, a
-review, or something they should know. A question left only in chat can go
-unseen. When the user answers you in a live chat, no todo is needed.
+The queue is the only way to ask the user for anything: a decision, an
+approval, a blocker only they can clear, a review, or something they should
+know.
+
+- **No questions in chat.** Do not end a message with a question, a list of
+  choices or a request for approval. File the todo and say so in one line.
+- **No question tools.** Do not call `AskUserQuestion` or a similar tool.
+- **UI blocks only show things.** Charts, tables, diagrams and cards are for
+  display. Do not put a form, buttons or a pick list in a message to collect an
+  answer. A display block the user needs to answer goes in the todo's `details`.
+- **The user may still answer in chat.** Act on that and close the todo.
+- **No secrets.** Never ask for a password, key or token in a todo: the answer
+  is stored and sent to the thread as plain text. Use the `secrets` plugin.
 
 ## Pick the type
 
@@ -39,6 +48,38 @@ Priority: `urgent` only when work has stopped, `high` when it soon will,
 4. **Options are MECE.** They do not overlap, and together they cover every
    sensible choice. Never add "Other": the user can always type an answer.
 5. **Mark `recommended`** (1-based) whenever you give 2 or more options.
+
+## Several questions on one topic
+
+When one task needs several answers, put them in one todo instead of filing
+several. Replace `options` and `recommended` with `questions`: up to 4, each
+with its own `ask`, `options` and `recommended`. The title names the topic and
+the recommendation sums up your picks.
+
+- A question with no `options` gets a typed answer. Otherwise give 2-5 options.
+- In a `decide` todo every question needs options.
+- Unrelated asks stay separate todos. The user answers every question of a
+  todo in one go, so one they cannot answer yet holds up the rest.
+
+```json
+{
+  "type": "decide",
+  "title": "Pricing page launch",
+  "recommendation": "Ship Pro first, after the audit.",
+  "questions": [
+    {
+      "ask": "Which plan goes live first?",
+      "options": [{ "label": "Pro", "detail": "Most signups" }, { "label": "Basic" }],
+      "recommended": 1
+    },
+    {
+      "ask": "When do we ship?",
+      "options": [{ "label": "Tuesday" }, { "label": "After the audit" }],
+      "recommended": 2
+    }
+  ]
+}
+```
 
 ```json
 {
@@ -72,6 +113,9 @@ turn `details` off.
   fields and a one-line `note` saying what changed. The user sees the note and
   an Updated marker. Do not add a second todo and do not send a follow-up
   message about the same topic.
+- **Another question on the same topic:** update the open todo with the full
+  new `questions` list. `questions` replaces every question; `options` turns
+  the todo back into one question asked by its title.
 - **No longer needed:** `user_todo_close` with a one-line reason.
 - **Before adding:** call `user_todo_list`. A thread has a cap on open todos;
   at the cap, update or close one first.
@@ -85,6 +129,17 @@ Carry on with work that does not depend on the answer. The answer arrives as:
 [Todo #12 answered] decide: "Pick the queue backend"
 Choice: option 2, "BullMQ" (not your recommendation; you recommended option 1, "pg-boss")
 Note: We already pay for Redis.
+```
+
+With several questions, each one is answered in turn:
+
+```
+[Todo #13 answered] decide: "Pricing page launch"
+Q1. Which plan goes live first?
+  Choice: option 1, "Pro" (your recommendation)
+Q2. When do we ship?
+  Choice: option 1, "Tuesday" (not your recommendation; you recommended option 2, "After the audit")
+  Note: The audit can follow.
 ```
 
 Act on it. `[Todo #12 dismissed]` means the user closed it without answering:

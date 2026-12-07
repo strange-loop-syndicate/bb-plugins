@@ -2,7 +2,9 @@
 
 **Agents file what they need from you as short todos.** Each one has the ask, a recommendation, up to three reasons and options with one marked. You answer with a click, a note or your own text.
 
-**One todo per topic.** When new information comes up, the agent updates the open todo in place and says what changed. Nothing stacks.
+**One todo per topic.** Related questions share one todo, each with its own options. When new information comes up, the agent updates the open todo in place and says what changed. Nothing stacks.
+
+**The only way agents ask.** Agents are told to ask through the queue and to use chat, forms and buttons only to show things.
 
 ## Where you see them
 
@@ -14,6 +16,7 @@
 ## Answering
 
 - **Pick an option**, add a note, or type a free-text answer.
+- **Several questions:** answer each one, then send them together.
 - **Your answer goes to the thread** as a message, so the agent carries on. The plugin also records it.
 - **Send again** appears when a thread could not be reached. The answer is kept.
 - **Dismiss** closes a todo without an answer and tells the thread to stop waiting.
@@ -49,6 +52,7 @@
 | `points` | Up to 3 supporting points |
 | `options` | Up to 5. `decide` needs at least 2. `review`, `approve`, `do` and `fyi` get default options when none are given. |
 | `recommended` | 1-based option number. Required with 2 or more options. |
+| `questions` | Instead of `options` and `recommended`: up to 4 related questions, each `{ask, options, recommended}`. A question takes 2 to 5 options, or none for a typed answer. |
 | `details` | Optional markdown, folded under the todo. Renders `ui` and `mermaid` blocks the way chat does. |
 
 The layout is a Minto pyramid: the ask, the answer, then the support. Options must be mutually exclusive and cover every sensible choice. The plugin rejects duplicate labels and catch-all labels such as "Other", because the user can always type an answer.
@@ -57,7 +61,7 @@ Character limits per brevity preset:
 
 | Field | Tight | Standard | Roomy |
 |---|---|---|---|
-| Title | 60 | 80 | 120 |
+| Title, question | 60 | 80 | 120 |
 | Recommendation | 120 | 160 | 240 |
 | Point | 90 | 120 | 180 |
 | Option label | 32 | 40 | 60 |
@@ -81,7 +85,8 @@ A thread changes only its own todos. The bundled `todo-queue` skill explains how
 
 ## Answers and thread events
 
-- **Answer message:** `[Todo #12 answered] decide: "<title>"`, then `Choice: option 2, "<label>"` and an optional `Note:`. A free-text answer arrives as `Answer:`.
+- **Answer message:** `[Todo #12 answered] decide: "<title>"`, then `Choice: option 2, "<label>"` and an optional `Note:`. A free-text answer arrives as `Answer:`. With several questions, each `Q1. <question>` line is followed by its own indented answer.
+- **All or nothing:** the user answers every question of a todo in one go.
 - **Dismiss message:** `[Todo #12 dismissed]`, with an instruction to stop waiting.
 - **Stale answer:** an answer names the revision the user saw. The plugin refuses it when the agent has updated the todo since.
 - **Thread archived:** open todos stay open and show a marker. **Thread deleted:** open todos are withdrawn.

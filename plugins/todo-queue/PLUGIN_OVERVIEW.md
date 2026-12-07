@@ -21,11 +21,19 @@ up to three supporting points, and two to five options with the recommended one
 marked. Pick an option, add a note, or type your own answer. Optional details
 fold under the todo and render diagrams and UI cards the same way chat does.
 
+A todo can hold up to four related questions on one topic. Each has its own
+options and recommended one, and you send all the answers together.
+
 ## What happens to your answer
 
 The plugin records the answer and sends it to the thread that asked, so the
 agent carries on. If the thread cannot be reached, the answer is kept and you
 can send it again.
+
+## The only place agents ask
+
+Agents are told to ask you through the queue only, and to use chat, forms and
+buttons to show things, not to collect answers.
 
 ## One todo per topic
 

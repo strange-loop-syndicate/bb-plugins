@@ -1,4 +1,20 @@
-import type { Todo } from "../shared/model";
+import type { Todo, TodoOption, TodoQuestion } from "../shared/model";
+
+/** The questions of a todo that asks one thing, in its title. */
+export function titleQuestion(
+  options: (string | TodoOption)[],
+  recommended: number | null = options.length === 0 ? null : 1,
+): TodoQuestion[] {
+  return [
+    {
+      ask: null,
+      options: options.map((option) =>
+        typeof option === "string" ? { label: option, detail: null } : option,
+      ),
+      recommended,
+    },
+  ];
+}
 
 /** A complete open todo; override the fields a test cares about. */
 export function makeTodo(overrides: Partial<Todo> = {}): Todo {
@@ -14,11 +30,10 @@ export function makeTodo(overrides: Partial<Todo> = {}): Todo {
     title: "Pick the queue backend",
     recommendation: "Use pg-boss: it reuses our Postgres.",
     points: ["No new infrastructure", "2k jobs/s is enough"],
-    options: [
+    questions: titleQuestion([
       { label: "pg-boss", detail: "Runs on the existing database" },
       { label: "BullMQ", detail: "Needs a Redis instance" },
-    ],
-    recommended: 1,
+    ]),
     details: null,
     revision: 1,
     seenRevision: 1,
@@ -27,7 +42,7 @@ export function makeTodo(overrides: Partial<Todo> = {}): Todo {
     createdAtMs: 1_000,
     updatedAtMs: 1_000,
     closedAtMs: null,
-    answer: null,
+    answers: null,
     closeReason: null,
     delivery: null,
     deliveryError: null,

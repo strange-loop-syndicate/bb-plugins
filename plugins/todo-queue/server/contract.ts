@@ -2,7 +2,12 @@
 // its type, so nothing here reaches the browser bundle.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { MAX_ANSWER_TEXT, STATUS_SCOPES, todoSchema } from "../shared/model";
+import {
+  MAX_ANSWER_TEXT,
+  MAX_QUESTIONS,
+  STATUS_SCOPES,
+  todoSchema,
+} from "../shared/model";
 
 const todoId = z.number().int().positive();
 
@@ -38,8 +43,21 @@ export const rpcContract = defineRpcContract({
       .object({
         id: todoId,
         revision: z.number().int().positive(),
-        option: z.number().int().positive().nullable(),
-        text: z.string().max(MAX_ANSWER_TEXT * 4).nullable(),
+        /** One entry per question of the todo, in order. */
+        answers: z
+          .array(
+            z
+              .object({
+                option: z.number().int().positive().nullable(),
+                text: z
+                  .string()
+                  .max(MAX_ANSWER_TEXT * 4)
+                  .nullable(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(MAX_QUESTIONS),
       })
       .strict(),
     output: todoSchema,
