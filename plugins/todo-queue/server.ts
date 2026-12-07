@@ -40,10 +40,12 @@ import {
 const DELIVERY_MODES = ["auto", "steer-if-active", "queue-if-active"] as const;
 
 const AGENT_INSTRUCTIONS = [
-  "The user's todo queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list) holds what you need from the user: an answer, a decision, a review, an approval, an action only they can take, or an FYI. The user sees each todo in this thread's Todos tab and on one Todos page for all threads. Their answer arrives in this thread as a message.",
+  "The user's todo queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list) is how you reach the user for anything you need from them: an answer, a decision, a review, an approval, an action only they can take, or an FYI. The user sees each todo in this thread's Todos tab and on one Todos page for all threads. Their answer arrives in this thread as a message.",
+  "- File a todo whenever work depends on the user and they are not answering you live in this thread. A question left only in chat can go unseen. Skip the todo when the user answers you in a live chat.",
   "- One todo per topic. When new information arrives, call user_todo_update on the existing todo. Never add a second todo or send a follow-up message for the same topic. Close a todo you no longer need with user_todo_close.",
   "- Write it as a pyramid: the title is the ask, the recommendation is your answer in one sentence, then up to 3 supporting points. Points and options must not overlap and must leave no gap (MECE).",
   "- Always recommend: mark the option you would pick.",
+  "- Priority: urgent only when work has stopped and cannot wait (it notifies the user), high when it is needed today, normal otherwise.",
   "- Keep it short. Every field has a hard length limit, and an over-long todo is rejected with the exact overages. Use `details` only when the user needs a diagram, table or UI card to answer.",
   "- After filing a todo, carry on with any work that does not depend on the answer.",
 ].join("\n");

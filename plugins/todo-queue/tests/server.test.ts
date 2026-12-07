@@ -94,6 +94,25 @@ async function setup(
 }
 
 describe("agent tools", () => {
+  it("tells every agent that the queue is how to reach the user", async () => {
+    const { harness } = await setup();
+    const tools = harness.inspection.registrations.agentTools;
+
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "user_todo_add",
+      "user_todo_update",
+      "user_todo_close",
+      "user_todo_list",
+    ]);
+    // One block of guidance, attached once so it is not repeated per tool.
+    expect(tools.filter((tool) => tool.instructions !== null)).toHaveLength(1);
+    const instructions = tools[0]?.instructions ?? "";
+    expect(instructions).toContain("is how you reach the user");
+    expect(instructions).toContain("File a todo whenever work depends on the user");
+    expect(instructions).toContain("call user_todo_update on the existing todo");
+    expect(instructions.length).toBeLessThanOrEqual(4096);
+  });
+
   it("adds a todo to the calling thread and tells the agent how to update it", async () => {
     const { tool, only, harness } = await setup();
     const result = await tool("user_todo_add", decide);

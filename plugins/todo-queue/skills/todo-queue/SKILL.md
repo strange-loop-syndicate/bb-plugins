@@ -9,6 +9,13 @@ A todo is one thing this thread needs from the user. The user sees it in the
 thread's Todos tab and on the Todos page that lists every thread. Their answer
 comes back into this thread as a message.
 
+## When to file
+
+File a todo whenever work depends on the user and they are not answering you
+live in this thread: a decision, an approval, a blocker only they can clear, a
+review, or something they should know. A question left only in chat can go
+unseen. When the user answers you in a live chat, no todo is needed.
+
 ## Pick the type
 
 | Type | Use it when | Options |
