@@ -59,7 +59,12 @@ export interface QueueView {
   query: string;
   sort: SortKey;
   group: GroupKey;
+  /** Groups the user folded shut, as ids from `groupId`. */
+  collapsed: string[];
 }
+
+/** Folded groups remembered at most; the oldest are forgotten first. */
+export const MAX_COLLAPSED = 200;
 
 export const DEFAULT_VIEW: QueueView = {
   status: "open",
@@ -70,6 +75,7 @@ export const DEFAULT_VIEW: QueueView = {
   query: "",
   sort: "priority",
   group: "none",
+  collapsed: [],
 };
 
 function pick<T extends string>(
@@ -98,7 +104,30 @@ export function parseView(raw: unknown): QueueView {
     query: typeof stored.query === "string" ? stored.query : "",
     sort: pick(stored.sort, SORT_KEYS, DEFAULT_VIEW.sort),
     group: pick(stored.group, GROUP_KEYS, DEFAULT_VIEW.group),
+    collapsed: Array.isArray(stored.collapsed)
+      ? stored.collapsed
+          .filter((entry): entry is string => typeof entry === "string")
+          .slice(-MAX_COLLAPSED)
+      : [],
   };
+}
+
+/**
+ * Names a group across grouping modes, so folding a thread's group does not
+ * fold a type or priority that happens to share its key.
+ */
+export function groupId(group: GroupKey, key: string): string {
+  return `${group}:${key}`;
+}
+
+/** Fold the given groups shut, or open them again. */
+export function setCollapsed(
+  collapsed: readonly string[],
+  ids: readonly string[],
+  folded: boolean,
+): string[] {
+  const kept = collapsed.filter((entry) => !ids.includes(entry));
+  return folded ? [...kept, ...ids].slice(-MAX_COLLAPSED) : kept;
 }
 
 /** How many filters narrow the list, not counting status, sort or grouping. */

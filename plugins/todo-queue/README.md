@@ -8,7 +8,7 @@
 
 ## Where you see them
 
-- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping. The badge counts open todos and turns red when one is urgent.
+- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. The badge counts open todos and turns red when one is urgent.
 - **Todos tab** in a thread's side panel. That thread's todos. It appears once the thread has one.
 - **Chip above the composer** and a **count on the thread's row**.
 - **Done** status on the page and the tab. Every answered, dismissed and withdrawn todo, with the answer you gave.

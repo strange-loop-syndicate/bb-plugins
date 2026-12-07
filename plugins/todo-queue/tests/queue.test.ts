@@ -2,8 +2,11 @@ import {
   DEFAULT_VIEW,
   countActiveFilters,
   filterTodos,
+  MAX_COLLAPSED,
+  groupId,
   groupTodos,
   parseView,
+  setCollapsed,
   relativeTime,
   sortTodos,
   type QueueView,
@@ -130,6 +133,7 @@ describe("parseView", () => {
       group: "thread",
       query: "deploy",
       projectId: "proj_2",
+      collapsed: ["thread:thr_a", "type:ask"],
     });
     expect(parseView(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
   });
@@ -140,6 +144,32 @@ describe("parseView", () => {
     expect(
       parseView({ status: "weird", types: ["ask", "nope"], sort: 7, query: 3 }),
     ).toEqual(view({ types: ["ask"] }));
+    expect(parseView({ collapsed: ["thread:thr_a", 7, null] }).collapsed).toEqual([
+      "thread:thr_a",
+    ]);
+    expect(parseView({ collapsed: "thread:thr_a" }).collapsed).toEqual([]);
+  });
+});
+
+describe("folded groups", () => {
+  it("names a group by its grouping, so modes do not share folds", () => {
+    expect(groupId("thread", "thr_a")).toBe("thread:thr_a");
+    expect(groupId("type", "ask")).not.toBe(groupId("priority", "ask"));
+  });
+
+  it("folds and opens groups without repeating an entry", () => {
+    const folded = setCollapsed(["thread:thr_a"], ["thread:thr_a", "thread:thr_b"], true);
+    expect(folded).toEqual(["thread:thr_a", "thread:thr_b"]);
+    expect(setCollapsed(folded, ["thread:thr_a"], false)).toEqual(["thread:thr_b"]);
+    expect(setCollapsed(folded, ["thread:thr_x"], false)).toEqual(folded);
+  });
+
+  it("forgets the oldest folds past the cap", () => {
+    const many = Array.from({ length: MAX_COLLAPSED }, (_, index) => `thread:${index}`);
+    const next = setCollapsed(many, ["thread:new"], true);
+    expect(next).toHaveLength(MAX_COLLAPSED);
+    expect(next[0]).toBe("thread:1");
+    expect(next.at(-1)).toBe("thread:new");
   });
 });
 

@@ -7,13 +7,16 @@ import {
   useBbNavigate,
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
+import { Icon } from "@/components/ui/icon";
 import { useTodoList } from "@/hooks/use-todos";
 import {
   DEFAULT_VIEW,
   countActiveFilters,
   filterTodos,
+  groupId,
   groupTodos,
   parseView,
+  setCollapsed,
   sortTodos,
   type QueueView as View,
 } from "@/lib/queue";
@@ -92,6 +95,19 @@ export function QueueView({
     },
     [storageKey],
   );
+  const foldGroups = useCallback(
+    (ids: readonly string[], folded: boolean) => {
+      setView((current) => {
+        const next = {
+          ...current,
+          collapsed: setCollapsed(current.collapsed, ids, folded),
+        };
+        saveView(storageKey, next);
+        return next;
+      });
+    },
+    [storageKey],
+  );
   // A thread's tab already is one thread: thread-wide filters do not apply.
   const effectiveView = useMemo<View>(
     () =>
@@ -156,6 +172,18 @@ export function QueueView({
     };
   }, [todos, effectiveView, threadLabel, projectNames]);
 
+  const folded = useMemo(
+    () => new Set(effectiveView.collapsed),
+    [effectiveView.collapsed],
+  );
+  const isFolded = (key: string) =>
+    effectiveView.group !== "none" && folded.has(groupId(effectiveView.group, key));
+  // The cards actually rendered: a folded group shows none of its todos.
+  const onScreenKey = groups
+    .filter((group) => !isFolded(group.key))
+    .flatMap((group) => group.todos.map((todo) => todo.id))
+    .join(",");
+
   // "New" and "Updated" markers. A todo counts as seen once it has been on
   // screen for a moment, but its marker stays for this visit so the user can
   // still tell what changed.
@@ -163,8 +191,12 @@ export function QueueView({
   const reported = useRef(new Map<number, number>());
   useEffect(() => {
     if (!visible || todos === null) return;
+    const onScreen = new Set(onScreenKey.split(","));
     const unseen = todos.filter(
-      (todo) => isUnseen(todo) && reported.current.get(todo.id) !== todo.revision,
+      (todo) =>
+        onScreen.has(String(todo.id)) &&
+        isUnseen(todo) &&
+        reported.current.get(todo.id) !== todo.revision,
     );
     if (unseen.length === 0) return;
     setFresh((current) => {
@@ -184,7 +216,7 @@ export function QueueView({
       });
     }, SEEN_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [todos, visible, rpc]);
+  }, [todos, visible, rpc, onScreenKey]);
 
   const actions = useMemo<TodoCardActions>(
     () => ({
@@ -239,40 +271,99 @@ export function QueueView({
       </Notice>
     );
   } else {
-    body = groups.map((group) => (
-      <section key={group.key} className="space-y-2" aria-label={group.label ?? "Todos"}>
-        {group.label === null ? null : (
-          <h2 className="flex items-center gap-2 pt-1 text-xs font-medium text-muted-foreground">
-            {effectiveView.group === "thread" ? (
-              // Cards in a thread group do not repeat the thread, so the
-              // heading is the way to open it.
-              <button
-                type="button"
-                onClick={() => navigate.toThread(group.key)}
-                className="min-w-0 cursor-pointer truncate rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                {group.label}
-              </button>
-            ) : (
-              <span className="truncate">{group.label}</span>
-            )}
-            <span className="shrink-0">{group.todos.length}</span>
-          </h2>
-        )}
-        {group.todos.map((todo) => (
-          <TodoCard
-            key={todo.id}
-            todo={todo}
-            freshness={fresh.get(todo.id) ?? freshnessOf(todo)}
-            threadLabel={threadLabel(todo)}
-            projectLabel={projectNames.get(todo.projectId) ?? null}
-            showThread={!compact && effectiveView.group !== "thread"}
-            nowMs={nowMs}
-            actions={actions}
-          />
-        ))}
-      </section>
-    ));
+    const grouped = effectiveView.group !== "none";
+    const ids = groups.map((group) => groupId(effectiveView.group, group.key));
+    const allFolded = groups.every((group) => isFolded(group.key));
+    body = (
+      <>
+        {grouped && groups.length > 1 ? (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => foldGroups(ids, !allFolded)}
+              className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              {allFolded ? "Expand all" : "Collapse all"}
+            </button>
+          </div>
+        ) : null}
+        {groups.map((group) => {
+          const shut = isFolded(group.key);
+          const urgent = group.todos.filter(
+            (todo) => todo.status === "open" && todo.priority === "urgent",
+          ).length;
+          const unseen = group.todos.filter(isUnseen).length;
+          return (
+            <section
+              key={group.key}
+              className="space-y-2"
+              aria-label={group.label ?? "Todos"}
+            >
+              {group.label === null ? null : (
+                <h2 className="flex items-center gap-2 pt-1 text-xs font-medium text-muted-foreground">
+                  <button
+                    type="button"
+                    aria-expanded={!shut}
+                    aria-label={`${shut ? "Expand" : "Collapse"} ${group.label}`}
+                    onClick={() =>
+                      foldGroups([groupId(effectiveView.group, group.key)], !shut)
+                    }
+                    className="flex min-w-0 cursor-pointer items-center gap-1 rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    <Icon
+                      name={shut ? "ChevronRight" : "ChevronDown"}
+                      className="size-3.5 shrink-0"
+                      aria-hidden
+                    />
+                    {effectiveView.group === "thread" ? null : (
+                      <span className="truncate">{group.label}</span>
+                    )}
+                  </button>
+                  {effectiveView.group === "thread" ? (
+                    // Cards in a thread group do not repeat the thread, so the
+                    // heading is the way to open it.
+                    <button
+                      type="button"
+                      onClick={() => navigate.toThread(group.key)}
+                      className="min-w-0 cursor-pointer truncate rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      {group.label}
+                    </button>
+                  ) : null}
+                  <span className="shrink-0">{group.todos.length}</span>
+                  {/* A folded group must not hide that something in it is
+                      urgent or new. */}
+                  {shut && urgent > 0 ? (
+                    <span className="shrink-0 rounded-full border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-[11px] leading-none text-destructive">
+                      {urgent} urgent
+                    </span>
+                  ) : null}
+                  {shut && unseen > 0 ? (
+                    <span className="shrink-0 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] leading-none text-primary">
+                      {unseen} new
+                    </span>
+                  ) : null}
+                </h2>
+              )}
+              {shut
+                ? null
+                : group.todos.map((todo) => (
+                    <TodoCard
+                      key={todo.id}
+                      todo={todo}
+                      freshness={fresh.get(todo.id) ?? freshnessOf(todo)}
+                      threadLabel={threadLabel(todo)}
+                      projectLabel={projectNames.get(todo.projectId) ?? null}
+                      showThread={!compact && effectiveView.group !== "thread"}
+                      nowMs={nowMs}
+                      actions={actions}
+                    />
+                  ))}
+            </section>
+          );
+        })}
+      </>
+    );
   }
 
   return (

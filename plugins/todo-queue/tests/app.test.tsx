@@ -451,6 +451,96 @@ describe("the Todos page", () => {
     expect(second.slot.getAllByRole("heading", { level: 2 })).toHaveLength(2);
   });
 
+  const byThread = () =>
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ group: "thread" }),
+    );
+
+  it("folds a group, keeps its count, and remembers the fold", async () => {
+    byThread();
+    const first = renderPage([makeTodo(), urgentApprove]);
+    await first.slot.findByText("Approve the production deploy");
+    expect(cardTitles(first.slot.container)).toHaveLength(2);
+
+    const toggle = first.slot.getByRole("button", { name: "Collapse Deploy" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+
+    expect(cardTitles(first.slot.container)).toEqual(["Pick the queue backend"]);
+    expect(
+      first.slot
+        .getByRole("button", { name: "Expand Deploy" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    // The folded group still says how many todos it holds and that one is urgent.
+    expect(
+      first.slot.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Deploy11 urgent", "Queue work (live title)1"]);
+    cleanup();
+
+    const second = renderPage([makeTodo(), urgentApprove]);
+    await second.slot.findByText("Pick the queue backend");
+    expect(cardTitles(second.slot.container)).toEqual(["Pick the queue backend"]);
+    fireEvent.click(second.slot.getByRole("button", { name: "Expand Deploy" }));
+    expect(cardTitles(second.slot.container)).toHaveLength(2);
+  });
+
+  it("folds and opens every group at once", async () => {
+    byThread();
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+
+    fireEvent.click(slot.getByRole("button", { name: "Collapse all" }));
+    expect(cardTitles(slot.container)).toEqual([]);
+    expect(slot.getAllByRole("heading", { level: 2 })).toHaveLength(2);
+
+    fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+    expect(cardTitles(slot.container)).toHaveLength(2);
+    // Folding belongs to grouped lists only.
+    fireEvent.change(slot.getByRole("combobox", { name: "Group" }), {
+      target: { value: "none" },
+    });
+    expect(slot.queryByRole("button", { name: "Collapse all" })).toBeNull();
+  });
+
+  it("opens the thread from a thread group's name, not from its fold", async () => {
+    byThread();
+    const { slot } = renderPage([makeTodo()]);
+    await slot.findByText("Pick the queue backend");
+
+    fireEvent.click(slot.getByRole("button", { name: "Queue work (live title)" }));
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "thr_a" },
+    ]);
+    expect(cardTitles(slot.container)).toHaveLength(1);
+    // One group needs no "Collapse all".
+    expect(slot.queryByRole("button", { name: "Collapse all" })).toBeNull();
+  });
+
+  it("keeps a folded group's todo unseen and flags it as new", async () => {
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ group: "thread", collapsed: ["thread:thr_b"] }),
+    );
+    const { slot, backend } = renderPage([
+      makeTodo({ seenRevision: 0 }),
+      { ...urgentApprove, seenRevision: 0 },
+    ]);
+    await slot.findByText("Pick the queue backend");
+
+    await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 3000 });
+    expect(
+      slot.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Deploy11 urgent1 new", "Queue work (live title)1"]);
+
+    // Opening the group puts the todo on screen, so it is reported then.
+    fireEvent.click(slot.getByRole("button", { name: "Expand Deploy" }));
+    await waitFor(() => expect(backend.seen).toEqual([[1], [2]]), {
+      timeout: 3000,
+    });
+  });
+
   it("shows finished todos with the answer that was given", async () => {
     const answered = makeTodo({
       status: "answered",
