@@ -33,7 +33,7 @@ export function SwitchList({ switches }: { switches: readonly UiSwitchKey[] }) {
                 <div id={labelId} className="text-sm">
                   {UI_SWITCHES[key].label}
                 </div>
-                <div className="text-xs text-muted-foreground">
+                <div className="mt-0.5 text-xs leading-snug text-subtle-foreground/75">
                   {UI_SWITCHES[key].description}
                 </div>
               </div>

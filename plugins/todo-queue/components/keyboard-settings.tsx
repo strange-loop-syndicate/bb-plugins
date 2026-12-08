@@ -81,7 +81,7 @@ export function KeyboardSettings({ switches }: { switches: readonly UiSwitchKey[
   return (
     <div className="space-y-3">
       <SwitchList switches={switches} />
-      <p className="text-sm text-muted-foreground">
+      <p className="text-xs leading-snug text-subtle-foreground/75">
         {hotkeys
           ? "To change a key, click it, then press the new one. Escape cancels."
           : 'Shortcuts are off. Turn on "Shortcuts" above to use these keys.'}
