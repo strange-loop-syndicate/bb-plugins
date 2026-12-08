@@ -1482,6 +1482,21 @@ describe("hotkeys", () => {
     expect(backend.answered).toEqual([]);
   });
 
+  it("opens the history with Shift+Right and closes it with Shift+Left", async () => {
+    const { slot } = renderPage([
+      makeTodo({ history: [historyEntry({ kind: "update", text: "Benchmarks are in" })] }),
+    ]);
+    const card = await slot.findByRole("article");
+    focus(card);
+    const fold = within(card).getByRole("button", { name: "History (1)" });
+
+    press(card, "ArrowRight", { shiftKey: true });
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    expect(within(card).getByRole("list", { name: "History" })).not.toBeNull();
+    press(card, "ArrowLeft", { shiftKey: true });
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("opens the details with Right and closes them with Left", async () => {
     const { slot } = renderPage([makeTodo({ details: "Benchmark table goes here" })]);
     const card = await slot.findByRole("article");
@@ -1527,7 +1542,7 @@ describe("hotkeys", () => {
     });
   });
 
-  it("moves between questions with Shift+Left and Right", async () => {
+  it("moves between questions with Alt+Up and Down", async () => {
     const { slot, backend } = renderPage([
       makeTodo({
         title: "Pricing page launch",
@@ -1550,7 +1565,7 @@ describe("hotkeys", () => {
     focus(card);
     expect(first.getAttribute("aria-current")).toBe("true");
 
-    press(card, "ArrowRight", { shiftKey: true });
+    press(card, "ArrowDown", { altKey: true });
     expect(second.getAttribute("aria-current")).toBe("true");
     expect(first.getAttribute("aria-current")).toBeNull();
     // The note key goes to the selected question.

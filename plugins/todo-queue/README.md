@@ -60,10 +60,11 @@ Click a todo or press Down to select it. The keys then act on that todo. These a
 |---|---|
 | Up / Down | Select the previous or next todo |
 | Shift+Up / Shift+Down | Switch the option. The first press picks the recommended one. In a todo with several questions, a press at the end of a list moves on to the next question |
-| Shift+Left / Shift+Right | Switch the question, in a todo with several, leaving its picks as they are |
+| Alt+Up / Alt+Down | Switch the question, in a todo with several, leaving its picks as they are |
 | Enter | Send and dismiss |
 | Alt+Enter | Send only |
 | Right / Left | Open or close the details |
+| Shift+Right / Shift+Left | Open or close the history |
 | Alt+A | Add a note to the selected question |
 
 - **The keys are listed** under the list while a todo is selected, with your own keys if you changed them.

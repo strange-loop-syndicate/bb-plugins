@@ -1271,6 +1271,7 @@ export function TodoCard({
   const article = useRef<HTMLElement>(null);
   const formKeys = useRef<FormKeyHandler | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const prefs = useUiPrefs();
   const keymap = useKeymapValue();
   const focusCard = () => article.current?.focus({ preventScroll: true });
@@ -1281,11 +1282,17 @@ export function TodoCard({
     if (!prefs.hotkeys || card === null) return;
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.metaKey || event.ctrlKey || ownsKeys(event.target, card)) return;
-    const details = actionOf(keymap, event);
-    if (details === "detailsOpen" || details === "detailsClose") {
+    const fold = actionOf(keymap, event);
+    if (fold === "detailsOpen" || fold === "detailsClose") {
       if (todo.details === null) return;
       event.preventDefault();
-      setDetailsOpen(details === "detailsOpen");
+      setDetailsOpen(fold === "detailsOpen");
+      return;
+    }
+    if (fold === "historyOpen" || fold === "historyClose") {
+      if (!prefs.showHistory || todo.history.length === 0) return;
+      event.preventDefault();
+      setHistoryOpen(fold === "historyOpen");
       return;
     }
     // Enter on a button or link presses it, as everywhere else.
@@ -1460,7 +1467,11 @@ export function TodoCard({
             </Disclosure>
           )}
           {!prefs.showHistory || todo.history.length === 0 ? null : (
-            <Disclosure label={`History (${todo.history.length})`}>
+            <Disclosure
+              label={`History (${todo.history.length})`}
+              open={historyOpen}
+              onOpenChange={setHistoryOpen}
+            >
               {() => (
                 <History
                   todo={todo}

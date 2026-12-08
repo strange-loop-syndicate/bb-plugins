@@ -22,10 +22,11 @@ describe("keymap", () => {
     expect(keyLegend(defaultKeymap())).toEqual([
       ["↑ ↓", "todo"],
       ["Shift+↑ ↓", "option"],
-      ["Shift+← →", "question"],
+      ["Alt+↑ ↓", "question"],
       ["Enter", "send and dismiss"],
       ["Alt+Enter", "send only"],
       ["→ ←", "details"],
+      ["Shift+→ ←", "history"],
       ["Alt+A", "note"],
     ]);
   });

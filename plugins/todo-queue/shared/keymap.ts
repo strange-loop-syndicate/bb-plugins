@@ -7,10 +7,12 @@ export const KEY_ACTIONS = {
   todoPrev: { label: "Previous todo", default: "ArrowUp" },
   optionNext: { label: "Next option", default: "Shift+ArrowDown" },
   optionPrev: { label: "Previous option", default: "Shift+ArrowUp" },
-  questionNext: { label: "Next question", default: "Shift+ArrowRight" },
-  questionPrev: { label: "Previous question", default: "Shift+ArrowLeft" },
+  questionNext: { label: "Next question", default: "Alt+ArrowDown" },
+  questionPrev: { label: "Previous question", default: "Alt+ArrowUp" },
   detailsOpen: { label: "Open details", default: "ArrowRight" },
   detailsClose: { label: "Close details", default: "ArrowLeft" },
+  historyOpen: { label: "Open history", default: "Shift+ArrowRight" },
+  historyClose: { label: "Close history", default: "Shift+ArrowLeft" },
   send: { label: "Send and dismiss", default: "Enter" },
   sendOnly: { label: "Send only, keep open", default: "Alt+Enter" },
   note: { label: "Write a note", default: "Alt+A" },
@@ -227,6 +229,7 @@ export function keyLegend(keymap: Keymap): [string, string][] {
     one("send", "send and dismiss"),
     one("sendOnly", "send only"),
     pair("detailsOpen", "detailsClose", "details"),
+    pair("historyOpen", "historyClose", "history"),
     one("note", "note"),
   ].filter((entry): entry is [string, string] => entry !== null);
 }
