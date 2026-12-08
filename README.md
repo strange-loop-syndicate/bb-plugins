@@ -1,21 +1,103 @@
-# bb-plugins
+# BB plugins by Strange Loop Syndicate
 
-BB plugins maintained by Strange Loop Syndicate.
+Plugins for [BB](https://getbb.app), the agentic IDE. Each one gives your agents new tools and gives you a screen to work with them.
 
 ## Plugins
 
-[Google Drive](./plugins/google-drive/README.md) connects multiple Google accounts and lets BB agents read, create, and update Docs, Sheets, and Slides.
+| Plugin | What you get | Needs |
+|---|---|---|
+| [Todo Queue](plugins/todo-queue/README.md) | Agents file what they need from you as short todos with a recommended answer. You answer with a click, in the thread or on one page for all threads. | BB 0.51 or newer |
+| [Google Drive](plugins/google-drive/README.md) | Agents read, create and update Docs, Sheets and Slides in the Google accounts you connect. | BB 0.47 or newer, your own Google OAuth client |
 
-## Installation
+![The Todo Queue page: todos from every thread, with filters, counts and one todo selected](plugins/todo-queue/docs/screenshots/todos-page.png)
 
-Run this on a BB server with Git access to this private repository.
+*Todo Queue: one page for what every thread needs from you. The data is made up.*
+
+## Install
+
+You need a running BB server, Git and Node 24.
 
 ```sh
-bb plugin install git:github.com/strange-loop-syndicate/bb-plugins@main --plugin google-drive
+git clone https://github.com/strange-loop-syndicate/bb-plugins.git
+cd bb-plugins/plugins/todo-queue    # or plugins/google-drive
+npm ci --include=dev
+npm run build
+bb plugin install .
 ```
+
+- **Keep the folder.** BB loads the plugin from it.
+- **Start a new session.** Agent tools reach sessions that start after the install.
+- **Google Drive needs setup.** Its [README](plugins/google-drive/README.md#setup) walks through the Google OAuth client.
+- **`bb plugin install git:…` does not work here yet.** See [Why a folder install](#why-a-folder-install).
+
+## Update and remove
+
+```sh
+cd bb-plugins && git pull
+cd plugins/todo-queue
+npm ci --include=dev
+npm run build
+bb plugin reload todo-queue
+```
+
+- **Remove:** `bb plugin remove todo-queue`. This also deletes what the plugin stored, such as your todos.
+
+## Your data
+
+- **Todo Queue** keeps todos on your BB server. It makes no network calls.
+- **Google Drive** talks only to Google's APIs, with the OAuth client you create. Tokens stay on your BB server.
+- **No telemetry** in either plugin.
+
+## Help and feedback
+
+- **Bug or idea:** open an [issue](https://github.com/strange-loop-syndicate/bb-plugins/issues).
+- **Security problem:** report it privately. [SECURITY.md](SECURITY.md) says how.
+- **Pull requests** are welcome. Run the plugin's checks first; the table below lists them.
+
+## License
+
+[MIT](LICENSE).
 
 ---
 
-🤖 **For maintainers**
+🤖 **For maintainers and agents — layout, checks and conventions**
 
-Each plugin has its own directory under `plugins/`, with its own package, dependencies, and setup instructions. Register each plugin's name and relative directory in the [collection manifest](./.bb/plugins.json).
+## Layout
+
+| Path | Holds |
+|---|---|
+| `plugins/<name>/` | One plugin: its own `package.json`, lockfile, source, tests and README |
+| `.bb/plugins.json` | The collection manifest. It maps each plugin name to its folder |
+| `plugins/<name>/PLUGIN_OVERVIEW.md` | The text BB shows on the plugin's page |
+| `plugins/<name>/skills/` | Agent skills the plugin ships, where it has any |
+
+Plugins share no code and no dependencies. Change one without building the other.
+
+## Checks
+
+Run these in the plugin's folder after `npm ci --include=dev`.
+
+| Plugin | Typecheck | Tests | Build |
+|---|---|---|---|
+| `todo-queue` | `npm run typecheck` | `npm test` | `npm run build` |
+| `google-drive` | `npm run typecheck` | `npm test` | `npm run build` |
+
+`npm run build` calls `bb plugin build`, so it needs BB on the machine. The typecheck and the tests do not.
+
+## Adding a plugin
+
+1. Create `plugins/<name>/` with its own `package.json`. Set `bb.name`, `bb.description`, `bb.server` and `bb.app`.
+2. Pin `@get-bb/plugin-sdk` to an exact version and commit the lockfile.
+3. Add `{ "name": "<name>", "source": "./plugins/<name>" }` to `.bb/plugins.json`.
+4. Write the plugin's `README.md` and `PLUGIN_OVERVIEW.md`, and add a row to both tables in this file.
+
+## Conventions
+
+- **Two layers in every README.** The top is for people: what the plugin does and how to use it. Below a divider comes the part for agents and maintainers: formats, tools, storage, verification.
+- **Screenshots use made-up data.** No real project, thread, host or account names.
+- **Tests use example data.** Addresses end in `example.test` or `example.com`. No real ids, paths or keys.
+- **No secrets in the repository.** A plugin reads credentials from BB settings at run time.
+
+## Why a folder install
+
+This repository stores its history with SHA-256 object ids. BB 0.51 installs from Git only when the ids are SHA-1: `bb plugin install git:github.com/strange-loop-syndicate/bb-plugins@main --plugin <name>` stops with `git ls-remote returned invalid object id`. A clone and a folder install avoid that check.

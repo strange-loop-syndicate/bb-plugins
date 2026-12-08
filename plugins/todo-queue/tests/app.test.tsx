@@ -1,0 +1,2030 @@
+// @vitest-environment jsdom
+import type { ReactElement } from "react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
+import { resetQueueSummaryForTests } from "../hooks/use-todos";
+import { requestStore } from "../lib/request-store";
+import { fileHref } from "../lib/references";
+import type { QueueSummaryDto } from "../server/contract";
+import { isDeferred, type Todo } from "../shared/model";
+import { historyEntry, makeTodo, titleQuestion } from "./fixtures";
+
+const app = await loadPluginApp(() => import("../app"));
+const page = app.navPanels[0]!;
+const threadTab = app.tabs[0]!;
+
+const sidebarThreads = {
+  status: "ready" as const,
+  threads: [
+    { id: "thr_a", projectId: "proj_1", displayTitle: "Queue work (live title)" },
+    { id: "thr_b", projectId: "proj_2", displayTitle: "Deploy" },
+  ],
+  projects: [
+    { id: "proj_1", name: "Platform", isPersonal: false, href: "", settingsHref: "" },
+    { id: "proj_2", name: "Ops", isPersonal: false, href: "", settingsHref: "" },
+  ],
+} as never;
+
+const urgentApprove = makeTodo({
+  id: 2,
+  type: "approve",
+  priority: "urgent",
+  title: "Approve the production deploy",
+  recommendation: "Approve: every check is green.",
+  points: [],
+  questions: titleQuestion(["Approve", "Reject"]),
+  threadId: "thr_b",
+  threadTitle: "Deploy",
+  projectId: "proj_2",
+  createdAtMs: 2_000,
+});
+
+interface Backend {
+  todos: Todo[];
+  answered: unknown[];
+  noted: unknown[];
+  deferred: { id: number; untilMs: number | null }[];
+  listInputs: { threadId?: string; status: string }[];
+  seen: number[][];
+  /** Set to have an answered todo leave the open list, as on the server. */
+  closeAnswered: boolean;
+}
+
+function renderWith(
+  registration: { component: never },
+  props: object,
+  todos: Todo[],
+  options: {
+    tabVisible?: boolean;
+    openTab?: () => boolean;
+    settings?: Record<string, string>;
+  } = {},
+) {
+  const backend: Backend = {
+    todos,
+    answered: [],
+    noted: [],
+    deferred: [],
+    listInputs: [],
+    seen: [],
+    closeAnswered: false,
+  };
+  const slot = renderSlot(registration, props as never, {
+    pluginId: "todo-queue",
+    sidebarThreads,
+    ...(options.tabVisible === undefined ? {} : { tabVisible: options.tabVisible }),
+    ...(options.settings === undefined ? {} : { settings: options.settings }),
+    ...(options.openTab === undefined
+      ? {}
+      : { experimental_panel: { openTab: options.openTab } }),
+    rpc: {
+      list: (input: { threadId?: string; status: string }) => {
+        backend.listInputs.push(input);
+        const matching = backend.todos.filter(
+          (todo) =>
+            (input.threadId === undefined || todo.threadId === input.threadId) &&
+            (input.status === "all" ||
+              (input.status === "open") === (todo.status === "open")),
+        );
+        return { todos: matching, truncated: false };
+      },
+      summary: (): QueueSummaryDto => summarise(backend.todos),
+      answer: (input: { id: number }) => {
+        backend.answered.push(input);
+        if (backend.closeAnswered) {
+          backend.todos = backend.todos.map((todo) =>
+            todo.id === input.id ? { ...todo, status: "answered" } : todo,
+          );
+        }
+        return { ...makeTodo({ id: input.id }), status: "answered", delivery: "sent" };
+      },
+      note: (input: { id: number }) => {
+        backend.noted.push(input);
+        return { ...makeTodo({ id: input.id }), delivery: "sent" };
+      },
+      defer: (input: { id: number; untilMs: number | null }) => {
+        backend.deferred.push(input);
+        backend.todos = backend.todos.map((todo) =>
+          todo.id === input.id ? { ...todo, deferredUntilMs: input.untilMs } : todo,
+        );
+        return makeTodo({ id: input.id, deferredUntilMs: input.untilMs });
+      },
+      markSeen: (input: { ids: number[] }) => {
+        backend.seen.push(input.ids);
+        return { updated: input.ids.length };
+      },
+    } as never,
+  });
+  return { slot, backend };
+}
+
+function summarise(todos: Todo[]): QueueSummaryDto {
+  const zero = () => ({ open: 0, urgent: 0, high: 0, deferred: 0, done: 0, total: 0 });
+  const summary: QueueSummaryDto = { ...zero(), byThread: {} };
+  for (const todo of todos) {
+    const counts = (summary.byThread[todo.threadId] ??= zero());
+    for (const tally of [counts, summary]) {
+      tally.total += 1;
+      if (todo.status !== "open") tally.done += 1;
+      else if (isDeferred(todo, Date.now())) tally.deferred += 1;
+      else {
+        tally.open += 1;
+        if (todo.priority === "urgent") tally.urgent += 1;
+        if (todo.priority === "high") tally.high += 1;
+      }
+    }
+  }
+  return summary;
+}
+
+const renderPage = (todos: Todo[], settings?: Record<string, string>) =>
+  renderWith(
+    page as never,
+    { subPath: "" },
+    todos,
+    settings === undefined ? {} : { settings },
+  );
+
+/** The count shown next to a filter's name. */
+function countOn(control: HTMLElement): string | null {
+  return control.querySelector("[data-count]")?.textContent ?? null;
+}
+
+function cardTitles(container: HTMLElement): string[] {
+  return Array.from(container.querySelectorAll("article h3")).map(
+    (heading) => heading.textContent ?? "",
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  resetQueueSummaryForTests();
+  requestStore.close();
+});
+afterEach(cleanup);
+
+describe("registrations", () => {
+  it("adds the page, the thread tab, the composer chip and the row marker", () => {
+    expect(app.navPanels.map((panel) => [panel.id, panel.title, panel.path])).toEqual([
+      ["todos", "Todos", "todos"],
+    ]);
+    expect(app.tabs).toHaveLength(1);
+    expect(threadTab).toMatchObject({
+      id: "todos",
+      title: "Todos",
+      context: { kind: "thread" },
+      availability: "fixed",
+    });
+    expect(app.threadContextSegments.map((segment) => segment.id)).toEqual(["todos"]);
+    expect(app.threadRowMetadata.map((item) => item.id)).toEqual(["todos"]);
+  });
+});
+
+describe("the Todos page", () => {
+  it("shows a todo as ask, pyramid and options with the recommendation marked", async () => {
+    const { slot } = renderPage([makeTodo()]);
+
+    const card = await slot.findByRole("article", {
+      name: "Todo 1: Pick the queue backend",
+    });
+    const pyramid = within(card).getByTestId("pyramid");
+    expect(pyramid.textContent).toContain("Use pg-boss: it reuses our Postgres.");
+    expect(
+      within(pyramid)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["No new infrastructure", "2k jobs/s is enough"]);
+
+    const options = within(card).getAllByRole("radio");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "pg-bossRecommendedRuns on the existing database",
+      "BullMQNeeds a Redis instance",
+    ]);
+    // The live thread title wins over the one stored with the todo.
+    expect(card.textContent).toContain("Platform › Queue work (live title)");
+  });
+
+  it("orders the queue by urgency by default", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+    expect(cardTitles(slot.container)).toEqual([
+      "Approve the production deploy",
+      "Pick the queue backend",
+    ]);
+  });
+
+  it("sends the picked option with the revision the user saw", async () => {
+    const { slot, backend } = renderPage([makeTodo({ revision: 3 })]);
+    const card = await slot.findByRole("article");
+
+    const send = within(card).getByRole("button", { name: "Send and dismiss" });
+    expect(send).toHaveProperty("disabled", true);
+    fireEvent.click(within(card).getByRole("radio", { name: /BullMQ/u }));
+    fireEvent.click(send);
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 3, answers: [{ option: 2, text: null }] },
+      ]);
+    });
+  });
+
+  it("sends a note with the option, or free text instead of an option", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    fireEvent.change(within(card).getByRole("textbox", { name: "Note" }), {
+      target: { value: "  Use SQS instead  " },
+    });
+    fireEvent.click(within(card).getByRole("button", { name: "Send and dismiss" }));
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: null, text: "Use SQS instead" }] },
+      ]);
+    });
+  });
+
+  it("asks for typed text when a todo has no options", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ type: "ask", questions: titleQuestion([]) }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).queryByRole("radio")).toBeNull();
+    const send = within(card).getByRole("button", { name: "Send and dismiss" });
+    expect(send).toHaveProperty("disabled", true);
+    fireEvent.change(within(card).getByRole("textbox", { name: "Your answer" }), {
+      target: { value: "stage.example.com" },
+    });
+    fireEvent.click(send);
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: null, text: "stage.example.com" }] },
+      ]);
+    });
+  });
+
+  it("answers a single-option todo with one click", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({
+        type: "fyi",
+        questions: titleQuestion(["Acknowledge"]),
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Acknowledge" }));
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: 1, text: null }] },
+      ]);
+    });
+  });
+
+  const launch = makeTodo({
+    title: "Pricing page launch",
+    questions: [
+      {
+        ask: "Which plan goes live first?",
+        options: [
+          { label: "Pro", detail: "Most signups" },
+          { label: "Basic", detail: null },
+        ],
+        recommended: 1,
+      },
+      { ask: "Who announces it?", options: [], recommended: null },
+    ],
+  });
+
+  it("asks several questions in one card and sends the answers together", async () => {
+    const { slot, backend } = renderPage([launch]);
+    const card = await slot.findByRole("article");
+
+    const first = within(card).getByRole("group", {
+      name: "Question 1: Which plan goes live first?",
+    });
+    const second = within(card).getByRole("group", {
+      name: "Question 2: Who announces it?",
+    });
+    expect(
+      within(first)
+        .getAllByRole("radio")
+        .map((option) => option.textContent),
+    ).toEqual(["ProRecommendedMost signups", "Basic"]);
+    expect(within(second).queryByRole("radio")).toBeNull();
+
+    // Every question needs an answer before the todo can be sent.
+    const send = within(card).getByRole("button", { name: "Send and dismiss" });
+    expect(send).toHaveProperty("disabled", true);
+    fireEvent.click(within(first).getByRole("radio", { name: /Basic/u }));
+    expect(send).toHaveProperty("disabled", true);
+    expect(card.textContent).toContain("1 of 2 answered");
+    fireEvent.change(
+      within(second).getByRole("textbox", { name: "Your answer for question 2" }),
+      { target: { value: " Marketing " } },
+    );
+    expect(send).toHaveProperty("disabled", false);
+    fireEvent.click(send);
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        {
+          id: 1,
+          revision: 1,
+          answers: [
+            { option: 2, text: null },
+            { option: null, text: "Marketing" },
+          ],
+        },
+      ]);
+    });
+  });
+
+  it("takes a note per question", async () => {
+    const { slot, backend } = renderPage([launch]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("radio", { name: /Pro/u }));
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Add note for question 1" }),
+    );
+    fireEvent.change(
+      within(card).getByRole("textbox", { name: "Note for question 1" }),
+      { target: { value: "Annual billing only" } },
+    );
+    fireEvent.change(
+      within(card).getByRole("textbox", { name: "Your answer for question 2" }),
+      { target: { value: "Marketing" } },
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Send and dismiss" }));
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        {
+          id: 1,
+          revision: 1,
+          answers: [
+            { option: 1, text: "Annual billing only" },
+            { option: null, text: "Marketing" },
+          ],
+        },
+      ]);
+    });
+  });
+
+  it("drops a pick when an update replaces that question's options", async () => {
+    const { slot, backend } = renderPage([launch]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("radio", { name: /Basic/u }));
+    fireEvent.change(
+      within(card).getByRole("textbox", { name: "Your answer for question 2" }),
+      { target: { value: "Marketing" } },
+    );
+
+    backend.todos = [
+      {
+        ...launch,
+        revision: 2,
+        questions: [
+          {
+            ask: "Which plan goes live first?",
+            options: [
+              { label: "Basic", detail: null },
+              { label: "Team", detail: null },
+            ],
+            recommended: 2,
+          },
+          { ask: "Who announces it?", options: [], recommended: null },
+        ],
+      },
+    ];
+    await slot.behavior.emitRealtime("todos-changed", {});
+
+    await within(card).findByRole("radio", { name: /Team/u });
+    // "Basic" moved to position 1; the old pick of position 2 must not turn
+    // into "Team". The typed answer to the unchanged question stays.
+    expect(
+      within(card)
+        .getAllByRole("radio")
+        .map((option) => option.getAttribute("aria-checked")),
+    ).toEqual(["false", "false"]);
+    expect(
+      within(card).getByRole("textbox", { name: "Your answer for question 2" }),
+    ).toHaveProperty("value", "Marketing");
+    expect(
+      within(card).getByRole("button", { name: "Send and dismiss" }),
+    ).toHaveProperty("disabled", true);
+  });
+
+  it("filters by type and priority, and clears the filters", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+    const toolbar = slot.getByRole("toolbar");
+
+    fireEvent.click(
+      within(within(toolbar).getByRole("group", { name: "Type" })).getByRole(
+        "button",
+        { name: "Decide" },
+      ),
+    );
+    expect(cardTitles(slot.container)).toEqual(["Pick the queue backend"]);
+
+    fireEvent.click(
+      within(within(toolbar).getByRole("group", { name: "Priority" })).getByRole(
+        "button",
+        { name: "Urgent" },
+      ),
+    );
+    expect(cardTitles(slot.container)).toEqual([]);
+    expect(slot.getByRole("status").textContent).toBe("No todos match these filters.");
+
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Clear filters" }));
+    expect(cardTitles(slot.container)).toHaveLength(2);
+  });
+
+  it("filters by thread and searches", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+
+    fireEvent.change(slot.getByRole("combobox", { name: "Thread" }), {
+      target: { value: "thr_a" },
+    });
+    expect(cardTitles(slot.container)).toEqual(["Pick the queue backend"]);
+
+    fireEvent.change(slot.getByRole("combobox", { name: "Thread" }), {
+      target: { value: "" },
+    });
+    fireEvent.change(slot.getByRole("searchbox", { name: "Search todos" }), {
+      target: { value: "deploy" },
+    });
+    expect(cardTitles(slot.container)).toEqual(["Approve the production deploy"]);
+  });
+
+  it("re-sorts and groups, and remembers the view", async () => {
+    const first = renderPage([makeTodo(), urgentApprove]);
+    await first.slot.findByText("Approve the production deploy");
+
+    fireEvent.change(first.slot.getByRole("combobox", { name: "Sort" }), {
+      target: { value: "oldest" },
+    });
+    expect(cardTitles(first.slot.container)).toEqual([
+      "Pick the queue backend",
+      "Approve the production deploy",
+    ]);
+    fireEvent.change(first.slot.getByRole("combobox", { name: "Group" }), {
+      target: { value: "thread" },
+    });
+    expect(
+      first.slot.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Queue work (live title)1", "Deploy1"]);
+    cleanup();
+
+    const second = renderPage([makeTodo(), urgentApprove]);
+    await second.slot.findByText("Approve the production deploy");
+    expect(second.slot.getByRole("combobox", { name: "Sort" })).toHaveProperty(
+      "value",
+      "oldest",
+    );
+    expect(second.slot.getAllByRole("heading", { level: 2 })).toHaveLength(2);
+  });
+
+  const byThread = () =>
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ group: "thread" }),
+    );
+
+  it("folds a group, keeps its count, and remembers the fold", async () => {
+    byThread();
+    const first = renderPage([makeTodo(), urgentApprove]);
+    await first.slot.findByText("Approve the production deploy");
+    expect(cardTitles(first.slot.container)).toHaveLength(2);
+
+    const toggle = first.slot.getByRole("button", { name: "Collapse Deploy" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(toggle);
+
+    expect(cardTitles(first.slot.container)).toEqual(["Pick the queue backend"]);
+    expect(
+      first.slot
+        .getByRole("button", { name: "Expand Deploy" })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    // The folded group still says how many todos it holds and that one is urgent.
+    expect(
+      first.slot.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Deploy11 urgent", "Queue work (live title)1"]);
+    cleanup();
+
+    const second = renderPage([makeTodo(), urgentApprove]);
+    await second.slot.findByText("Pick the queue backend");
+    expect(cardTitles(second.slot.container)).toEqual(["Pick the queue backend"]);
+    fireEvent.click(second.slot.getByRole("button", { name: "Expand Deploy" }));
+    expect(cardTitles(second.slot.container)).toHaveLength(2);
+  });
+
+  it("folds and opens every group at once", async () => {
+    byThread();
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+
+    fireEvent.click(slot.getByRole("button", { name: "Collapse all" }));
+    expect(cardTitles(slot.container)).toEqual([]);
+    expect(slot.getAllByRole("heading", { level: 2 })).toHaveLength(2);
+
+    fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+    expect(cardTitles(slot.container)).toHaveLength(2);
+    // Folding belongs to grouped lists only.
+    fireEvent.change(slot.getByRole("combobox", { name: "Group" }), {
+      target: { value: "none" },
+    });
+    expect(slot.queryByRole("button", { name: "Collapse all" })).toBeNull();
+  });
+
+  it("opens the thread from a thread group's name, not from its fold", async () => {
+    byThread();
+    const { slot } = renderPage([makeTodo()]);
+    await slot.findByText("Pick the queue backend");
+
+    fireEvent.click(slot.getByRole("button", { name: "Queue work (live title)" }));
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "thr_a" },
+    ]);
+    expect(cardTitles(slot.container)).toHaveLength(1);
+    // One group needs no "Collapse all".
+    expect(slot.queryByRole("button", { name: "Collapse all" })).toBeNull();
+  });
+
+  it("keeps a folded group's todo unseen and flags it as new", async () => {
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ group: "thread", collapsed: ["thread:thr_b"] }),
+    );
+    const { slot, backend } = renderPage([
+      makeTodo({ seenRevision: 0 }),
+      { ...urgentApprove, seenRevision: 0 },
+    ]);
+    await slot.findByText("Pick the queue backend");
+
+    await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 3000 });
+    expect(
+      slot.getAllByRole("heading", { level: 2 }).map((h) => h.textContent),
+    ).toEqual(["Deploy11 urgent1 new", "Queue work (live title)1"]);
+
+    // Opening the group puts the todo on screen, so it is reported then.
+    fireEvent.click(slot.getByRole("button", { name: "Expand Deploy" }));
+    await waitFor(() => expect(backend.seen).toEqual([[1], [2]]), {
+      timeout: 3000,
+    });
+  });
+
+  it("shows finished todos with the answer that was given", async () => {
+    const answered = makeTodo({
+      status: "answered",
+      closedAtMs: Date.now() - 60_000,
+      answers: [
+        { option: 2, optionLabel: "BullMQ", text: "Use the shared Redis" },
+      ],
+      delivery: "sent",
+    });
+    const { slot, backend } = renderPage([answered]);
+
+    await slot.findByText("Nothing is waiting on you.");
+    fireEvent.click(
+      within(slot.getByRole("group", { name: "Status" })).getByRole("button", {
+        name: "Done",
+      }),
+    );
+
+    const outcome = await slot.findByTestId("outcome");
+    expect(backend.listInputs.at(-1)).toEqual({ status: "done" });
+    expect(outcome.textContent).toContain('You chose "BullMQ" 1m ago');
+    expect(outcome.textContent).toContain("Use the shared Redis");
+    expect(outcome.textContent).toContain("Sent to the thread");
+    expect(slot.queryByRole("button", { name: "Send and dismiss" })).toBeNull();
+  });
+
+  it("shows the answer to each question of a finished todo", async () => {
+    const answered = makeTodo({
+      title: "Pricing page launch",
+      status: "answered",
+      closedAtMs: Date.now() - 60_000,
+      questions: [
+        {
+          ask: "Which plan goes live first?",
+          options: [
+            { label: "Pro", detail: null },
+            { label: "Basic", detail: null },
+          ],
+          recommended: 1,
+        },
+        { ask: "Who announces it?", options: [], recommended: null },
+      ],
+      answers: [
+        { option: 2, optionLabel: "Basic", text: "Annual billing only" },
+        { option: null, optionLabel: null, text: "Marketing" },
+      ],
+      delivery: "sent",
+    });
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ status: "done" }),
+    );
+    const { slot } = renderPage([answered]);
+
+    const card = await slot.findByRole("article");
+    expect(card.textContent).toContain("1. Which plan goes live first?");
+    expect(
+      within(within(card).getByRole("list", { name: "Options for question 1" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["ProRecommended", "BasicYour answer"]);
+    expect(card.textContent).toContain("Your note: Annual billing only");
+    expect(card.textContent).toContain("2. Who announces it?");
+    expect(card.textContent).toContain("Your answer: Marketing");
+    expect(within(card).getByTestId("outcome").textContent).toContain(
+      "You answered 1m ago",
+    );
+  });
+
+  it("offers to send a failed delivery again", async () => {
+    const failed = makeTodo({
+      status: "answered",
+      closedAtMs: Date.now(),
+      answers: [{ option: 1, optionLabel: "pg-boss", text: null }],
+      delivery: "failed",
+      deliveryError: "thread is archived",
+    });
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ status: "done" }),
+    );
+    const { slot } = renderPage([failed]);
+
+    const outcome = await slot.findByTestId("outcome");
+    expect(outcome.textContent).toContain(
+      "Not delivered to the thread: thread is archived",
+    );
+    expect(within(outcome).getByRole("button", { name: "Send again" })).toBeTruthy();
+  });
+
+  it("refetches when the server says the queue changed", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    await slot.findByText("Pick the queue backend");
+
+    backend.todos = [makeTodo(), urgentApprove];
+    await slot.behavior.emitRealtime("todos-changed", {});
+
+    await slot.findByText("Approve the production deploy");
+  });
+
+  it("marks an unseen todo New, then reports it seen", async () => {
+    const { slot, backend } = renderPage([makeTodo({ seenRevision: 0 })]);
+
+    const card = await slot.findByRole("article");
+    expect(within(card).getByText("New")).toBeTruthy();
+    await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 3000 });
+    // The marker stays for this visit.
+    expect(within(card).getByText("New")).toBeTruthy();
+  });
+
+  it("shows what changed on an updated todo and folds its history", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        revision: 2,
+        seenRevision: 1,
+        changeNote: "Benchmarks are in",
+        updatedAtMs: Date.now() - 5 * 60_000,
+        history: [historyEntry({ atMs: Date.now() - 5 * 60_000 })],
+      }),
+    ]);
+
+    const card = await slot.findByRole("article");
+    expect(within(card).getByText("Updated")).toBeTruthy();
+    expect(within(card).getByTestId("latest-activity").textContent).toBe(
+      "Updated 5m agoBenchmarks are in",
+    );
+    expect(within(card).queryByRole("list", { name: "" })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "History (1)" }));
+    const history = within(card).getByRole("list", { name: "History" });
+    expect(history.textContent).toContain("Agent updated · 5m ago");
+    expect(history.textContent).toContain("Benchmarks are in");
+  });
+
+  it("keeps details folded until asked for", async () => {
+    const { slot } = renderPage([makeTodo({ details: "Benchmark table goes here" })]);
+
+    const card = await slot.findByRole("article");
+    expect(card.textContent).not.toContain("Benchmark table goes here");
+    fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+    expect(card.textContent).toContain("Benchmark table goes here");
+  });
+
+  it("opens the thread a todo belongs to", async () => {
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("button", { name: /Queue work/u }));
+
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "thr_a" },
+    ]);
+  });
+});
+
+describe("following up on a todo", () => {
+  it("names the thread in the first row, beside the type and priority", async () => {
+    const { slot } = renderPage([urgentApprove]);
+    const card = await slot.findByRole("article");
+
+    const header = card.querySelector("header");
+    expect(header?.textContent).toContain("Approve");
+    expect(header?.textContent).toContain("Urgent");
+    expect(header?.textContent).toContain("Ops › Deploy");
+    fireEvent.click(within(header as HTMLElement).getByRole("button", { name: /Deploy/u }));
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "thr_b" },
+    ]);
+  });
+
+  it("sends a pick and a note without closing the todo", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    const sendOnly = within(card).getByRole("button", { name: "Send only" });
+    expect(sendOnly).toHaveProperty("disabled", true);
+    fireEvent.click(within(card).getByRole("radio", { name: /pg-boss/u }));
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    fireEvent.change(within(card).getByRole("textbox", { name: "Note" }), {
+      target: { value: "Go ahead and tell me when it is live" },
+    });
+    fireEvent.click(sendOnly);
+
+    await waitFor(() => {
+      expect(backend.noted).toEqual([
+        {
+          id: 1,
+          revision: 1,
+          answers: [{ option: 1, text: "Go ahead and tell me when it is live" }],
+        },
+      ]);
+    });
+    expect(backend.answered).toEqual([]);
+    // What was sent is in the history now, so the form starts over.
+    await waitFor(() => {
+      expect(
+        within(card).getByRole("radio", { name: /pg-boss/u }).getAttribute("aria-checked"),
+      ).toBe("false");
+    });
+  });
+
+  it("sends only the note of a single-option todo, not its option", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ type: "fyi", questions: titleQuestion(["Acknowledge"]) }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).getByRole("button", { name: "Send only" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    fireEvent.change(within(card).getByRole("textbox", { name: "Note" }), {
+      target: { value: "Which report?" },
+    });
+    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
+
+    await waitFor(() => {
+      expect(backend.noted).toEqual([
+        { id: 1, revision: 1, answers: [{ option: null, text: "Which report?" }] },
+      ]);
+    });
+  });
+
+  it("shows who said what in the history, and opens a note in its thread", async () => {
+    const now = Date.now();
+    const { slot } = renderPage([
+      makeTodo({
+        revision: 2,
+        seenRevision: 2,
+        history: [
+          historyEntry({ atMs: now - 30 * 60_000, text: "Benchmarks are in" }),
+          historyEntry({
+            atMs: now - 10 * 60_000,
+            by: "user",
+            kind: "note",
+            text: "pg-boss — go ahead",
+            revision: null,
+            messageSeq: 41,
+          }),
+          historyEntry({
+            atMs: now - 5 * 60_000,
+            kind: "reply",
+            text: "Migrating now; I will update this todo.",
+            revision: null,
+          }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    // The newest entry is shown under the title.
+    expect(within(card).getByTestId("latest-activity").textContent).toBe(
+      "Agent replied 5m agoMigrating now; I will update this todo.",
+    );
+    expect(within(card).queryByText("Waiting for the agent")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "History (3)" }));
+    const entries = within(within(card).getByRole("list", { name: "History" })).getAllByRole(
+      "listitem",
+    );
+    // Oldest first, as in the chat.
+    expect(entries.map((entry) => entry.textContent)).toEqual([
+      "Agent updated · 30m agoBenchmarks are in",
+      "You sent · 10m ago · Open in threadpg-boss — go ahead",
+      "Agent replied in chat · 5m agoMigrating now; I will update this todo.",
+    ]);
+    expect(entries.map((entry) => entry.getAttribute("data-kind"))).toEqual([
+      "update",
+      "note",
+      "reply",
+    ]);
+    fireEvent.click(within(card).getByRole("button", { name: "Open in thread" }));
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "thr_a", options: { messageSeq: 41 } },
+    ]);
+  });
+
+  it("shows the agent's messages as Markdown and the user's notes as typed", async () => {
+    const now = Date.now();
+    const reply = [
+      "The link is live: [the dashboard](https://example.com/board).",
+      "",
+      "- **Sign-in name:** `admin@example.com`",
+      "",
+      '::shell-task{id="35"}',
+    ].join("\n");
+    const { slot } = renderPage([
+      makeTodo({
+        history: [
+          historyEntry({ atMs: now - 9 * 60_000, text: "Link is **live**" }),
+          historyEntry({
+            atMs: now - 6 * 60_000,
+            by: "user",
+            kind: "note",
+            text: "Owner-only *link* now",
+            revision: null,
+          }),
+          historyEntry({ atMs: now - 2 * 60_000, kind: "reply", text: reply, revision: null }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    const shown = (scope: HTMLElement) =>
+      Array.from(scope.querySelectorAll("[data-testid='bb-markdown']")).map(
+        (node) => node.textContent,
+      );
+    // What BB's Markdown is given: the reply without the line that only
+    // drives a chat widget.
+    const cleaned = reply.replace('\n\n::shell-task{id="35"}', "");
+
+    expect(shown(within(card).getByTestId("latest-activity"))).toEqual([cleaned]);
+    fireEvent.click(within(card).getByRole("button", { name: "History (3)" }));
+    const history = within(card).getByRole("list", { name: "History" });
+    // Two agent entries go through Markdown; the user's note does not.
+    expect(shown(history)).toEqual(["Link is **live**", cleaned]);
+    expect(history.textContent).toContain("Owner-only *link* now");
+  });
+
+  it("shows a reopened todo as reopened, with the earlier answer in its history", async () => {
+    const now = Date.now();
+    const { slot } = renderPage([
+      makeTodo({
+        revision: 2,
+        seenRevision: 1,
+        changeNote: "Which Redis: the shared one or a new one?",
+        history: [
+          historyEntry({
+            atMs: now - 30 * 60_000,
+            by: "user",
+            kind: "answer",
+            text: "BullMQ — Redis is already there",
+            revision: null,
+          }),
+          historyEntry({
+            atMs: now - 5 * 60_000,
+            kind: "reopen",
+            text: "Which Redis: the shared one or a new one?",
+            revision: 2,
+          }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).getByText("Reopened")).toBeTruthy();
+    expect(within(card).queryByText("Updated")).toBeNull();
+    expect(within(card).getByTestId("latest-activity").textContent).toBe(
+      "Reopened 5m agoWhich Redis: the shared one or a new one?",
+    );
+    // It is open again: the form to answer is back.
+    expect(within(card).getAllByRole("radio")).toHaveLength(2);
+
+    fireEvent.click(within(card).getByRole("button", { name: "History (2)" }));
+    const entries = within(within(card).getByRole("list", { name: "History" }))
+      .getAllByRole("listitem")
+      .map((item) => [item.getAttribute("data-kind"), item.textContent]);
+    expect(entries).toEqual([
+      ["answer", "You answered · 30m agoBullMQ — Redis is already there"],
+      ["reopen", "Agent reopened · 5m agoWhich Redis: the shared one or a new one?"],
+    ]);
+  });
+
+  it("calls a reopened todo updated once the agent has changed it again", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        revision: 3,
+        seenRevision: 1,
+        history: [
+          historyEntry({ kind: "reopen", text: "One more thing", revision: 2 }),
+          historyEntry({ atMs: 3_000, text: "Numbers are in", revision: 3 }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    expect(within(card).getByText("Updated")).toBeTruthy();
+    expect(within(card).queryByText("Reopened")).toBeNull();
+  });
+
+  it("cuts a long latest message and opens it in place with More", async () => {
+    const long = Array.from({ length: 6 }, (_, at) => `Step ${at + 1} is done.`).join("\n\n");
+    const { slot } = renderPage([
+      makeTodo({ id: 1, history: [historyEntry({ kind: "reply", text: long, revision: null })] }),
+      makeTodo({
+        id: 2,
+        title: "Short one",
+        history: [historyEntry({ kind: "reply", text: "All done.", revision: null })],
+      }),
+    ]);
+    await slot.findByText("Short one");
+    const [first, second] = slot
+      .getAllByRole("article")
+      .map((card) => within(card).getByTestId("latest-activity"));
+    if (first === undefined || second === undefined) throw new Error("two cards expected");
+
+    // A short message needs no button.
+    expect(within(second).queryByRole("button")).toBeNull();
+    const more = within(first).getByRole("button", { name: "More" });
+    const body = first.querySelector("div");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(body?.className).toContain("max-h-");
+
+    fireEvent.click(more);
+    expect(within(first).getByRole("button", { name: "Less" }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(body?.className).not.toContain("max-h-");
+    expect(first.textContent).toContain("Step 6 is done.");
+  });
+
+  it("says a todo waits for the agent while the user's note is the last word", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        history: [
+          historyEntry({ by: "user", kind: "note", text: "Cost?", revision: null }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).getByText("Waiting for the agent")).toBeTruthy();
+    expect(card.textContent).toContain("You sent");
+  });
+
+  it("marks an open todo Updated when the agent replied in chat", async () => {
+    const { slot, backend } = renderPage([makeTodo({ replyUnseen: true })]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).getByText("Updated")).toBeTruthy();
+    await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 3000 });
+  });
+
+  it("offers to send a note again when it did not reach the thread", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        delivery: "failed",
+        deliveryError: "thread is busy",
+        history: [historyEntry({ by: "user", kind: "note", text: "Cost?", revision: null })],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    expect(card.textContent).toContain("Your note did not reach the thread: thread is busy");
+    expect(within(card).getByRole("button", { name: "Send again" })).toBeTruthy();
+  });
+});
+
+describe("deferring a todo", () => {
+  it("defers for a ready-made time and moves the todo to the Deferred list", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Defer" }));
+    const menu = within(card).getByRole("group", { name: "Defer until" });
+    expect(
+      within(menu)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["1 hour", "3 hours", "Tomorrow", "Next week", "Custom", "Cancel"]);
+    const before = Date.now();
+    fireEvent.click(within(menu).getByRole("button", { name: /^3 hours/u }));
+
+    await waitFor(() => expect(backend.deferred).toHaveLength(1));
+    const { untilMs } = backend.deferred[0]!;
+    expect(untilMs).toBeGreaterThanOrEqual(before + 3 * 3_600_000);
+    expect(untilMs).toBeLessThan(before + 3 * 3_600_000 + 5_000);
+    // It is no longer waiting on the user now.
+    await slot.findByText("Nothing is waiting on you.");
+    // The server tells every client when the queue changes.
+    await slot.behavior.emitRealtime("todos-changed", {});
+
+    const status = within(slot.getByRole("group", { name: "Status" }));
+    await waitFor(() => {
+      expect(countOn(status.getByRole("button", { name: "Deferred" }))).toBe("1");
+    });
+    fireEvent.click(status.getByRole("button", { name: "Deferred" }));
+    const deferred = await slot.findByRole("article");
+    expect(deferred.textContent).toContain("Deferred until");
+
+    fireEvent.click(within(deferred).getByRole("button", { name: "Bring back now" }));
+    await waitFor(() => {
+      expect(backend.deferred.at(-1)).toEqual({ id: 1, untilMs: null });
+    });
+    await slot.findByText("Nothing is deferred.");
+  });
+
+  it("defers until a date and time the user picks", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Defer" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Custom" }));
+    const menu = within(within(card).getByRole("group", { name: "Defer until" }));
+    const input = menu.getByLabelText("Defer until date and time");
+    fireEvent.change(input, { target: { value: "2020-01-01T09:00" } });
+    // A time that has passed cannot be picked.
+    expect(menu.getByRole("button", { name: "Defer" })).toHaveProperty("disabled", true);
+    fireEvent.change(input, { target: { value: "2099-03-04T15:30" } });
+    fireEvent.click(menu.getByRole("button", { name: "Defer" }));
+
+    await waitFor(() => {
+      expect(backend.deferred).toEqual([
+        { id: 1, untilMs: new Date("2099-03-04T15:30").getTime() },
+      ]);
+    });
+  });
+
+  it("shows a deferred todo again once its time has passed", async () => {
+    const { slot } = renderPage([makeTodo({ deferredUntilMs: Date.now() - 60_000 })]);
+
+    const card = await slot.findByRole("article");
+    expect(within(card).queryByText("Deferred")).toBeNull();
+  });
+});
+
+describe("counts and grouping", () => {
+  const mixed = [
+    makeTodo({ id: 1, type: "decide", priority: "normal" }),
+    makeTodo({ id: 3, type: "ask", priority: "high", questions: titleQuestion([]) }),
+    urgentApprove,
+    makeTodo({ id: 4, status: "answered", answers: [{ option: 1, optionLabel: "pg-boss", text: null }] }),
+  ];
+
+  it("shows how many todos each list and each filter holds", async () => {
+    const { slot } = renderPage(mixed);
+    await slot.findByText("Approve the production deploy");
+
+    const status = within(slot.getByRole("group", { name: "Status" }));
+    expect(
+      ["Open", "Deferred", "Done", "All"].map((name) =>
+        countOn(status.getByRole("button", { name })),
+      ),
+    ).toEqual(["3", "0", "1", "4"]);
+    const types = within(slot.getByRole("group", { name: "Type" }));
+    expect(
+      ["Ask", "Decide", "Review", "Approve", "Do", "FYI"].map((name) =>
+        countOn(types.getByRole("button", { name })),
+      ),
+    ).toEqual(["1", "1", "0", "1", "0", "0"]);
+    const priorities = within(slot.getByRole("group", { name: "Priority" }));
+    expect(
+      ["Urgent", "High", "Normal"].map((name) =>
+        countOn(priorities.getByRole("button", { name })),
+      ),
+    ).toEqual(["1", "1", "1"]);
+  });
+
+  it("counts a filter by what the other filters leave", async () => {
+    const { slot } = renderPage(mixed);
+    await slot.findByText("Approve the production deploy");
+
+    fireEvent.click(
+      within(slot.getByRole("group", { name: "Priority" })).getByRole("button", {
+        name: "Urgent",
+      }),
+    );
+
+    const types = within(slot.getByRole("group", { name: "Type" }));
+    await waitFor(() => {
+      expect(countOn(types.getByRole("button", { name: "Approve" }))).toBe("1");
+      expect(countOn(types.getByRole("button", { name: "Ask" }))).toBe("0");
+    });
+    // A filter's own values keep showing what picking them would give.
+    const priorities = within(slot.getByRole("group", { name: "Priority" }));
+    expect(countOn(priorities.getByRole("button", { name: "High" }))).toBe("1");
+    expect(slot.getByRole("combobox", { name: "Project" }).textContent).toContain("Ops (1)");
+  });
+
+  it("groups by project, keeping each card's thread", async () => {
+    const { slot } = renderPage(mixed);
+    await slot.findByText("Approve the production deploy");
+
+    fireEvent.change(slot.getByRole("combobox", { name: "Group" }), {
+      target: { value: "project" },
+    });
+
+    const sections = await slot.findAllByRole("region");
+    expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual([
+      "Ops",
+      "Platform",
+    ]);
+    expect(within(sections[1]!).getAllByRole("article")).toHaveLength(2);
+    expect(sections[0]!.querySelector("article header")?.textContent).toContain("Ops › Deploy");
+  });
+});
+
+describe("references in a todo", () => {
+  const settings = {
+    referenceLinks: "M=https://linear.app/acme/issue/{key}\nOPS=/plugins/tasks/tasks/task/{key}",
+  };
+
+  it("links issue keys, threads and files in the card's lines", async () => {
+    const { slot } = renderPage(
+      [
+        makeTodo({
+          title: "Settle the report for OPS-5",
+          recommendation: "Pay it: M-12 has the numbers.",
+          points: ["Evidence is in /Users/me/work/report.md:12"],
+        }),
+      ],
+      settings,
+    );
+    const card = await slot.findByRole("article");
+
+    expect(
+      within(card)
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["OPS-5", "/plugins/tasks/tasks/task/OPS-5"],
+        ["M-12", "https://linear.app/acme/issue/M-12"],
+      ]),
+    );
+    expect(within(card).getByText("/Users/me/work/report.md:12").closest("a")).not.toBeNull();
+  });
+
+  it("leaves keys as text when no rule covers them", async () => {
+    const { slot } = renderPage([makeTodo({ recommendation: "Pay it: M-12 has the numbers." })]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).queryByRole("link", { name: "M-12" })).toBeNull();
+  });
+
+  it("opens a file cited in the details in BB's preview", async () => {
+    const { slot } = renderPage(
+      [makeTodo({ details: "The evidence is in `/Users/me/work/report.md:12`, see M-12." })],
+      settings,
+    );
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+
+    // BB's Markdown gets the body with its references written as links.
+    const body = within(card).getByTestId("bb-markdown");
+    const href = fileHref("/Users/me/work/report.md", 12);
+    expect(body.textContent).toBe(
+      `The evidence is in [\`/Users/me/work/report.md:12\`](${href}), see [M-12](https://linear.app/acme/issue/M-12).`,
+    );
+
+    // The test host shows Markdown as text, so stand in for the link BB
+    // renders from it; a click on it must open the file, not follow the link.
+    const link = document.createElement("a");
+    link.setAttribute("href", href);
+    link.textContent = "/Users/me/work/report.md:12";
+    body.append(link);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+
+    expect(click.defaultPrevented).toBe(true);
+    expect(slot.inspection.navigateCalls).toEqual([
+      {
+        method: "experimental_openFilePreview",
+        options: {
+          target: { kind: "host", hostId: "host_1", path: "/Users/me/work/report.md" },
+          location: { kind: "line", line: 12, column: null },
+        },
+      },
+    ]);
+
+    // Any other link in the body is left to BB.
+    const other = document.createElement("a");
+    other.setAttribute("href", "https://linear.app/acme/issue/M-12");
+    body.append(other);
+    const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
+    other.dispatchEvent(plain);
+    expect(plain.defaultPrevented).toBe(false);
+    expect(slot.inspection.navigateCalls).toHaveLength(1);
+  });
+});
+
+describe("an answer not sent yet", () => {
+  const DRAFT_KEY = "todo-queue:draft:1";
+  const picks = (card: HTMLElement) =>
+    within(card)
+      .getAllByRole("radio")
+      .map((option) => option.getAttribute("aria-checked") === "true");
+
+  it("is still there when the list is opened again", async () => {
+    const first = renderPage([makeTodo()]);
+    const card = await first.slot.findByRole("article");
+    fireEvent.click(within(card).getAllByRole("radio")[1] as HTMLElement);
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    fireEvent.change(within(card).getByRole("textbox", { name: "Note" }), {
+      target: { value: "Redis is already there" },
+    });
+
+    // The page or the plugin reloads: every card is built anew.
+    first.slot.unmount();
+    const second = renderPage([makeTodo()]);
+    const again = await second.slot.findByRole("article");
+
+    expect(picks(again)).toEqual([false, true]);
+    const note = within(again).getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement;
+    expect(note.value).toBe("Redis is already there");
+
+    // Sent, it is not kept any longer.
+    fireEvent.click(within(again).getByRole("button", { name: "Send and dismiss" }));
+    await waitFor(() => expect(second.backend.answered).toHaveLength(1));
+    expect(second.backend.answered[0]).toMatchObject({
+      answers: [{ option: 2, text: "Redis is already there" }],
+    });
+    await waitFor(() => expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull());
+  });
+
+  it("is forgotten when it is emptied or sent without closing", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    const option = within(card).getAllByRole("radio")[0] as HTMLElement;
+
+    fireEvent.click(option);
+    await waitFor(() => expect(window.localStorage.getItem(DRAFT_KEY)).not.toBeNull());
+    fireEvent.click(option);
+    await waitFor(() => expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull());
+
+    fireEvent.click(option);
+    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
+    await waitFor(() => expect(backend.noted).toHaveLength(1));
+    await waitFor(() => expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull());
+  });
+
+  it("keeps the text and drops the pick when the options have changed", async () => {
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        key: JSON.stringify([[null, ["pg-boss", "SQS"]]]),
+        answers: [{ ask: null, option: 2, text: "Whichever is cheaper", noteOpen: true }],
+        atMs: Date.now(),
+      }),
+    );
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    // Position 2 is another option now: the pick must not move to it.
+    expect(picks(card)).toEqual([false, false]);
+    const note = within(card).getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement;
+    expect(note.value).toBe("Whichever is cheaper");
+  });
+
+  it("is dropped when it is too old or cannot be read", async () => {
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        key: JSON.stringify([[null, ["pg-boss", "BullMQ"]]]),
+        answers: [{ ask: null, option: 1, text: "", noteOpen: false }],
+        atMs: Date.now() - 31 * 24 * 60 * 60 * 1000,
+      }),
+    );
+    window.localStorage.setItem("todo-queue:draft:7", "not json");
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    expect(picks(card)).toEqual([false, false]);
+    await waitFor(() => {
+      expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+      expect(window.localStorage.getItem("todo-queue:draft:7")).toBeNull();
+    });
+  });
+});
+
+describe("hotkeys", () => {
+  interface Modifiers {
+    shiftKey?: boolean;
+    altKey?: boolean;
+    code?: string;
+  }
+  const press = (target: Element, key: string, modifiers: Modifiers = {}) =>
+    fireEvent.keyDown(target, { key, ...modifiers });
+  const focus = (element: HTMLElement) => act(() => element.focus());
+  const focused = () => document.activeElement as HTMLElement;
+  const selectedTitle = (container: HTMLElement) =>
+    container.querySelector("article[aria-current='true'] h3")?.textContent ?? null;
+  const picks = (card: HTMLElement) =>
+    within(card)
+      .getAllByRole("radio")
+      .map((option) => option.getAttribute("aria-checked") === "true");
+  const notice = (id: number, title: string) =>
+    makeTodo({
+      id,
+      title,
+      type: "fyi",
+      questions: titleQuestion(["Acknowledge"]),
+      createdAtMs: id * 1_000,
+    });
+
+  it("moves through the todos with Up and Down, and shows the keys", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+    expect(selectedTitle(slot.container)).toBeNull();
+    expect(slot.queryByLabelText("Keyboard shortcuts")).toBeNull();
+
+    // Nothing holds focus yet: on the page the keys work all the same.
+    press(document.body, "ArrowDown");
+    expect(selectedTitle(slot.container)).toBe("Approve the production deploy");
+    expect(focused().getAttribute("data-todo-id")).toBe("2");
+    press(focused(), "ArrowDown");
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+    expect(focused().getAttribute("data-todo-id")).toBe("1");
+    // The last todo is the end of the list.
+    press(focused(), "ArrowDown");
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+    press(focused(), "ArrowUp");
+    expect(selectedTitle(slot.container)).toBe("Approve the production deploy");
+    const legend = slot.getByLabelText("Keyboard shortcuts");
+    expect(legend.textContent).toContain("Shift+Enter send only");
+    // The legend comes in under the todos. Above them it would move the cards
+    // in the middle of the click that selected one, and lose that click.
+    for (const card of Array.from(slot.container.querySelectorAll("article[data-todo-id]"))) {
+      expect(card.compareDocumentPosition(legend)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
+  });
+
+  it("switches the option with Shift and the arrows, from the recommended one", async () => {
+    const { slot } = renderPage([
+      makeTodo({ questions: titleQuestion(["Postgres", "Redis", "SQS"], 2) }),
+    ]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([false, true, false]);
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([false, false, true]);
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([true, false, false]);
+    press(card, "ArrowUp", { shiftKey: true });
+    expect(picks(card)).toEqual([false, false, true]);
+  });
+
+  it("sends and dismisses with Enter, and says what is missing", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    press(card, "Enter");
+    expect(within(card).getByRole("status").textContent).toBe(
+      "Pick an option or type an answer first.",
+    );
+    expect(backend.answered).toEqual([]);
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(within(card).queryByRole("status")).toBeNull();
+    press(card, "Enter");
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: 1, text: null }] },
+      ]);
+    });
+    expect(backend.noted).toEqual([]);
+  });
+
+  it("sends without closing with Shift+Enter", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    press(card, "Enter", { shiftKey: true });
+    expect(within(card).getByRole("status").textContent).toBe(
+      "Pick an option or type a note to send.",
+    );
+    press(card, "ArrowUp", { shiftKey: true });
+    press(card, "Enter", { shiftKey: true });
+
+    await waitFor(() => {
+      expect(backend.noted).toEqual([
+        { id: 1, revision: 1, answers: [{ option: 1, text: null }] },
+      ]);
+    });
+    expect(backend.answered).toEqual([]);
+  });
+
+  it("opens the details with Right and closes them with Left", async () => {
+    const { slot } = renderPage([makeTodo({ details: "Benchmark table goes here" })]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    press(card, "ArrowRight");
+    expect(card.textContent).toContain("Benchmark table goes here");
+    expect(
+      within(card).getByRole("button", { name: "Details" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    press(card, "ArrowLeft");
+    expect(card.textContent).not.toContain("Benchmark table goes here");
+  });
+
+  it("adds a note with Alt+A and sends from the note field", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    // On a Mac the Option key turns the letter into another character.
+    press(card, "å", { altKey: true, code: "KeyA" });
+    const note = within(card).getByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+    await waitFor(() => expect(focused()).toBe(note));
+    fireEvent.change(note, { target: { value: "Use SQS" } });
+
+    // Alt+Enter breaks the line and sends nothing.
+    note.setSelectionRange(3, 3);
+    press(note, "Enter", { altKey: true });
+    expect(note.value).toBe("Use\n SQS");
+    expect(note.selectionStart).toBe(4);
+    expect(backend.answered).toEqual([]);
+
+    // Escape goes back to the card, where the other keys work.
+    press(note, "Escape");
+    expect(focused()).toBe(card);
+
+    focus(note);
+    press(note, "Enter");
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: null, text: "Use\n SQS" }] },
+      ]);
+    });
+  });
+
+  it("moves between questions with Shift+Left and Right", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({
+        title: "Pricing page launch",
+        questions: [
+          {
+            ask: "Which plan goes live first?",
+            options: [
+              { label: "Pro", detail: null },
+              { label: "Basic", detail: null },
+            ],
+            recommended: 1,
+          },
+          { ask: "Who announces it?", options: [], recommended: null },
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    const first = within(card).getByRole("group", { name: /^Question 1/u });
+    const second = within(card).getByRole("group", { name: /^Question 2/u });
+    focus(card);
+    expect(first.getAttribute("aria-current")).toBe("true");
+
+    press(card, "ArrowRight", { shiftKey: true });
+    expect(second.getAttribute("aria-current")).toBe("true");
+    expect(first.getAttribute("aria-current")).toBeNull();
+    // The note key goes to the selected question.
+    press(card, "a", { altKey: true, code: "KeyA" });
+    const answer = within(second).getByRole("textbox", {
+      name: "Your answer for question 2",
+    });
+    await waitFor(() => expect(focused()).toBe(answer));
+    fireEvent.change(answer, { target: { value: "Marketing" } });
+
+    // Enter cannot send yet: it points at the question still to answer.
+    press(answer, "Enter");
+    expect(within(card).getByRole("status").textContent).toBe("Answer question 1 first.");
+    expect(first.getAttribute("aria-current")).toBe("true");
+    expect(backend.answered).toEqual([]);
+
+    press(answer, "Escape");
+    press(card, "ArrowDown", { shiftKey: true });
+    press(card, "Enter");
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        {
+          id: 1,
+          revision: 1,
+          answers: [
+            { option: 1, text: null },
+            { option: null, text: "Marketing" },
+          ],
+        },
+      ]);
+    });
+  });
+
+  it("walks on into the next question at the end of an option list", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        title: "Launch plan",
+        questions: [
+          {
+            ask: "Which plan goes live first?",
+            options: ["Basic", "Pro", "Team"].map((label) => ({ label, detail: null })),
+            recommended: 2,
+          },
+          {
+            ask: "Which day?",
+            options: ["Monday", "Friday"].map((label) => ({ label, detail: null })),
+            recommended: 1,
+          },
+          { ask: "Who announces it?", options: [], recommended: null },
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    const group = (position: number) =>
+      within(card).getByRole("group", { name: new RegExp(`^Question ${position}`, "u") });
+    const active = () =>
+      [1, 2, 3].find((position) => group(position).getAttribute("aria-current") === "true");
+    const picked = (position: number) =>
+      within(group(position))
+        .queryAllByRole("radio")
+        .map((option) => (option.getAttribute("aria-checked") === "true" ? "x" : "-"))
+        .join("");
+    const down = () => press(card, "ArrowDown", { shiftKey: true });
+    const up = () => press(card, "ArrowUp", { shiftKey: true });
+    focus(card);
+
+    down();
+    down();
+    expect([active(), picked(1), picked(2)]).toEqual([1, "--x", "--"]);
+    // Past the last option: on to the next question, picking nothing in it.
+    down();
+    expect([active(), picked(1), picked(2)]).toEqual([2, "--x", "--"]);
+    down();
+    down();
+    expect([active(), picked(2)]).toEqual([2, "-x"]);
+    // A question with no options is passed through the same way.
+    down();
+    expect(active()).toBe(3);
+    down();
+    expect(active()).toBe(3);
+
+    up();
+    expect([active(), picked(2)]).toEqual([2, "-x"]);
+    up();
+    up();
+    // Back in the first question, its pick is as it was left.
+    expect([active(), picked(1), picked(2)]).toEqual([1, "--x", "x-"]);
+    up();
+    expect([active(), picked(1)]).toEqual([1, "-x-"]);
+  });
+
+  it("marks the selected todo with its border alone", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    const urgent = await slot.findByRole("article", {
+      name: "Todo 2: Approve the production deploy",
+    });
+    expect(urgent.className).toContain("border-destructive/50");
+
+    focus(urgent);
+
+    expect(urgent.className).toContain("border-primary");
+    expect(urgent.className).not.toContain("border-destructive/50");
+    expect(urgent.className).not.toMatch(/\bring-/u);
+  });
+
+  it("leaves keys to the search box and to buttons", async () => {
+    const { slot, backend } = renderPage([notice(1, "Deploy finished")]);
+    const card = await slot.findByRole("article");
+
+    const search = slot.getByRole("searchbox");
+    press(search, "ArrowDown");
+    press(search, "Enter");
+    expect(selectedTitle(slot.container)).toBeNull();
+
+    // Enter on a button presses that button; it does not send the todo.
+    const defer = within(card).getByRole("button", { name: "Defer" });
+    focus(defer);
+    press(defer, "Enter");
+    expect(backend.answered).toEqual([]);
+
+    // On the card itself Enter closes a single-option todo with its option.
+    focus(card);
+    press(card, "Enter");
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: 1, text: null }] },
+      ]);
+    });
+  });
+
+  it("puts focus on the card after a click on an option, so Enter sends it", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("radio", { name: /BullMQ/u }), { detail: 1 });
+    expect(focused()).toBe(card);
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+    press(card, "Enter");
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: 2, text: null }] },
+      ]);
+    });
+  });
+
+  it("selects the next todo after one is sent, and holds Enter for a moment", async () => {
+    const { slot, backend } = renderPage([
+      notice(1, "First notice"),
+      notice(2, "Second notice"),
+    ]);
+    backend.closeAnswered = true;
+    await slot.findByText("Second notice");
+
+    press(document.body, "ArrowDown");
+    expect(selectedTitle(slot.container)).toBe("First notice");
+    press(focused(), "Enter");
+    await waitFor(() => {
+      expect(selectedTitle(slot.container)).toBe("Second notice");
+    });
+    expect(focused().getAttribute("data-todo-id")).toBe("2");
+
+    // A double press must not close the todo that moved up unread.
+    press(focused(), "Enter");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(backend.answered).toHaveLength(1);
+    expect(selectedTitle(slot.container)).toBe("Second notice");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    press(focused(), "Enter");
+    await waitFor(() => expect(backend.answered).toHaveLength(2));
+  });
+
+  it("hands a key pressed with no focus to the selected todo", async () => {
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    focus(card);
+    act(() => card.blur());
+    expect(focused()).toBe(document.body);
+
+    press(document.body, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([true, false]);
+    expect(focused()).toBe(card);
+  });
+
+  it("takes keys only inside the list in a thread's tab", async () => {
+    const { slot } = renderWith(
+      threadTab as never,
+      { threadId: "thr_a", environment: null },
+      [makeTodo()],
+    );
+    const card = await slot.findByRole("article");
+
+    // The tab sits beside the chat: a key pressed elsewhere is not ours.
+    press(document.body, "ArrowDown");
+    expect(selectedTitle(slot.container)).toBeNull();
+
+    focus(card);
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([true, false]);
+  });
+});
+
+describe("creating a todo from a chat message", () => {
+  const action = app.messageActions.find((entry) => entry.id === "create-todo")!;
+  const overlay = app.appOverlays[0]!;
+  const message = {
+    id: "msg_1",
+    threadId: "thr_a",
+    role: "assistant",
+    text: "  The invoice is ready and the total is $6,420.\nThe PDF is in Drive.  ",
+    sourceSeqEnd: 412,
+    experimental_messageSeq: 410,
+    experimental_settled: true,
+    experimental_attachments: [],
+    experimental_imageUrls: [],
+  };
+  interface SavedRequest {
+    id: string;
+    note: string;
+  }
+
+  function fakeComposer(text = "") {
+    const inserted: unknown[] = [];
+    const focus = vi.fn();
+    const composer = {
+      draft: { text, mentions: [], attachments: [] },
+      insert: (parts: unknown, options: unknown) => inserted.push({ parts, options }),
+      focus,
+    };
+    return { composer, inserted, focus };
+  }
+  const itemFor = (overrides: object, composer: unknown) =>
+    action.experimental_item?.({
+      message: { ...message, ...overrides },
+      composer,
+      requestEdit: null,
+      data: undefined,
+    } as never) ?? null;
+
+  function renderOverlay(save?: (input: SavedRequest) => unknown) {
+    const saved: SavedRequest[] = [];
+    const slot = renderSlot(overlay as never, {} as never, {
+      pluginId: "todo-queue",
+      rpc: {
+        requestSave: (input: SavedRequest) => {
+          saved.push(input);
+          return save === undefined ? { id: input.id } : save(input);
+        },
+      } as never,
+    });
+    return { slot, saved };
+  }
+  async function openCard(composer: unknown) {
+    const item = itemFor({}, composer);
+    await act(async () => {
+      await item?.run({ invokedFrom: "menu", confirm() {} });
+    });
+  }
+
+  it("sits in the message menu, beside Add to chat", () => {
+    expect(action.title).toBe("Create a todo");
+    expect(action.experimental_placement).toBe("menu");
+    expect(action.experimental_group).toBe("3_compose");
+    const { composer } = fakeComposer();
+    expect(itemFor({}, composer)?.label).toBe("Create a todo");
+    // Nowhere to put the chip, nothing to quote, or a message still changing.
+    expect(itemFor({}, null)).toBeNull();
+    expect(itemFor({ text: "  " }, composer)).toBeNull();
+    expect(itemFor({ experimental_settled: false }, composer)).toBeNull();
+  });
+
+  it("opens a note card and puts a chip with the request in the composer", async () => {
+    const { slot, saved } = renderOverlay();
+    expect(slot.queryByRole("dialog")).toBeNull();
+    const { composer, inserted, focus } = fakeComposer("Please check");
+
+    await openCard(composer);
+    const card = slot.getByRole("dialog", { name: "Create a todo" });
+    expect(card.textContent).toContain("The invoice is ready and the total is $6,420.");
+    fireEvent.change(within(card).getByRole("textbox", { name: "Note for the todo" }), {
+      target: { value: "  Send it on Friday  " },
+    });
+    fireEvent.click(within(card).getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    expect(saved).toEqual([
+      {
+        id: expect.any(String),
+        threadId: "thr_a",
+        messageSeq: 410,
+        role: "assistant",
+        quote: "The invoice is ready and the total is $6,420.\nThe PDF is in Drive.",
+        note: "Send it on Friday",
+      },
+    ]);
+    // The chip follows the text already in the draft, set off by spaces.
+    expect(inserted).toEqual([
+      {
+        parts: [
+          " ",
+          { provider: "todo-request", id: saved[0]?.id, label: "Todo: Send it on Friday" },
+          " ",
+        ],
+        options: { at: "end" },
+      },
+    ]);
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds the request on Enter without a note, named after the message", async () => {
+    const { slot, saved } = renderOverlay();
+    const { composer, inserted } = fakeComposer();
+
+    await openCard(composer);
+    const note = slot.getByRole("textbox", { name: "Note for the todo" });
+    // Shift+Enter is a line break, as in any message field.
+    fireEvent.keyDown(note, { key: "Enter", shiftKey: true });
+    expect(saved).toEqual([]);
+    fireEvent.keyDown(note, { key: "Enter" });
+
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    expect(saved[0]?.note).toBe("");
+    expect(inserted).toEqual([
+      {
+        parts: [
+          {
+            provider: "todo-request",
+            id: saved[0]?.id,
+            label: "Todo: The invoice is ready and the…",
+          },
+          " ",
+        ],
+        options: { at: "end" },
+      },
+    ]);
+  });
+
+  it("closes on Escape, on Cancel and on a click elsewhere, leaving the draft alone", async () => {
+    const { slot, saved } = renderOverlay();
+    const { composer, inserted } = fakeComposer();
+
+    await openCard(composer);
+    fireEvent.keyDown(slot.getByRole("textbox", { name: "Note for the todo" }), {
+      key: "Escape",
+    });
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    await openCard(composer);
+    fireEvent.click(slot.getByRole("button", { name: "Cancel" }));
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    await openCard(composer);
+    fireEvent.pointerDown(document.body);
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    // A click elsewhere must not throw away a note already typed.
+    await openCard(composer);
+    fireEvent.change(slot.getByRole("textbox", { name: "Note for the todo" }), {
+      target: { value: "Half a thought" },
+    });
+    fireEvent.pointerDown(document.body);
+    expect(slot.getByRole("dialog")).toBeTruthy();
+
+    expect(saved).toEqual([]);
+    expect(inserted).toEqual([]);
+  });
+
+  it("keeps the card and the note when the request cannot be saved", async () => {
+    const { slot } = renderOverlay(() => {
+      throw new Error("storage is full");
+    });
+    const { composer, inserted } = fakeComposer();
+
+    await openCard(composer);
+    const note = slot.getByRole("textbox", {
+      name: "Note for the todo",
+    }) as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: "Send it on Friday" } });
+    fireEvent.click(slot.getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(note.disabled).toBe(false));
+    expect(slot.getByRole("dialog")).toBeTruthy();
+    expect(note.value).toBe("Send it on Friday");
+    expect(inserted).toEqual([]);
+  });
+});
+
+describe("a thread's Todos tab", () => {
+  it("lists only that thread's todos, without naming the thread", async () => {
+    const { slot, backend } = renderWith(
+      threadTab as never,
+      { threadId: "thr_a", environment: null },
+      [makeTodo(), urgentApprove],
+    );
+
+    const card = await slot.findByRole("article");
+    expect(cardTitles(slot.container)).toEqual(["Pick the queue backend"]);
+    expect(backend.listInputs).toEqual([{ threadId: "thr_a", status: "open" }]);
+    expect(card.textContent).not.toContain("Queue work");
+    // Narrow panel: project, thread and group controls are left out.
+    expect(slot.queryByRole("combobox", { name: "Thread" })).toBeNull();
+    expect(slot.queryByRole("combobox", { name: "Group" })).toBeNull();
+  });
+
+  it("reads nothing while the tab is not showing", async () => {
+    const { backend } = renderWith(
+      threadTab as never,
+      { threadId: "thr_a", environment: null },
+      [makeTodo()],
+      { tabVisible: false },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(backend.listInputs).toEqual([]);
+  });
+});
+
+describe("markers outside the list", () => {
+  function probe(hook: () => unknown) {
+    return {
+      component: (() => (
+        <output data-testid="probe">{JSON.stringify(hook())}</output>
+      )) as never,
+    };
+  }
+  const read = (slot: { getByTestId(id: string): HTMLElement }) =>
+    JSON.parse(slot.getByTestId("probe").textContent ?? "null") as unknown;
+
+  it("badges the page with the open count, critical when one is urgent", async () => {
+    const { slot } = renderWith(probe(() => page.experimental_useBadge?.()), {}, [
+      makeTodo(),
+      urgentApprove,
+      makeTodo({ id: 3, status: "answered" }),
+    ]);
+    await waitFor(() => {
+      expect(read(slot)).toEqual({
+        count: 2,
+        tone: "critical",
+        label: "2 open todos, 1 urgent",
+      });
+    });
+  });
+
+  it("shows no badge when nothing is open", async () => {
+    const { slot } = renderWith(probe(() => page.experimental_useBadge?.() ?? null), {}, [
+      makeTodo({ status: "answered" }),
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(read(slot)).toBeNull();
+  });
+
+  it("shows the tab only on threads that have a todo", async () => {
+    const visibleFor = (threadId: string) =>
+      renderWith(
+        probe(() => threadTab.useVisible?.({ threadId, environment: null } as never)),
+        {},
+        [makeTodo({ status: "answered" })],
+      ).slot;
+
+    const withTodo = visibleFor("thr_a");
+    await waitFor(() => expect(read(withTodo)).toBe(true));
+    cleanup();
+    resetQueueSummaryForTests();
+    const without = visibleFor("thr_zzz");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(read(without)).toBe(false);
+  });
+
+  it("puts a chip above the composer that opens the tab", async () => {
+    const opened: unknown[] = [];
+    const segment = app.threadContextSegments[0]!;
+    const { slot } = renderWith(
+      { component: segment.summary as never },
+      { threadId: "thr_b", projectId: "proj_2", environment: null },
+      [makeTodo(), urgentApprove],
+      {
+        openTab: (...args: unknown[]) => {
+          opened.push(args[0]);
+          return true;
+        },
+      } as never,
+    );
+
+    const chip = await slot.findByRole("button", { name: "1 todo" });
+    expect(chip.getAttribute("title")).toBe("1 open todo, 1 urgent waiting on you");
+    fireEvent.click(chip);
+    expect(opened).toEqual([
+      { tab: { id: "todos", context: { kind: "thread" }, availability: "fixed" } },
+    ]);
+  });
+
+  it("marks a thread's row with its open count", async () => {
+    const item = app.threadRowMetadata[0]!;
+    const Row = item.component as (props: {
+      thread: { id: string };
+      data: unknown;
+    }) => ReactElement | null;
+    const { slot } = renderWith(
+      {
+        component: (() => (
+          <div data-testid="row">
+            <Row thread={{ id: "thr_b" }} data={item.useData?.({ threads: [] })} />
+          </div>
+        )) as never,
+      },
+      {},
+      [makeTodo(), urgentApprove],
+    );
+    await waitFor(() => expect(slot.getByTestId("row").textContent).toBe("1"));
+  });
+});
