@@ -76,10 +76,15 @@ export function RichMarkdown({
   content,
   todo,
   links,
+  part = "details",
+  className = "text-sm",
 }: {
   content: string;
   todo: Pick<Todo, "id" | "revision" | "threadId" | "projectId" | "hostId">;
   links: LinkContext;
+  /** Which text of the todo this is, when a card renders several. */
+  part?: string;
+  className?: string;
 }) {
   const navigate = useBbNavigate();
   const linked = useMemo(
@@ -112,11 +117,11 @@ export function RichMarkdown({
     <div onClickCapture={openFile}>
       <Markdown
         content={linked}
-        className="text-sm"
+        className={className}
         // Naming the thread lets the UI plugins that render fenced blocks in
         // chat messages render them here the same way.
         experimental_message={{
-          id: `todo-${todo.id}-rev-${todo.revision}`,
+          id: `todo-${todo.id}-rev-${todo.revision}-${part}`,
           threadId: todo.threadId,
           turnId: null,
           projectId: todo.projectId,

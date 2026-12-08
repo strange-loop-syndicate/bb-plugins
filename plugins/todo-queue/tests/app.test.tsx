@@ -704,7 +704,9 @@ describe("the Todos page", () => {
 
     const card = await slot.findByRole("article");
     expect(within(card).getByText("Updated")).toBeTruthy();
-    expect(card.textContent).toContain("Updated 5m ago: Benchmarks are in");
+    expect(within(card).getByTestId("latest-activity").textContent).toBe(
+      "Updated 5m agoBenchmarks are in",
+    );
     expect(within(card).queryByRole("list", { name: "" })).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "History (1)" }));
     const history = within(card).getByRole("list", { name: "History" });
@@ -829,24 +831,102 @@ describe("following up on a todo", () => {
     ]);
     const card = await slot.findByRole("article");
 
-    // The newest entry is summed up under the title.
-    expect(card.textContent).toContain(
-      "Agent replied 5m ago: Migrating now; I will update this todo.",
+    // The newest entry is shown under the title.
+    expect(within(card).getByTestId("latest-activity").textContent).toBe(
+      "Agent replied 5m agoMigrating now; I will update this todo.",
     );
     expect(within(card).queryByText("Waiting for the agent")).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "History (3)" }));
     const entries = within(within(card).getByRole("list", { name: "History" })).getAllByRole(
       "listitem",
     );
+    // Oldest first, as in the chat.
     expect(entries.map((entry) => entry.textContent)).toEqual([
-      "Agent replied in chat · 5m agoMigrating now; I will update this todo.",
-      "You sent · 10m ago · Open in threadpg-boss — go ahead",
       "Agent updated · 30m agoBenchmarks are in",
+      "You sent · 10m ago · Open in threadpg-boss — go ahead",
+      "Agent replied in chat · 5m agoMigrating now; I will update this todo.",
+    ]);
+    expect(entries.map((entry) => entry.getAttribute("data-kind"))).toEqual([
+      "update",
+      "note",
+      "reply",
     ]);
     fireEvent.click(within(card).getByRole("button", { name: "Open in thread" }));
     expect(slot.inspection.navigateCalls).toEqual([
       { method: "toThread", threadId: "thr_a", options: { messageSeq: 41 } },
     ]);
+  });
+
+  it("shows the agent's messages as Markdown and the user's notes as typed", async () => {
+    const now = Date.now();
+    const reply = [
+      "The link is live: [the dashboard](https://example.com/board).",
+      "",
+      "- **Sign-in name:** `admin@example.com`",
+      "",
+      '::shell-task{id="35"}',
+    ].join("\n");
+    const { slot } = renderPage([
+      makeTodo({
+        history: [
+          historyEntry({ atMs: now - 9 * 60_000, text: "Link is **live**" }),
+          historyEntry({
+            atMs: now - 6 * 60_000,
+            by: "user",
+            kind: "note",
+            text: "Owner-only *link* now",
+            revision: null,
+          }),
+          historyEntry({ atMs: now - 2 * 60_000, kind: "reply", text: reply, revision: null }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    const shown = (scope: HTMLElement) =>
+      Array.from(scope.querySelectorAll("[data-testid='bb-markdown']")).map(
+        (node) => node.textContent,
+      );
+    // What BB's Markdown is given: the reply without the line that only
+    // drives a chat widget.
+    const cleaned = reply.replace('\n\n::shell-task{id="35"}', "");
+
+    expect(shown(within(card).getByTestId("latest-activity"))).toEqual([cleaned]);
+    fireEvent.click(within(card).getByRole("button", { name: "History (3)" }));
+    const history = within(card).getByRole("list", { name: "History" });
+    // Two agent entries go through Markdown; the user's note does not.
+    expect(shown(history)).toEqual(["Link is **live**", cleaned]);
+    expect(history.textContent).toContain("Owner-only *link* now");
+  });
+
+  it("cuts a long latest message and opens it in place with More", async () => {
+    const long = Array.from({ length: 6 }, (_, at) => `Step ${at + 1} is done.`).join("\n\n");
+    const { slot } = renderPage([
+      makeTodo({ id: 1, history: [historyEntry({ kind: "reply", text: long, revision: null })] }),
+      makeTodo({
+        id: 2,
+        title: "Short one",
+        history: [historyEntry({ kind: "reply", text: "All done.", revision: null })],
+      }),
+    ]);
+    await slot.findByText("Short one");
+    const [first, second] = slot
+      .getAllByRole("article")
+      .map((card) => within(card).getByTestId("latest-activity"));
+    if (first === undefined || second === undefined) throw new Error("two cards expected");
+
+    // A short message needs no button.
+    expect(within(second).queryByRole("button")).toBeNull();
+    const more = within(first).getByRole("button", { name: "More" });
+    const body = first.querySelector("div");
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(body?.className).toContain("max-h-");
+
+    fireEvent.click(more);
+    expect(within(first).getByRole("button", { name: "Less" }).getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(body?.className).not.toContain("max-h-");
+    expect(first.textContent).toContain("Step 6 is done.");
   });
 
   it("says a todo waits for the agent while the user's note is the last word", async () => {
@@ -1152,9 +1232,13 @@ describe("hotkeys", () => {
     expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
     press(focused(), "ArrowUp");
     expect(selectedTitle(slot.container)).toBe("Approve the production deploy");
-    expect(slot.getByLabelText("Keyboard shortcuts").textContent).toContain(
-      "Shift+Enter send only",
-    );
+    const legend = slot.getByLabelText("Keyboard shortcuts");
+    expect(legend.textContent).toContain("Shift+Enter send only");
+    // The legend comes in under the todos. Above them it would move the cards
+    // in the middle of the click that selected one, and lose that click.
+    for (const card of Array.from(slot.container.querySelectorAll("article[data-todo-id]"))) {
+      expect(card.compareDocumentPosition(legend)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
   });
 
   it("switches the option with Shift and the arrows, from the recommended one", async () => {

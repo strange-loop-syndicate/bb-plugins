@@ -36,8 +36,10 @@ can send it again.
 
 **Send and dismiss** closes the todo. **Send only** sends your note and keeps
 the todo open: the agent acts on it and updates the same todo, and you get a
-push notification when it does. The todo's history shows the whole exchange:
-the agent's updates, what you sent, and what the agent answered in chat.
+push notification when it does. The todo's history reads like the chat:
+the agent's updates, what you sent, and what the agent answered, with their
+formatting. The newest message also shows under the title, with **More** to
+read a long one in place.
 
 ## A todo from any message
 

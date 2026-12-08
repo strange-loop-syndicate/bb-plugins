@@ -21,7 +21,8 @@
 - **Send and dismiss** sends your answer to the thread and closes the todo.
 - **Send only** sends what you picked or typed and keeps the todo open. The agent acts on it and updates the same todo, and you get a push notification when it does.
 - **Defer** sets a todo aside for 1 hour, 3 hours, until tomorrow, until next week, or until a time you pick. The thread is not told. You get a push notification when it is back.
-- **History** under a todo shows the whole exchange: the agent's updates, what you sent, and what the agent answered in chat right after.
+- **History** under a todo reads like the chat, oldest first: your notes on the right, the agent's updates and chat replies on the left, with their formatting (bold, lists, code, links).
+- **The newest message** also shows under the title. A long one is cut to a few lines, and **More** opens the rest in place.
 - **Send again** appears when a thread could not be reached. The answer is kept.
 - **Dismiss** closes a todo without an answer and tells the thread to stop waiting.
 
@@ -47,6 +48,7 @@ Click a todo or press Down to select it. The keys then act on that todo.
 | Right / Left | Open or close the details |
 | Alt+A | Add a note to the selected question |
 
+- **The keys are listed** under the list while a todo is selected.
 - **In a note field** Enter and Shift+Enter send the same way, Alt+Enter starts a new line, and Escape goes back to the todo.
 - **Enter that cannot send** says what is missing and points at the question still to answer.
 - **After you send a todo** the next one is selected, and Enter is ignored for a moment so a double press does not answer it unread.
@@ -128,7 +130,7 @@ A thread changes only its own todos. The bundled `todo-queue` skill explains how
 - **Answer message:** `[Todo #12 answered] decide: "<title>"`, then `Choice: option 2, "<label>"` and an optional `Note:`. A free-text answer arrives as `Answer:`. With several questions, each `Q1. <question>` line is followed by its own indented answer.
 - **All or nothing:** the user answers every question of a todo in one go.
 - **Note message:** `[Todo #12 note]`, with the same `Choice:` and `Note:` lines for what the user filled in, and a line saying the todo stays open. The agent reports the outcome with `user_todo_update`.
-- **Agent's chat reply:** after an answer or a note reaches the thread, the text of the agent's next finished turn is saved to the todo's history (first 1200 characters, code blocks left out). A message queued behind a running turn counts from the moment it is dispatched.
+- **Agent's chat reply:** after an answer or a note reaches the thread, the text of the agent's next finished turn is saved to the todo's history (first 3,000 characters; code blocks and lines that only drive a chat widget are left out). A message queued behind a running turn counts from the moment it is dispatched.
 - **Deferral:** `user_todo_list` shows `deferred by the user until <time>`. No message is sent to the thread.
 - **Dismiss message:** `[Todo #12 dismissed]`, with an instruction to stop waiting.
 - **Stale answer:** an answer names the revision the user saw. The plugin refuses it when the agent has updated the todo since.

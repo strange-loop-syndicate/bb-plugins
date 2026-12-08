@@ -107,7 +107,7 @@ export const MAX_QUESTIONS = 4;
 /** History entries kept on a todo; older ones drop off. */
 export const MAX_HISTORY = 30;
 /** How much of an agent's chat reply the history keeps. */
-export const MAX_REPLY_EXCERPT = 1200;
+export const MAX_REPLY_EXCERPT = 3000;
 /** The furthest ahead a todo can be deferred. */
 export const MAX_DEFER_MS = 366 * 24 * 60 * 60 * 1000;
 /** Longest free-text answer the user can send. */
@@ -731,9 +731,20 @@ export function lastUserNote(
   return [...todo.history].reverse().find((entry) => entry.by === "user");
 }
 
+/**
+ * A chat message without the lines that only drive a widget in the chat
+ * (`::shell-task{id="3"}`): outside the chat they are noise.
+ */
+export function stripDirectives(text: string): string {
+  return text
+    .replace(/^[ \t]*::[\w-]+\{[^}\n]*\}[ \t]*$/gmu, "")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+}
+
 /** A chat reply cut down to what the history keeps: no code blocks, capped. */
 export function excerptReply(text: string): string {
-  const plain = text
+  const plain = stripDirectives(text)
     .replace(/```[\s\S]*?(```|$)/gu, "[block]")
     .replace(/[ \t]+\n/gu, "\n")
     .replace(/\n{3,}/gu, "\n\n")

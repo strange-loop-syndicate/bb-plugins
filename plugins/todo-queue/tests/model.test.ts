@@ -2,7 +2,9 @@ import {
   BREVITY_PRESETS,
   applyPatch,
   charLength,
+  excerptReply,
   normalizeDraft,
+  stripDirectives,
   type Todo,
   type TodoDraft,
   type TodoPolicy,
@@ -427,5 +429,21 @@ describe("applyPatch", () => {
     expect(draft.options).toBeUndefined();
     expect(draft.recommended).toBeUndefined();
     expect(problemsOf({ ...draft, type: "ask" })).toEqual([]);
+  });
+});
+
+describe("excerptReply", () => {
+  it("leaves out lines that only drive a chat widget", () => {
+    const reply = 'The build is running.\n\n::shell-task{id="35"}\n\nI will report back.';
+    expect(excerptReply(reply)).toBe("The build is running.\n\nI will report back.");
+    expect(stripDirectives("  ::plan{id=\"a\"}  ")).toBe("");
+    // A line that only mentions a directive is prose and stays.
+    expect(stripDirectives('Use ::shell-task{id="3"} here')).toBe('Use ::shell-task{id="3"} here');
+  });
+
+  it("keeps a reply of a few thousand characters whole", () => {
+    const reply = "word ".repeat(500).trim();
+    expect(excerptReply(reply)).toBe(reply);
+    expect(excerptReply("word ".repeat(700)).endsWith("…")).toBe(true);
   });
 });

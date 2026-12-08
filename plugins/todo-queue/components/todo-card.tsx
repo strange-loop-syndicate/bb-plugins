@@ -27,6 +27,7 @@ import {
   asksInTitle,
   awaitsAgent,
   isDeferred,
+  stripDirectives,
   type Todo,
   type TodoHistoryEntry,
   type TodoPriority,
@@ -844,25 +845,79 @@ const HISTORY_WHO: Record<TodoHistoryEntry["kind"], string> = {
   reply: "Agent replied in chat",
 };
 
-/** Everything said about a todo after it was filed, newest first. */
+const HISTORY_ICON: Record<TodoHistoryEntry["kind"], string> = {
+  update: "Edit",
+  note: "User",
+  reply: "MessageSquare",
+};
+
+/**
+ * What one history entry says. The agent writes Markdown, as in chat; the
+ * user's note is plain text, shown as typed.
+ */
+function EntryBody({
+  todo,
+  entry,
+  links,
+  render,
+  className,
+}: {
+  todo: Todo;
+  entry: TodoHistoryEntry;
+  links: LinkContext;
+  render(text: string): ReactNode;
+  className: string;
+}) {
+  if (entry.by === "user") {
+    return <p className={cn("whitespace-pre-wrap", className)}>{render(entry.text)}</p>;
+  }
+  return (
+    <RichMarkdown
+      content={stripDirectives(entry.text)}
+      todo={todo}
+      links={links}
+      part={`history-${entry.atMs}`}
+      className={className}
+    />
+  );
+}
+
+/**
+ * Everything said about a todo after it was filed, laid out like the chat:
+ * oldest first, the agent on the left, the user's notes in bubbles on the
+ * right. An update to the todo is boxed, to tell it from a chat reply.
+ */
 function History({
   todo,
   nowMs,
   actions,
+  links,
   render,
 }: {
   todo: Todo;
   nowMs: number;
   actions: TodoCardActions;
+  links: LinkContext;
   render(text: string): ReactNode;
 }) {
   return (
-    <ol aria-label="History" className="space-y-2 text-xs text-muted-foreground">
-      {[...todo.history].reverse().map((entry, index) => {
+    <ol aria-label="History" className="space-y-3">
+      {todo.history.map((entry, index) => {
         const { messageSeq } = entry;
+        const mine = entry.by === "user";
         return (
-          <li key={`${entry.atMs}:${index}`}>
-            <p>
+          <li
+            key={`${entry.atMs}:${index}`}
+            data-kind={entry.kind}
+            className={cn("flex flex-col gap-1", mine ? "items-end" : "items-start")}
+          >
+            <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <Icon
+                name={HISTORY_ICON[entry.kind]}
+                fallback="MessageSquare"
+                className="size-3"
+                aria-hidden
+              />
               <span className="font-medium text-foreground">
                 {HISTORY_WHO[entry.kind]}
               </span>{" "}
@@ -880,9 +935,23 @@ function History({
                 </>
               )}
             </p>
-            <p className="mt-0.5 whitespace-pre-wrap leading-snug">
-              {render(entry.text)}
-            </p>
+            <div
+              className={cn(
+                "min-w-0 max-w-full text-foreground",
+                mine ? "max-w-[85%] rounded-2xl bg-state-hover px-3 py-1.5" : "",
+                entry.kind === "update"
+                  ? "rounded-md border border-border px-3 py-1.5"
+                  : "",
+              )}
+            >
+              <EntryBody
+                todo={todo}
+                entry={entry}
+                links={links}
+                render={render}
+                className="text-sm"
+              />
+            </div>
           </li>
         );
       })}
@@ -890,30 +959,94 @@ function History({
   );
 }
 
-/** One line under the title on the newest thing said about the todo. */
+// A latest message longer than this is cut, where the card cannot measure it.
+const LONG_ACTIVITY_CHARS = 240;
+const LONG_ACTIVITY_LINES = 3;
+
+function looksLong(text: string): boolean {
+  const lines = text.split("\n").filter((line) => line.trim() !== "").length;
+  return text.length > LONG_ACTIVITY_CHARS || lines > LONG_ACTIVITY_LINES;
+}
+
+/**
+ * Under the title, the newest thing said about the todo: who and when, then
+ * the message itself. A long one shows its first lines, with More to read
+ * the rest in place.
+ */
 function LatestActivity({
   todo,
   nowMs,
+  links,
   render,
 }: {
   todo: Todo;
   nowMs: number;
+  links: LinkContext;
   render(text: string): ReactNode;
 }) {
   const latest = todo.history.at(-1);
+  const [expanded, setExpanded] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  // Null where there is no layout to measure; the text's length decides then.
+  const [overflows, setOverflows] = useState<boolean | null>(null);
+  const text = latest?.text ?? "";
+  useLayoutEffect(() => {
+    const node = body.current;
+    if (node === null || expanded) return;
+    const measure = () => {
+      setOverflows(
+        node.clientHeight === 0 ? null : node.scrollHeight > node.clientHeight + 1,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, expanded]);
   if (latest === undefined) return null;
+
   const when = relativeTime(latest.atMs, nowMs);
   const lead =
     latest.kind === "update"
-      ? `Updated ${when}:`
+      ? `Updated ${when}`
       : latest.kind === "reply"
-        ? `Agent replied ${when}:`
-        : `You sent ${when}:`;
+        ? `Agent replied ${when}`
+        : `You sent ${when}`;
+  const long = overflows ?? looksLong(text);
   return (
-    <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">
-      <span className="font-medium text-foreground">{lead}</span>{" "}
-      {render(latest.text)}
-    </p>
+    <div className="text-xs text-muted-foreground" data-testid="latest-activity">
+      <p className="font-medium text-foreground">{lead}</p>
+      <div
+        ref={body}
+        className={cn(
+          "mt-0.5",
+          expanded ? "" : "max-h-[3.75rem] overflow-hidden",
+          // The fade says there is more below the cut.
+          !expanded && long
+            ? "[mask-image:linear-gradient(to_bottom,black_55%,transparent)]"
+            : "",
+        )}
+      >
+        <EntryBody
+          todo={todo}
+          entry={latest}
+          links={links}
+          render={render}
+          className="text-xs"
+        />
+      </div>
+      {long || expanded ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+          className="mt-0.5 cursor-pointer rounded font-medium text-foreground underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          {expanded ? "Less" : "More"}
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -1134,7 +1267,7 @@ export function TodoCard({
         </p>
       ) : null}
 
-      <LatestActivity todo={todo} nowMs={nowMs} render={render} />
+      <LatestActivity todo={todo} nowMs={nowMs} links={links} render={render} />
 
       {todo.recommendation === null ? null : (
         <Pyramid
@@ -1218,6 +1351,7 @@ export function TodoCard({
                   todo={todo}
                   nowMs={nowMs}
                   actions={actions}
+                  links={links}
                   render={render}
                 />
               )}

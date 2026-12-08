@@ -186,6 +186,8 @@ The todo stays open: the user wants to follow this in the todo. …
 A todo keeps a history the user can read: each update you made, each note
 they sent, and what you said in chat right after they answered or sent a note.
 So the first lines of that chat reply should say what you did with the answer.
+Update notes and chat replies show with their Markdown (bold, lists, links);
+only the first lines of the newest one show until the user opens it.
 
 ### Deferred todos
 

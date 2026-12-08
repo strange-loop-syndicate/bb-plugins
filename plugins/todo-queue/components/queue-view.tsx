@@ -569,10 +569,14 @@ export function QueueView({
           Showing the first 500 todos. Narrow the status to see the rest.
         </p>
       ) : null}
+      {body}
+      {/* Below the list and pinned to the bottom edge: a legend that came in
+          above the cards would move them under the pointer in the middle of
+          the click that selected one, and that click would be lost. */}
       {selectedId === null ? null : (
         <p
           aria-label="Keyboard shortcuts"
-          className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
+          className="sticky bottom-0 z-10 flex flex-wrap gap-x-3 gap-y-1 border-t border-border bg-background py-1.5 text-[11px] text-muted-foreground"
         >
           {HOTKEY_LEGEND.map(([keys, does]) => (
             <span key={keys}>
@@ -581,7 +585,6 @@ export function QueueView({
           ))}
         </p>
       )}
-      {body}
     </div>
   );
 }
