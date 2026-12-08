@@ -5,23 +5,30 @@ import {
   experimental_usePluginId,
   experimental_useSidebarThreads,
   useBbNavigate,
+  useSettings,
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { Icon } from "@/components/ui/icon";
-import { useTodoList } from "@/hooks/use-todos";
+import { useQueueSummary, useTodoList } from "@/hooks/use-todos";
 import {
   DEFAULT_VIEW,
   countActiveFilters,
+  countFacets,
   filterTodos,
+  formatWhen,
   groupId,
   groupTodos,
   parseView,
   setCollapsed,
   sortTodos,
+  statusScope,
   type QueueView as View,
+  type ViewStatus,
 } from "@/lib/queue";
+import { parseLinkRules } from "@/lib/references";
 import { isUnseen, type Todo } from "../shared/model";
 import { QueueToolbar, type FilterChoice } from "./queue-toolbar";
+import type { LinkContext } from "./rich-text";
 import { TodoCard, type Freshness, type TodoCardActions } from "./todo-card";
 
 /** How long a todo is on screen before it counts as seen. */
@@ -125,12 +132,32 @@ export function QueueView({
 
   const { todos, truncated, error, rpc, refetch } = useTodoList({
     ...(threadId === undefined ? {} : { threadId }),
-    status: effectiveView.status,
+    status: statusScope(effectiveView.status),
     enabled: visible,
   });
   const sidebar = experimental_useSidebarThreads();
   const navigate = useBbNavigate();
   const nowMs = useNow(60_000);
+
+  const referenceLinks = useSettings().values?.referenceLinks;
+  const links = useMemo<LinkContext>(
+    () => ({
+      rules: parseLinkRules(typeof referenceLinks === "string" ? referenceLinks : ""),
+    }),
+    [referenceLinks],
+  );
+
+  const summary = useQueueSummary();
+  const statusCounts = useMemo<Record<ViewStatus, number> | null>(() => {
+    const counts = threadId === undefined ? summary : summary?.byThread[threadId];
+    if (summary === null) return null;
+    return {
+      open: counts?.open ?? 0,
+      deferred: counts?.deferred ?? 0,
+      done: counts?.done ?? 0,
+      all: counts?.total ?? 0,
+    };
+  }, [summary, threadId]);
 
   const liveTitles = useMemo(
     () => new Map(sidebar.threads.map((thread) => [thread.id, thread.displayTitle])),
@@ -145,10 +172,14 @@ export function QueueView({
       liveTitles.get(todo.threadId) ?? todo.threadTitle ?? "Untitled thread",
     [liveTitles],
   );
+  const projectLabel = useCallback(
+    (todo: Todo) => projectNames.get(todo.projectId) ?? "Unknown project",
+    [projectNames],
+  );
 
-  const { groups, shownCount, projects, threads } = useMemo(() => {
+  const { groups, shownCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
-    const filtered = filterTodos(all, effectiveView, threadLabel);
+    const filtered = filterTodos(all, effectiveView, threadLabel, nowMs);
     const sorted = sortTodos(filtered, effectiveView.sort, threadLabel);
     const projectChoices = new Map<string, FilterChoice>();
     const threadChoices = new Map<string, FilterChoice>();
@@ -165,12 +196,14 @@ export function QueueView({
     const byLabel = (a: FilterChoice, b: FilterChoice) =>
       a.label.localeCompare(b.label);
     return {
-      groups: groupTodos(sorted, effectiveView.group, threadLabel),
+      groups: groupTodos(sorted, effectiveView.group, threadLabel, projectLabel),
       shownCount: sorted.length,
       projects: [...projectChoices.values()].sort(byLabel),
       threads: [...threadChoices.values()].sort(byLabel),
+      facets:
+        todos === null ? null : countFacets(all, effectiveView, threadLabel, nowMs),
     };
-  }, [todos, effectiveView, threadLabel, projectNames]);
+  }, [todos, effectiveView, threadLabel, projectLabel, projectNames, nowMs]);
 
   const folded = useMemo(
     () => new Set(effectiveView.collapsed),
@@ -233,6 +266,28 @@ export function QueueView({
           toast.success(`Answer to #${todo.id} sent to its thread`);
         }
       },
+      async note(todo, answers) {
+        const noted = await rpc.call("note", {
+          id: todo.id,
+          revision: todo.revision,
+          answers,
+        });
+        refetch();
+        if (noted.delivery === "failed") {
+          toast.error(`Note on #${todo.id} saved, but not delivered to its thread`);
+        } else {
+          toast.success(`Sent to the thread; #${todo.id} stays open`);
+        }
+      },
+      async defer(todo, untilMs) {
+        const deferred = await rpc.call("defer", { id: todo.id, untilMs });
+        refetch();
+        toast.success(
+          deferred.deferredUntilMs === null
+            ? `Todo #${todo.id} is back in the open list`
+            : `Todo #${todo.id} deferred until ${formatWhen(deferred.deferredUntilMs, Date.now())}`,
+        );
+      },
       async dismiss(todo, note) {
         await rpc.call("dismiss", { id: todo.id, note });
         refetch();
@@ -247,8 +302,9 @@ export function QueueView({
           toast.success(`Todo #${todo.id} delivered to its thread`);
         }
       },
-      openThread(todo) {
-        navigate.toThread(todo.threadId);
+      openThread(todo, messageSeq) {
+        if (messageSeq === undefined) navigate.toThread(todo.threadId);
+        else navigate.toThread(todo.threadId, { messageSeq });
       },
     }),
     [rpc, refetch, navigate],
@@ -267,7 +323,9 @@ export function QueueView({
             ? compact
               ? "This thread has no open todos."
               : "Nothing is waiting on you."
-            : "No todos here yet."}
+            : effectiveView.status === "deferred"
+              ? "Nothing is deferred."
+              : "No todos here yet."}
       </Notice>
     );
   } else {
@@ -357,6 +415,7 @@ export function QueueView({
                       showThread={!compact && effectiveView.group !== "thread"}
                       nowMs={nowMs}
                       actions={actions}
+                      links={links}
                     />
                   ))}
             </section>
@@ -374,6 +433,8 @@ export function QueueView({
         compact={compact}
         projects={projects}
         threads={threads}
+        statusCounts={statusCounts}
+        facets={facets}
       />
       {error === null ? null : (
         <p role="alert" className="text-sm text-destructive">

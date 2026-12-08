@@ -4,6 +4,7 @@
 import type Database from "better-sqlite3";
 import {
   MAX_HISTORY,
+  lastUserNote,
   type Delivery,
   type NormalizedTodo,
   type StatusScope,
@@ -64,7 +65,31 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE todos DROP COLUMN answer_option;
   ALTER TABLE todos DROP COLUMN answer_label;
   ALTER TABLE todos DROP COLUMN answer_text;`,
+  // The history becomes the whole exchange about a todo (agent updates, the
+  // user's notes, the agent's chat replies), a todo can be deferred, and it
+  // remembers the machine its thread runs on.
+  `ALTER TABLE todos ADD COLUMN deferred_until_ms INTEGER;
+  ALTER TABLE todos ADD COLUMN reply_pending TEXT;
+  ALTER TABLE todos ADD COLUMN reply_unseen INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE todos ADD COLUMN host_id TEXT;
+  UPDATE todos SET history = (
+    SELECT json_group_array(json_object(
+      'atMs', json_extract(entry.value, '$.atMs'),
+      'by', 'agent',
+      'kind', 'update',
+      'text', json_extract(entry.value, '$.note'),
+      'revision', json_extract(entry.value, '$.revision'),
+      'messageSeq', NULL) ORDER BY entry.key)
+    FROM json_each(todos.history) AS entry)
+  WHERE history <> '[]';`,
 ];
+
+/** Where a todo stands in getting the agent's chat reply into its history. */
+export type ReplyPending =
+  /** The user's message waits behind a running turn. */
+  | "queued"
+  /** The message reached the agent; its next finished turn is the reply. */
+  | "armed";
 
 interface TodoRow {
   id: number;
@@ -72,6 +97,7 @@ interface TodoRow {
   thread_id: string;
   thread_title: string | null;
   thread_archived: number;
+  host_id: string | null;
   type: TodoType;
   priority: TodoPriority;
   status: TodoStatus;
@@ -82,6 +108,8 @@ interface TodoRow {
   details: string | null;
   revision: number;
   seen_revision: number;
+  reply_unseen: number;
+  deferred_until_ms: number | null;
   change_note: string | null;
   history: string;
   created_at_ms: number;
@@ -100,6 +128,7 @@ function toTodo(row: TodoRow): Todo {
     threadId: row.thread_id,
     threadTitle: row.thread_title,
     threadArchived: row.thread_archived === 1,
+    hostId: row.host_id,
     type: row.type,
     priority: row.priority,
     status: row.status,
@@ -110,6 +139,8 @@ function toTodo(row: TodoRow): Todo {
     details: row.details,
     revision: row.revision,
     seenRevision: row.seen_revision,
+    replyUnseen: row.reply_unseen === 1,
+    deferredUntilMs: row.deferred_until_ms,
     changeNote: row.change_note,
     history: JSON.parse(row.history) as TodoHistoryEntry[],
     createdAtMs: row.created_at_ms,
@@ -126,17 +157,19 @@ function toTodo(row: TodoRow): Todo {
 }
 
 export interface ThreadCounts {
+  /** Open and waiting on the user now: deferred todos are not counted. */
   open: number;
   urgent: number;
   high: number;
+  /** Open, but set aside until later. */
+  deferred: number;
+  /** Answered, dismissed or withdrawn. */
+  done: number;
   /** Todos of any status, so a thread with only finished ones still counts. */
   total: number;
 }
 
-export interface QueueSummary {
-  open: number;
-  urgent: number;
-  high: number;
+export interface QueueSummary extends ThreadCounts {
   byThread: Record<string, ThreadCounts>;
 }
 
@@ -158,6 +191,13 @@ const LIST_ORDER = `
   CASE WHEN status = 'open' THEN created_at_ms ELSE -COALESCE(closed_at_ms, updated_at_ms) END,
   id`;
 
+function appendHistory(
+  history: readonly TodoHistoryEntry[],
+  entry: TodoHistoryEntry,
+): TodoHistoryEntry[] {
+  return [...history, entry].slice(-MAX_HISTORY);
+}
+
 export class TodoStore {
   constructor(private readonly db: Database.Database) {}
 
@@ -172,6 +212,7 @@ export class TodoStore {
     projectId: string;
     threadId: string;
     threadTitle: string | null;
+    hostId: string | null;
     todo: NormalizedTodo;
     nowMs: number;
   }): Todo {
@@ -179,15 +220,16 @@ export class TodoStore {
     const result = this.db
       .prepare(
         `INSERT INTO todos
-          (project_id, thread_id, thread_title, type, priority, title,
+          (project_id, thread_id, thread_title, host_id, type, priority, title,
            recommendation, points, questions, details,
            created_at_ms, updated_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.projectId,
         input.threadId,
         input.threadTitle,
+        input.hostId,
         todo.type,
         todo.priority,
         todo.title,
@@ -207,16 +249,21 @@ export class TodoStore {
     todo: NormalizedTodo;
     note: string;
     threadTitle: string | null;
+    hostId: string | null;
     nowMs: number;
   }): Todo | null {
     const apply = this.db.transaction((): Todo | null => {
       const current = this.get(input.id);
       if (current === null || current.status !== "open") return null;
       const revision = current.revision + 1;
-      const history = [
-        ...current.history,
-        { revision, atMs: input.nowMs, note: input.note },
-      ].slice(-MAX_HISTORY);
+      const history = appendHistory(current.history, {
+        atMs: input.nowMs,
+        by: "agent",
+        kind: "update",
+        text: input.note,
+        revision,
+        messageSeq: null,
+      });
       const { todo } = input;
       this.db
         .prepare(
@@ -224,7 +271,8 @@ export class TodoStore {
             type = ?, priority = ?, title = ?, recommendation = ?, points = ?,
             questions = ?, details = ?, revision = ?,
             change_note = ?, history = ?, updated_at_ms = ?,
-            thread_title = COALESCE(?, thread_title)
+            thread_title = COALESCE(?, thread_title),
+            host_id = COALESCE(?, host_id)
            WHERE id = ? AND status = 'open'`,
         )
         .run(
@@ -240,11 +288,162 @@ export class TodoStore {
           JSON.stringify(history),
           input.nowMs,
           input.threadTitle,
+          input.hostId,
           input.id,
         );
       return this.require(input.id);
     });
     return apply();
+  }
+
+  /**
+   * Record something the user sent while keeping the todo open, against the
+   * revision they saw. Null when it is not open any more or has been updated
+   * since.
+   */
+  note(input: {
+    id: number;
+    revision: number;
+    text: string;
+    nowMs: number;
+  }): Todo | null {
+    const apply = this.db.transaction((): Todo | null => {
+      const current = this.get(input.id);
+      if (
+        current === null ||
+        current.status !== "open" ||
+        current.revision !== input.revision
+      ) {
+        return null;
+      }
+      const history = appendHistory(current.history, {
+        atMs: input.nowMs,
+        by: "user",
+        kind: "note",
+        text: input.text,
+        revision: null,
+        messageSeq: null,
+      });
+      this.db
+        .prepare(
+          `UPDATE todos SET
+            history = ?, updated_at_ms = ?, seen_revision = revision,
+            reply_unseen = 0
+           WHERE id = ? AND status = 'open'`,
+        )
+        .run(JSON.stringify(history), input.nowMs, input.id);
+      return this.require(input.id);
+    });
+    return apply();
+  }
+
+  /** Point the user's latest note at the thread message that carried it. */
+  setNoteMessage(id: number, messageSeq: number): void {
+    const current = this.get(id);
+    if (current === null) return;
+    const note = lastUserNote(current);
+    if (note === undefined) return;
+    const history = current.history.map((entry) =>
+      entry === note ? { ...entry, messageSeq } : entry,
+    );
+    this.db
+      .prepare("UPDATE todos SET history = ? WHERE id = ?")
+      .run(JSON.stringify(history), id);
+  }
+
+  /**
+   * Set an open todo aside until a time, or bring it back with null. Null
+   * when the todo is not open any more.
+   */
+  defer(input: { id: number; untilMs: number | null; nowMs: number }): Todo | null {
+    const result = this.db
+      .prepare(
+        `UPDATE todos SET deferred_until_ms = ?, updated_at_ms = ?
+         WHERE id = ? AND status = 'open'`,
+      )
+      .run(input.untilMs, input.nowMs, input.id);
+    return result.changes === 0 ? null : this.require(input.id);
+  }
+
+  /** Open todos whose deferral ended in the given span, oldest first. */
+  deferralsEnded(afterMs: number, uptoMs: number): Todo[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM todos
+         WHERE status = 'open' AND deferred_until_ms > ? AND deferred_until_ms <= ?
+         ORDER BY deferred_until_ms, id`,
+      )
+      .all(afterMs, uptoMs) as TodoRow[];
+    return rows.map(toTodo);
+  }
+
+  setReplyPending(id: number, state: ReplyPending | null): void {
+    this.db
+      .prepare("UPDATE todos SET reply_pending = ? WHERE id = ?")
+      .run(state, id);
+  }
+
+  /** A queued message of this thread went out: its reply is the next one. */
+  armQueuedReplies(threadId: string): number {
+    const result = this.db
+      .prepare(
+        `UPDATE todos SET reply_pending = 'armed'
+         WHERE thread_id = ? AND reply_pending = 'queued'`,
+      )
+      .run(threadId);
+    return result.changes;
+  }
+
+  /**
+   * The thread's agent finished a turn: record what it said on every todo
+   * that waits for a reply. An empty text only stops the wait. Returns how
+   * many todos got the reply.
+   */
+  recordAgentReply(threadId: string, text: string | null, nowMs: number): number {
+    const apply = this.db.transaction((): number => {
+      const rows = this.db
+        .prepare(
+          "SELECT * FROM todos WHERE thread_id = ? AND reply_pending = 'armed'",
+        )
+        .all(threadId) as TodoRow[];
+      let recorded = 0;
+      for (const row of rows) {
+        if (text === null) {
+          this.setReplyPending(row.id, null);
+          continue;
+        }
+        const history = appendHistory(toTodo(row).history, {
+          atMs: nowMs,
+          by: "agent",
+          kind: "reply",
+          text,
+          revision: null,
+          messageSeq: null,
+        });
+        // A finished todo has nothing left to mark as new.
+        this.db
+          .prepare(
+            `UPDATE todos SET
+              history = ?, reply_pending = NULL,
+              reply_unseen = CASE WHEN status = 'open' THEN 1 ELSE 0 END
+             WHERE id = ?`,
+          )
+          .run(JSON.stringify(history), row.id);
+        recorded += 1;
+      }
+      return recorded;
+    });
+    return apply();
+  }
+
+  /** Remember the machine a thread runs on. Returns true when a row changed. */
+  setHost(threadId: string, hostId: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE todos SET host_id = ? WHERE thread_id = ? AND host_id IS NOT ?",
+      )
+      .run(hostId, threadId, hostId);
+    return result.changes > 0;
   }
 
   /**
@@ -261,7 +460,7 @@ export class TodoStore {
       .prepare(
         `UPDATE todos SET
           status = 'answered', answers = ?, closed_at_ms = ?,
-          updated_at_ms = ?, seen_revision = revision
+          updated_at_ms = ?, seen_revision = revision, reply_unseen = 0
          WHERE id = ? AND status = 'open' AND revision = ?`,
       )
       .run(
@@ -304,8 +503,9 @@ export class TodoStore {
     const placeholders = ids.map(() => "?").join(", ");
     const result = this.db
       .prepare(
-        `UPDATE todos SET seen_revision = revision
-         WHERE id IN (${placeholders}) AND seen_revision < revision`,
+        `UPDATE todos SET seen_revision = revision, reply_unseen = 0
+         WHERE id IN (${placeholders})
+           AND (seen_revision < revision OR reply_unseen = 1)`,
       )
       .run(...ids);
     return result.changes;
@@ -342,28 +542,41 @@ export class TodoStore {
     return row.count;
   }
 
-  summary(): QueueSummary {
+  /** Counts per thread and overall; a todo deferred past `nowMs` is not open. */
+  summary(nowMs: number): QueueSummary {
+    // COALESCE keeps each test true or false: a comparison with a NULL
+    // deferral is NULL, and a sum of nothing but NULLs is NULL too.
+    const later = "COALESCE(deferred_until_ms, 0) > @now";
+    const active = `status = 'open' AND NOT ${later}`;
     const rows = this.db
       .prepare(
         `SELECT thread_id,
-          SUM(status = 'open') AS open,
-          SUM(status = 'open' AND priority = 'urgent') AS urgent,
-          SUM(status = 'open' AND priority = 'high') AS high,
+          SUM(${active}) AS open,
+          SUM(${active} AND priority = 'urgent') AS urgent,
+          SUM(${active} AND priority = 'high') AS high,
+          SUM(status = 'open' AND ${later}) AS deferred,
+          SUM(status <> 'open') AS done,
           COUNT(*) AS total
          FROM todos GROUP BY thread_id`,
       )
-      .all() as (ThreadCounts & { thread_id: string })[];
-    const summary: QueueSummary = { open: 0, urgent: 0, high: 0, byThread: {} };
-    for (const row of rows) {
-      summary.open += row.open;
-      summary.urgent += row.urgent;
-      summary.high += row.high;
-      summary.byThread[row.thread_id] = {
-        open: row.open,
-        urgent: row.urgent,
-        high: row.high,
-        total: row.total,
-      };
+      .all({ now: nowMs }) as (ThreadCounts & { thread_id: string })[];
+    const summary: QueueSummary = {
+      open: 0,
+      urgent: 0,
+      high: 0,
+      deferred: 0,
+      done: 0,
+      total: 0,
+      byThread: {},
+    };
+    for (const { thread_id: threadId, ...counts } of rows) {
+      summary.open += counts.open;
+      summary.urgent += counts.urgent;
+      summary.high += counts.high;
+      summary.deferred += counts.deferred;
+      summary.done += counts.done;
+      summary.total += counts.total;
+      summary.byThread[threadId] = counts;
     }
     return summary;
   }

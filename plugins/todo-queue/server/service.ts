@@ -3,8 +3,12 @@
 // rule such as "only the owning thread may edit a todo" holds on every route.
 import {
   MAX_ANSWER_TEXT,
+  MAX_DEFER_MS,
   applyPatch,
+  awaitsAgent,
   charLength,
+  excerptReply,
+  lastUserNote,
   normalizeDraft,
   singleLine,
   type Delivery,
@@ -14,12 +18,16 @@ import {
   type TodoDraft,
   type TodoPatch,
   type TodoPolicy,
+  type TodoQuestion,
 } from "../shared/model";
 import {
   formatAnswerMessage,
   formatDismissMessage,
+  formatNoteMessage,
+  formatNoteMessageFromHistory,
   formatProblems,
   formatTodoLine,
+  summarizeNote,
 } from "./format";
 import type { QueueSummary, TodoStore } from "./store";
 
@@ -39,7 +47,25 @@ export class TodoError extends Error {
 export interface ServicePolicy extends TodoPolicy {
   maxOpenPerThread: number;
   pushUrgent: boolean;
+  /**
+   * Notify when an agent updates a todo the user sent a note on, and when a
+   * deferred todo comes back.
+   */
+  pushFollowUps: boolean;
 }
+
+/** What one question got from the user, before it is checked. */
+export interface AnswerInput {
+  option: number | null;
+  text: string | null;
+}
+
+// A type alias, not an interface, so it passes as a JSON object to an RPC.
+export type Notification = {
+  title: string;
+  body: string;
+  threadId: string;
+};
 
 export type ThreadState = "active" | "archived" | "deleted";
 
@@ -48,10 +74,18 @@ export interface ServiceDeps {
   policy(): Promise<ServicePolicy>;
   /** The thread's current title, or null when it cannot be read. */
   threadTitle(threadId: string): Promise<string | null>;
-  /** Post a message into the thread. Rejects when it cannot be delivered. */
-  sendToThread(threadId: string, text: string): Promise<Delivery>;
-  /** Alert the user about an urgent todo outside the app's own surfaces. */
-  notifyUrgent(todo: Todo): Promise<void>;
+  /** The machine the thread runs on, or null when it cannot be read. */
+  threadHost(threadId: string): Promise<string | null>;
+  /**
+   * Post a message into the thread. Rejects when it cannot be delivered.
+   * `messageSeq` is the message's place in the thread once it is there.
+   */
+  sendToThread(
+    threadId: string,
+    text: string,
+  ): Promise<{ delivery: Delivery; messageSeq: number | null }>;
+  /** Alert the user outside the app's own surfaces. */
+  notify(notification: Notification): Promise<void>;
   /** Null when the thread's state cannot be read right now. */
   threadState(threadId: string): Promise<ThreadState | null>;
   /** Tell every open client that the queue changed. */
@@ -101,6 +135,7 @@ export class TodoService {
       projectId: caller.projectId,
       threadId: caller.threadId,
       threadTitle: await this.deps.threadTitle(caller.threadId),
+      hostId: await this.deps.threadHost(caller.threadId),
       todo: normalized.todo,
       nowMs: this.deps.now(),
     });
@@ -151,13 +186,23 @@ export class TodoService {
       todo: normalized.todo,
       note,
       threadTitle: await this.deps.threadTitle(caller.threadId),
+      hostId: await this.deps.threadHost(caller.threadId),
       nowMs: this.deps.now(),
     });
     if (updated === null) throw this.notOpen(id, AGENT_REOPEN_HINT);
     this.deps.changed();
     const becameUrgent =
       updated.priority === "urgent" && current.priority !== "urgent";
-    if (becameUrgent && policy.pushUrgent) this.pushUrgent(updated);
+    if (becameUrgent && policy.pushUrgent) {
+      this.pushUrgent(updated);
+    } else if (awaitsAgent(current) && policy.pushFollowUps) {
+      // The user sent a note and kept the todo open to see this.
+      this.push(updated, {
+        title: `Todo updated: ${updated.title}`,
+        body: note,
+        threadId: updated.threadId,
+      });
+    }
     return updated;
   }
 
@@ -207,7 +252,7 @@ export class TodoService {
   }
 
   summary(): QueueSummary {
-    return this.deps.store.summary();
+    return this.deps.store.summary(this.deps.now());
   }
 
   markSeen(ids: number[]): number {
@@ -232,46 +277,16 @@ export class TodoService {
         `Todo #${input.id} has ${questions.length} ${questions.length === 1 ? "question" : "questions"}; got ${input.answers.length} ${input.answers.length === 1 ? "answer" : "answers"}.`,
       );
     }
-    // A todo with one question keeps the short wording; with several, each
-    // refusal names the question it is about.
-    const several = questions.length > 1;
     const answers = questions.map((question, index): TodoAnswer => {
-      const given = input.answers[index] ?? { option: null, text: null };
-      const where = several ? `Question ${index + 1}: ` : "";
-      const trimmed = (given.text ?? "").trim();
-      const text = trimmed === "" ? null : trimmed;
-      if (text !== null && charLength(text) > MAX_ANSWER_TEXT) {
-        throw new TodoError(
-          "invalid",
-          `${where}The answer is ${charLength(text)} characters; the limit is ${MAX_ANSWER_TEXT}.`,
-        );
-      }
-      const { option } = given;
-      if (option !== null && (option < 1 || option > question.options.length)) {
-        throw new TodoError(
-          "invalid",
-          several
-            ? `Question ${index + 1} of todo #${input.id} has no option ${option}.`
-            : `Todo #${input.id} has no option ${option}.`,
-        );
-      }
-      if (option === null && text === null) {
-        throw new TodoError(
-          "invalid",
-          where +
-            (question.options.length === 0
-              ? "Type an answer."
-              : "Pick an option or type an answer."),
-        );
-      }
-      return {
-        option,
-        optionLabel:
-          option === null
-            ? null
-            : (question.options[option - 1]?.label ?? null),
-        text,
-      };
+      const answer = this.checkAnswer(current, index, input.answers[index]);
+      if (answer !== null) return answer;
+      throw new TodoError(
+        "invalid",
+        this.questionPrefix(current, index) +
+          (question.options.length === 0
+            ? "Type an answer."
+            : "Pick an option or type an answer."),
+      );
     });
     const answered = this.deps.store.answer({
       id: input.id,
@@ -289,6 +304,107 @@ export class TodoService {
     return this.deliver(answered, formatAnswerMessage(answered));
   }
 
+  /**
+   * Send the thread what the user picked or typed so far and keep the todo
+   * open, so the agent can act on it and report back in the same todo.
+   */
+  async note(input: {
+    id: number;
+    /** The revision the user was looking at. */
+    revision: number;
+    /** One entry per question, in order; an empty entry leaves it alone. */
+    answers: AnswerInput[];
+  }): Promise<Todo> {
+    const current = this.get(input.id);
+    if (current.status !== "open") throw this.notOpen(input.id);
+    if (current.revision !== input.revision) throw this.updatedMeanwhile(input.id);
+    const answers = current.questions.map((_, index) =>
+      this.checkAnswer(current, index, input.answers[index]),
+    );
+    if (answers.every((answer) => answer === null)) {
+      throw new TodoError("invalid", "Pick an option or type a note to send.");
+    }
+    const noted = this.deps.store.note({
+      id: input.id,
+      revision: input.revision,
+      text: summarizeNote(current, answers),
+      nowMs: this.deps.now(),
+    });
+    if (noted === null) {
+      const latest = this.deps.store.get(input.id);
+      throw latest?.status === "open"
+        ? this.updatedMeanwhile(input.id)
+        : this.notOpen(input.id);
+    }
+    return this.deliver(noted, formatNoteMessage(noted, answers));
+  }
+
+  /**
+   * Set an open todo aside until a time, or bring it back now with null. The
+   * thread is not told: a deferral changes when the user answers, not what.
+   */
+  defer(input: { id: number; untilMs: number | null }): Todo {
+    const current = this.get(input.id);
+    if (current.status !== "open") throw this.notOpen(input.id);
+    const nowMs = this.deps.now();
+    if (input.untilMs !== null) {
+      if (input.untilMs <= nowMs) {
+        throw new TodoError("invalid", "Pick a time in the future.");
+      }
+      if (input.untilMs > nowMs + MAX_DEFER_MS) {
+        throw new TodoError("invalid", "A todo can be deferred for a year at most.");
+      }
+    }
+    const deferred = this.deps.store.defer({
+      id: input.id,
+      untilMs: input.untilMs,
+      nowMs,
+    });
+    if (deferred === null) throw this.notOpen(input.id);
+    this.deps.changed();
+    return deferred;
+  }
+
+  /**
+   * Bring back the todos whose deferral ended after `sinceMs`: refresh every
+   * client and tell the user they are waiting again.
+   */
+  async wakeDeferred(sinceMs: number): Promise<number> {
+    const due = this.deps.store.deferralsEnded(sinceMs, this.deps.now());
+    if (due.length === 0) return 0;
+    this.deps.changed();
+    const policy = await this.deps.policy();
+    if (policy.pushFollowUps) {
+      for (const todo of due) {
+        this.push(todo, {
+          title: `Todo is back: ${todo.title}`,
+          body: todo.recommendation ?? "",
+          threadId: todo.threadId,
+        });
+      }
+    }
+    return due.length;
+  }
+
+  /** A message of this plugin left the thread's queue and reached the agent. */
+  messageDispatched(threadId: string): void {
+    this.deps.store.armQueuedReplies(threadId);
+  }
+
+  /**
+   * The thread's agent finished a turn. If it follows something the user
+   * sent from a todo, what the agent said goes into that todo's history.
+   */
+  agentReplied(threadId: string, text: string | null): void {
+    const reply = text === null ? "" : excerptReply(text);
+    const recorded = this.deps.store.recordAgentReply(
+      threadId,
+      reply === "" ? null : reply,
+      this.deps.now(),
+    );
+    if (recorded > 0) this.deps.changed();
+  }
+
   /** Close a todo without answering it, and tell the thread to stop waiting. */
   async dismiss(input: { id: number; note: string | null }): Promise<Todo> {
     const current = this.get(input.id);
@@ -304,10 +420,14 @@ export class TodoService {
     return this.deliver(dismissed, formatDismissMessage(dismissed));
   }
 
-  /** Send a recorded answer or dismissal again after delivery failed. */
+  /** Send a recorded answer, note or dismissal again after delivery failed. */
   async redeliver(id: number): Promise<Todo> {
     const todo = this.get(id);
-    if (todo.status !== "answered" && todo.status !== "dismissed") {
+    const note = todo.status === "open" ? lastUserNote(todo) : undefined;
+    if (
+      todo.status === "withdrawn" ||
+      (todo.status === "open" && note === undefined)
+    ) {
       throw new TodoError(
         "conflict",
         `Todo #${id} has nothing to deliver: it is ${todo.status}.`,
@@ -321,9 +441,11 @@ export class TodoService {
     }
     return this.deliver(
       todo,
-      todo.status === "answered"
-        ? formatAnswerMessage(todo)
-        : formatDismissMessage(todo),
+      note !== undefined
+        ? formatNoteMessageFromHistory(todo, note.text)
+        : todo.status === "answered"
+          ? formatAnswerMessage(todo)
+          : formatDismissMessage(todo),
     );
   }
 
@@ -350,16 +472,82 @@ export class TodoService {
     for (const threadId of this.deps.store.threadsWithOpenTodos()) {
       const state = await this.deps.threadState(threadId);
       if (state === null) continue;
-      if (state === "deleted") this.threadDeleted(threadId);
-      else this.threadArchived(threadId, state === "archived");
+      if (state === "deleted") {
+        this.threadDeleted(threadId);
+        continue;
+      }
+      this.threadArchived(threadId, state === "archived");
+      // Todos filed before the plugin kept the machine learn it here.
+      const hostId = await this.deps.threadHost(threadId);
+      if (hostId !== null && this.deps.store.setHost(threadId, hostId)) {
+        this.deps.changed();
+      }
     }
+  }
+
+  /** Where a refusal points when a todo has several questions. */
+  private questionPrefix(todo: Todo, index: number): string {
+    return todo.questions.length > 1 ? `Question ${index + 1}: ` : "";
+  }
+
+  /**
+   * Check what the user gave for one question. Returns null when they gave
+   * nothing, and refuses an option that is not on the list or a text that is
+   * too long.
+   */
+  private checkAnswer(
+    todo: Todo,
+    index: number,
+    given: AnswerInput | undefined,
+  ): TodoAnswer | null {
+    const question: TodoQuestion | undefined = todo.questions[index];
+    if (question === undefined || given === undefined) return null;
+    // A todo with one question keeps the short wording; with several, each
+    // refusal names the question it is about.
+    const several = todo.questions.length > 1;
+    const trimmed = (given.text ?? "").trim();
+    const text = trimmed === "" ? null : trimmed;
+    if (text !== null && charLength(text) > MAX_ANSWER_TEXT) {
+      throw new TodoError(
+        "invalid",
+        `${this.questionPrefix(todo, index)}The answer is ${charLength(text)} characters; the limit is ${MAX_ANSWER_TEXT}.`,
+      );
+    }
+    const { option } = given;
+    if (option !== null && (option < 1 || option > question.options.length)) {
+      throw new TodoError(
+        "invalid",
+        several
+          ? `Question ${index + 1} of todo #${todo.id} has no option ${option}.`
+          : `Todo #${todo.id} has no option ${option}.`,
+      );
+    }
+    if (option === null && text === null) return null;
+    return {
+      option,
+      optionLabel:
+        option === null ? null : (question.options[option - 1]?.label ?? null),
+      text,
+    };
   }
 
   private async deliver(todo: Todo, message: string): Promise<Todo> {
     let delivered: Todo;
     try {
-      const delivery = await this.deps.sendToThread(todo.threadId, message);
-      delivered = this.deps.store.setDelivery(todo.id, delivery, null);
+      const sent = await this.deps.sendToThread(todo.threadId, message);
+      if (todo.status === "open" && sent.messageSeq !== null) {
+        this.deps.store.setNoteMessage(todo.id, sent.messageSeq);
+      }
+      // What the agent says next goes into the todo's history. A message
+      // queued behind a running turn has to reach the agent first. A
+      // dismissal asks for nothing, so no reply is expected.
+      if (todo.status !== "dismissed") {
+        this.deps.store.setReplyPending(
+          todo.id,
+          sent.delivery === "sent" ? "armed" : "queued",
+        );
+      }
+      delivered = this.deps.store.setDelivery(todo.id, sent.delivery, null);
     } catch (cause) {
       // The answer is already recorded, so a failed send must not lose it:
       // keep it and let the user send it again.
@@ -372,9 +560,18 @@ export class TodoService {
   }
 
   private pushUrgent(todo: Todo): void {
-    this.deps.notifyUrgent(todo).catch((cause: unknown) => {
+    this.push(todo, {
+      title: `Urgent todo: ${todo.title}`,
+      body: todo.recommendation ?? "",
+      threadId: todo.threadId,
+    });
+  }
+
+  /** Fire a notification without holding the caller up on it. */
+  private push(todo: Todo, notification: Notification): void {
+    this.deps.notify(notification).catch((cause: unknown) => {
       const reason = cause instanceof Error ? cause.message : String(cause);
-      this.deps.warn(`Todo #${todo.id}: urgent notification failed: ${reason}`);
+      this.deps.warn(`Todo #${todo.id}: notification failed: ${reason}`);
     });
   }
 

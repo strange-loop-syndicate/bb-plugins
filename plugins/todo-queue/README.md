@@ -8,18 +8,28 @@
 
 ## Where you see them
 
-- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. The badge counts open todos and turns red when one is urgent.
+- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping by project, thread, type or priority. Each list and each filter shows how many todos it holds. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. The badge counts open todos and turns red when one is urgent.
 - **Todos tab** in a thread's side panel. That thread's todos. It appears once the thread has one.
 - **Chip above the composer** and a **count on the thread's row**.
+- **Deferred** list. Todos you set aside until later. They leave the open list and the badge until their time comes.
 - **Done** status on the page and the tab. Every answered, dismissed and withdrawn todo, with the answer you gave.
 
 ## Answering
 
 - **Pick an option**, add a note, or type a free-text answer.
 - **Several questions:** answer each one, then send them together.
-- **Your answer goes to the thread** as a message, so the agent carries on. The plugin also records it.
+- **Send and dismiss** sends your answer to the thread and closes the todo.
+- **Send only** sends what you picked or typed and keeps the todo open. The agent acts on it and updates the same todo, and you get a push notification when it does.
+- **Defer** sets a todo aside for 1 hour, 3 hours, until tomorrow, until next week, or until a time you pick. The thread is not told. You get a push notification when it is back.
+- **History** under a todo shows the whole exchange: the agent's updates, what you sent, and what the agent answered in chat right after.
 - **Send again** appears when a thread could not be reached. The answer is kept.
 - **Dismiss** closes a todo without an answer and tells the thread to stop waiting.
+
+## References
+
+- **Links you can check.** A web page, a thread id and a file's absolute path in a todo become links. A file opens in BB's preview, from the machine the thread runs on.
+- **Issue and task keys.** A key such as `M-12` becomes a link when the Reference links setting has a rule for its prefix.
+- **Folders and relative paths stay text.** BB previews files only, and a relative path does not say which folder it is in.
 
 ## Settings
 
@@ -29,6 +39,8 @@
 | Open todos per thread | 5 | At the cap, an agent must update or close one first |
 | Allow a details section | On | Off rejects extra markdown under a todo |
 | Notify me about urgent todos | On | Push through the Push Notifications plugin |
+| Notify me about follow-ups | On | Push when an agent updates a todo you sent a note on, and when a deferred todo is back |
+| Reference links | Empty | One rule per line, `PREFIX=URL with {key}`, e.g. `M=https://linear.app/acme/issue/{key}` |
 | Answer delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |
 
 ## Limits
@@ -53,7 +65,7 @@
 | `options` | Up to 5. `decide` needs at least 2. `review`, `approve`, `do` and `fyi` get default options when none are given. |
 | `recommended` | 1-based option number. Required with 2 or more options. |
 | `questions` | Instead of `options` and `recommended`: up to 4 related questions, each `{ask, options, recommended}`. A question takes 2 to 5 options, or none for a typed answer. |
-| `details` | Optional markdown, folded under the todo. Renders `ui` and `mermaid` blocks the way chat does. |
+| `details` | Optional markdown, folded under the todo. Renders `ui` and `mermaid` blocks the way chat does. Cite a file by its absolute path and an issue, PR or doc as a Markdown link, so the user can open them. |
 
 The layout is a Minto pyramid: the ask, the answer, then the support. Options must be mutually exclusive and cover every sensible choice. The plugin rejects duplicate labels and catch-all labels such as "Other", because the user can always type an answer.
 
@@ -87,6 +99,9 @@ A thread changes only its own todos. The bundled `todo-queue` skill explains how
 
 - **Answer message:** `[Todo #12 answered] decide: "<title>"`, then `Choice: option 2, "<label>"` and an optional `Note:`. A free-text answer arrives as `Answer:`. With several questions, each `Q1. <question>` line is followed by its own indented answer.
 - **All or nothing:** the user answers every question of a todo in one go.
+- **Note message:** `[Todo #12 note]`, with the same `Choice:` and `Note:` lines for what the user filled in, and a line saying the todo stays open. The agent reports the outcome with `user_todo_update`.
+- **Agent's chat reply:** after an answer or a note reaches the thread, the text of the agent's next finished turn is saved to the todo's history (first 1200 characters, code blocks left out). A message queued behind a running turn counts from the moment it is dispatched.
+- **Deferral:** `user_todo_list` shows `deferred by the user until <time>`. No message is sent to the thread.
 - **Dismiss message:** `[Todo #12 dismissed]`, with an instruction to stop waiting.
 - **Stale answer:** an answer names the revision the user saw. The plugin refuses it when the agent has updated the todo since.
 - **Thread archived:** open todos stay open and show a marker. **Thread deleted:** open todos are withdrawn.
@@ -103,6 +118,7 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `server.ts`, `server/` | Settings, tools, RPC, CLI, thread events, storage and rules |
 | `app.tsx`, `components/`, `hooks/`, `lib/` | Page, tab, chip, row marker, cards, filters and sorting |
 | `skills/todo-queue/` | The agent skill |
-| `tests/` | Model, server, queue and UI tests |
+| `lib/references.ts` | Finds the references in a todo and writes them as links |
+| `tests/` | Model, server, queue, reference and UI tests |
 
 Run `npm run typecheck` and `npm test`. The tests use BB's plugin SDK test host and a rendered app. For a live smoke test, run `bb todo add --spec '<json>'` in a thread, answer the todo on the Todos page, and confirm the answer message arrives in that thread.

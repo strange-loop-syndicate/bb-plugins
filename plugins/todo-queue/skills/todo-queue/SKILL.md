@@ -1,6 +1,6 @@
 ---
 name: todo-queue
-description: File, update and close todos for the user in BB's Todo Queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list, or the `bb todo` CLI). The queue is the only way to ask the user. Use when you need an answer, decision, review, approval or action from the user, when you have several related questions, when a pending ask changed, or when the user's answer arrives as a "[Todo #N answered]" message.
+description: File, update and close todos for the user in BB's Todo Queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list, or the `bb todo` CLI). The queue is the only way to ask the user. Use when you need an answer, decision, review, approval or action from the user, when you have several related questions, when a pending ask changed, or when the user's answer arrives as a "[Todo #N answered]" or "[Todo #N note]" message.
 ---
 
 # Todo Queue
@@ -103,9 +103,27 @@ rejected with each overage (`title is 91 characters; the limit is 80.`). Cut the
 text; do not move it into another field.
 
 `details` is optional markdown shown folded under the todo. Use it only when
-the user cannot answer without a diagram, a table or a UI card (` ```ui `,
-` ```mermaid `). It renders the same blocks a chat message does. The user can
-turn `details` off.
+the user cannot answer without a diagram, a table, a UI card (` ```ui `,
+` ```mermaid `) or references. It renders the same blocks a chat message does.
+The user can turn `details` off.
+
+## Make every reference checkable
+
+The user opens what a todo cites to check it. Write each reference so that it
+becomes a link:
+
+| You cite | Write it as |
+| --- | --- |
+| An issue, PR, doc or dashboard | A Markdown link in `details`: `[M-12](https://…)` |
+| A file | Its absolute path, with the line if it matters: `/Users/me/repo/run.py:42` |
+| Another thread | Its id: `thr_…` |
+
+- **A file, not a folder.** BB previews files. For a folder of evidence, cite
+  the file to read first.
+- **Absolute paths only.** A relative path such as `scripts/run.py` stays plain
+  text, because the todo cannot tell which folder it is in.
+- Issue and task keys the user has set a rule for (`M-12`, `OPS-5`) become
+  links in every field without a URL.
 
 ## Update, never stack
 
@@ -144,6 +162,37 @@ Q2. When do we ship?
 
 Act on it. `[Todo #12 dismissed]` means the user closed it without answering:
 stop waiting and do not ask again unless something changed.
+
+### A note that keeps the todo open
+
+The user can send a pick or a note and keep the todo open, to follow the
+outcome in the todo:
+
+```
+[Todo #12 note] decide: "Pick the queue backend"
+Choice: option 1, "pg-boss" (your recommendation)
+Note: Go ahead, and tell me when it is live
+The todo stays open: the user wants to follow this in the todo. …
+```
+
+- **Act on it,** then put the outcome into the same todo with
+  `user_todo_update`. The user is notified of that update.
+- **Close it** with `user_todo_close` when nothing more is needed from them.
+- A note may hold a question back to you and no pick. Answer it by updating
+  the todo.
+
+### What the todo remembers
+
+A todo keeps a history the user can read: each update you made, each note
+they sent, and what you said in chat right after they answered or sent a note.
+So the first lines of that chat reply should say what you did with the answer.
+
+### Deferred todos
+
+The user can set a todo aside until a later time. `user_todo_list` then shows
+`deferred by the user until <time>`. It is still open: do not file it again
+and do not raise its priority to get it seen. Update it only when the facts
+change.
 
 ## Without the tools
 

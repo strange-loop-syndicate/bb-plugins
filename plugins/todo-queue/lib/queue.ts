@@ -2,10 +2,10 @@
 // page and the thread tab share them and tests need no DOM.
 import {
   PRIORITY_INFO,
-  STATUS_SCOPES,
   TODO_PRIORITIES,
   TODO_TYPES,
   TYPE_INFO,
+  isDeferred,
   type StatusScope,
   type Todo,
   type TodoPriority,
@@ -31,25 +31,45 @@ export const SORT_LABELS: Record<SortKey, string> = {
   thread: "Thread",
 };
 
-export const GROUP_KEYS = ["none", "thread", "type", "priority"] as const;
+export const GROUP_KEYS = [
+  "none",
+  "project",
+  "thread",
+  "type",
+  "priority",
+] as const;
 export type GroupKey = (typeof GROUP_KEYS)[number];
 
 export const GROUP_LABELS: Record<GroupKey, string> = {
   none: "No grouping",
+  project: "Group by project",
   thread: "Group by thread",
   type: "Group by type",
   priority: "Group by priority",
 };
 
-export const STATUS_LABELS: Record<StatusScope, string> = {
+/**
+ * The lists a user switches between. "Open" is what waits on them now;
+ * "deferred" is open too, but set aside until a later time.
+ */
+export const VIEW_STATUSES = ["open", "deferred", "done", "all"] as const;
+export type ViewStatus = (typeof VIEW_STATUSES)[number];
+
+export const STATUS_LABELS: Record<ViewStatus, string> = {
   open: "Open",
+  deferred: "Deferred",
   done: "Done",
   all: "All",
 };
 
+/** The server list a view reads: deferred todos are open ones. */
+export function statusScope(status: ViewStatus): StatusScope {
+  return status === "deferred" ? "open" : status;
+}
+
 /** Everything that decides which todos a list shows and in what order. */
 export interface QueueView {
-  status: StatusScope;
+  status: ViewStatus;
   /** Empty means every type. */
   types: TodoType[];
   /** Empty means every priority. */
@@ -96,7 +116,7 @@ export function parseView(raw: unknown): QueueView {
   if (typeof raw !== "object" || raw === null) return DEFAULT_VIEW;
   const stored = raw as Record<string, unknown>;
   return {
-    status: pick(stored.status, STATUS_SCOPES, DEFAULT_VIEW.status),
+    status: pick(stored.status, VIEW_STATUSES, DEFAULT_VIEW.status),
     types: pickMany(stored.types, TODO_TYPES),
     priorities: pickMany(stored.priorities, TODO_PRIORITIES),
     projectId: typeof stored.projectId === "string" ? stored.projectId : null,
@@ -162,25 +182,84 @@ function matchesQuery(todo: Todo, query: string, threadLabel: string): boolean {
     .every((word) => haystack.includes(word));
 }
 
+/** A filter of the view that `matchesView` can leave out. */
+type Facet = "type" | "priority" | "project" | "thread";
+
 /**
- * Apply the view's filters. Status is not filtered here: the server already
- * returned the todos of the view's status.
+ * True when a todo passes the view's filters. The server already returned the
+ * todos of the view's status; what is left of status here is telling open
+ * from deferred, which depends on the time. `skip` leaves one filter out, to
+ * count what its other values would show.
  */
+function matchesView(
+  todo: Todo,
+  view: QueueView,
+  threadLabel: (todo: Todo) => string,
+  nowMs: number,
+  skip?: Facet,
+): boolean {
+  const query = view.query.trim();
+  return (
+    (view.status !== "open" || !isDeferred(todo, nowMs)) &&
+    (view.status !== "deferred" || isDeferred(todo, nowMs)) &&
+    (skip === "type" ||
+      view.types.length === 0 ||
+      view.types.includes(todo.type)) &&
+    (skip === "priority" ||
+      view.priorities.length === 0 ||
+      view.priorities.includes(todo.priority)) &&
+    (skip === "project" ||
+      view.projectId === null ||
+      todo.projectId === view.projectId) &&
+    (skip === "thread" ||
+      view.threadId === null ||
+      todo.threadId === view.threadId) &&
+    (query === "" || matchesQuery(todo, query, threadLabel(todo)))
+  );
+}
+
+/** Apply the view's filters. */
 export function filterTodos(
   todos: readonly Todo[],
   view: QueueView,
   threadLabel: (todo: Todo) => string,
+  nowMs: number,
 ): Todo[] {
-  const query = view.query.trim();
-  return todos.filter(
-    (todo) =>
-      (view.types.length === 0 || view.types.includes(todo.type)) &&
-      (view.priorities.length === 0 ||
-        view.priorities.includes(todo.priority)) &&
-      (view.projectId === null || todo.projectId === view.projectId) &&
-      (view.threadId === null || todo.threadId === view.threadId) &&
-      (query === "" || matchesQuery(todo, query, threadLabel(todo))),
-  );
+  return todos.filter((todo) => matchesView(todo, view, threadLabel, nowMs));
+}
+
+/** How many todos each filter value would show with the other filters kept. */
+export interface FacetCounts {
+  types: Record<TodoType, number>;
+  priorities: Record<TodoPriority, number>;
+  projects: Map<string, number>;
+  threads: Map<string, number>;
+}
+
+export function countFacets(
+  todos: readonly Todo[],
+  view: QueueView,
+  threadLabel: (todo: Todo) => string,
+  nowMs: number,
+): FacetCounts {
+  const counts: FacetCounts = {
+    types: { ask: 0, decide: 0, review: 0, approve: 0, do: 0, fyi: 0 },
+    priorities: { urgent: 0, high: 0, normal: 0 },
+    projects: new Map(),
+    threads: new Map(),
+  };
+  const bump = (map: Map<string, number>, key: string) => {
+    map.set(key, (map.get(key) ?? 0) + 1);
+  };
+  for (const todo of todos) {
+    const passes = (skip: Facet) =>
+      matchesView(todo, view, threadLabel, nowMs, skip);
+    if (passes("type")) counts.types[todo.type] += 1;
+    if (passes("priority")) counts.priorities[todo.priority] += 1;
+    if (passes("project")) bump(counts.projects, todo.projectId);
+    if (passes("thread")) bump(counts.threads, todo.threadId);
+  }
+  return counts;
 }
 
 type Comparator = (a: Todo, b: Todo) => number;
@@ -239,11 +318,15 @@ export function groupTodos(
   todos: readonly Todo[],
   group: GroupKey,
   threadLabel: (todo: Todo) => string,
+  projectLabel: (todo: Todo) => string,
 ): TodoGroup[] {
   if (group === "none") {
     return todos.length === 0 ? [] : [{ key: "all", label: null, todos: [...todos] }];
   }
   const describe = (todo: Todo): { key: string; label: string; rank: number } => {
+    if (group === "project") {
+      return { key: todo.projectId, label: projectLabel(todo), rank: 0 };
+    }
     if (group === "thread") {
       return { key: todo.threadId, label: threadLabel(todo), rank: 0 };
     }
@@ -267,10 +350,12 @@ export function groupTodos(
     if (existing === undefined) groups.set(key, { key, label, rank, todos: [todo] });
     else existing.todos.push(todo);
   }
-  // Threads keep the order their first todo sorted into; types and priorities
-  // follow their fixed order.
+  // Projects and threads keep the order their first todo sorted into; types
+  // and priorities follow their fixed order.
   const ordered = [...groups.values()];
-  if (group !== "thread") ordered.sort((a, b) => a.rank - b.rank);
+  if (group === "type" || group === "priority") {
+    ordered.sort((a, b) => a.rank - b.rank);
+  }
   return ordered.map(({ key, label, todos: members }) => ({
     key,
     label,
@@ -294,4 +379,62 @@ export function relativeTime(atMs: number, nowMs: number): string {
     day: "numeric",
     year: "numeric",
   });
+}
+
+/** A point in the future, short: "15:30", "tomorrow 09:00", "Mon 14 Dec 09:00". */
+export function formatWhen(atMs: number, nowMs: number): string {
+  const at = new Date(atMs);
+  const time = at.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  const dayStart = (ms: number) => {
+    const day = new Date(ms);
+    day.setHours(0, 0, 0, 0);
+    return day.getTime();
+  };
+  const days = Math.round((dayStart(atMs) - dayStart(nowMs)) / DAY);
+  if (days === 0) return time;
+  if (days === 1) return `tomorrow ${time}`;
+  const date = at.toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+  return `${date} ${time}`;
+}
+
+export interface DeferChoice {
+  id: string;
+  label: string;
+  untilMs: number;
+}
+
+/** The hour a todo deferred to another day comes back. */
+const MORNING_HOUR = 9;
+
+/** The ready-made deferrals: two short waits, the next morning, next Monday. */
+export function deferChoices(nowMs: number): DeferChoice[] {
+  const morning = (daysAhead: number) => {
+    const day = new Date(nowMs);
+    day.setDate(day.getDate() + daysAhead);
+    day.setHours(MORNING_HOUR, 0, 0, 0);
+    return day.getTime();
+  };
+  // Monday is day 1; from a Monday, "next week" is the Monday after.
+  const untilMonday = (8 - new Date(nowMs).getDay()) % 7 || 7;
+  return [
+    { id: "1h", label: "1 hour", untilMs: nowMs + HOUR },
+    { id: "3h", label: "3 hours", untilMs: nowMs + 3 * HOUR },
+    { id: "tomorrow", label: "Tomorrow", untilMs: morning(1) },
+    { id: "next-week", label: "Next week", untilMs: morning(untilMonday) },
+  ];
+}
+
+/** `2026-12-09T09:00`, the value a datetime-local input holds, in local time. */
+export function toLocalInput(atMs: number): string {
+  const at = new Date(atMs);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}`;
 }

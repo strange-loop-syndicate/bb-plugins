@@ -2,20 +2,28 @@
 // their options, and the controls to answer them. Finished todos show their
 // outcome instead.
 import { useEffect, useState, type ReactNode } from "react";
-import { Markdown } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { relativeTime } from "@/lib/queue";
+import {
+  deferChoices,
+  formatWhen,
+  relativeTime,
+  toLocalInput,
+} from "@/lib/queue";
 import {
   MAX_ANSWER_TEXT,
   PRIORITY_INFO,
   TYPE_INFO,
   asksInTitle,
+  awaitsAgent,
+  isDeferred,
   type Todo,
+  type TodoHistoryEntry,
   type TodoPriority,
   type TodoQuestion,
 } from "../shared/model";
+import { RichMarkdown, RichText, type LinkContext } from "./rich-text";
 
 export type Freshness = "new" | "updated";
 
@@ -26,11 +34,16 @@ export interface AnswerInput {
 }
 
 export interface TodoCardActions {
-  /** One answer per question of the todo, in order. */
+  /** One answer per question of the todo, in order. Closes the todo. */
   answer(todo: Todo, answers: AnswerInput[]): Promise<void>;
+  /** Send what is filled in so far and keep the todo open. */
+  note(todo: Todo, answers: AnswerInput[]): Promise<void>;
+  /** Set the todo aside until a time; null brings it back now. */
+  defer(todo: Todo, untilMs: number | null): Promise<void>;
   dismiss(todo: Todo, note: string | null): Promise<void>;
   redeliver(todo: Todo): Promise<void>;
-  openThread(todo: Todo): void;
+  /** Open the todo's thread, at one of its messages when given. */
+  openThread(todo: Todo, messageSeq?: number): void;
 }
 
 const PRIORITY_TONE: Record<TodoPriority, string> = {
@@ -59,9 +72,12 @@ function Pill({ className, children }: { className?: string; children: ReactNode
 export function Pyramid({
   recommendation,
   points,
+  render = (text) => text,
 }: {
   recommendation: string;
   points: string[];
+  /** Turns a line into what is shown, to make its references links. */
+  render?: (text: string) => ReactNode;
 }) {
   return (
     <div
@@ -76,7 +92,7 @@ export function Pyramid({
         />
         <p className="min-w-0 text-sm font-medium text-foreground">
           <span className="sr-only">Recommendation: </span>
-          {recommendation}
+          {render(recommendation)}
         </p>
       </div>
       {points.length === 0 ? null : (
@@ -89,7 +105,7 @@ export function Pyramid({
               key={point}
               className="bg-card px-3 py-2 text-xs leading-snug text-muted-foreground"
             >
-              {point}
+              {render(point)}
             </li>
           ))}
         </ul>
@@ -297,7 +313,7 @@ interface AnswerDraft {
   noteOpen: boolean;
 }
 
-function QuestionHeading({ position, ask }: { position: number; ask: string }) {
+function QuestionHeading({ position, ask }: { position: number; ask: ReactNode }) {
   return (
     <p className="text-sm font-medium leading-snug text-foreground">
       <span className="text-muted-foreground">{position}.</span> {ask}
@@ -305,16 +321,99 @@ function QuestionHeading({ position, ask }: { position: number; ask: string }) {
   );
 }
 
+/** The choices for setting a todo aside: four ready-made times or a custom one. */
+function DeferMenu({
+  nowMs,
+  busy,
+  onPick,
+  onCancel,
+}: {
+  nowMs: number;
+  busy: boolean;
+  /** Called with a function, so the time is read at the moment of the click. */
+  onPick(until: () => number): void;
+  onCancel(): void;
+}) {
+  const [custom, setCustom] = useState<string | null>(null);
+  const customMs = custom === null || custom === "" ? Number.NaN : new Date(custom).getTime();
+  const choices = deferChoices(nowMs);
+  return (
+    <div
+      role="group"
+      aria-label="Defer until"
+      className="flex flex-wrap items-center gap-1.5 rounded-md border border-border px-2 py-1.5"
+    >
+      <span className="text-xs text-muted-foreground">Defer for</span>
+      {choices.map((choice) => (
+        <Button
+          key={choice.id}
+          size="sm"
+          variant="outline"
+          className="h-7 px-2"
+          disabled={busy}
+          aria-label={`${choice.label}, until ${formatWhen(choice.untilMs, nowMs)}`}
+          // The card's clock ticks once a minute; "1 hour" counts from now.
+          onClick={() =>
+            onPick(
+              () =>
+                deferChoices(Date.now()).find((fresh) => fresh.id === choice.id)
+                  ?.untilMs ?? choice.untilMs,
+            )
+          }
+        >
+          {choice.label}
+        </Button>
+      ))}
+      {custom === null ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 px-2"
+          onClick={() => setCustom(toLocalInput(choices[2]?.untilMs ?? nowMs))}
+        >
+          Custom
+        </Button>
+      ) : (
+        <>
+          <input
+            type="datetime-local"
+            aria-label="Defer until date and time"
+            value={custom}
+            min={toLocalInput(nowMs)}
+            onChange={(event) => setCustom(event.target.value)}
+            className="h-7 rounded-md border border-input bg-transparent px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          <Button
+            size="sm"
+            className="h-7 px-2"
+            disabled={busy || !(customMs > Date.now())}
+            onClick={() => onPick(() => customMs)}
+          >
+            Defer
+          </Button>
+        </>
+      )}
+      <Button size="sm" variant="ghost" className="h-7 px-2" onClick={onCancel}>
+        Cancel
+      </Button>
+    </div>
+  );
+}
+
 function AnswerForm({
   todo,
   busy,
+  nowMs,
   run,
   actions,
+  render,
 }: {
   todo: Todo;
   busy: boolean;
+  nowMs: number;
   run(work: () => Promise<void>): void;
   actions: TodoCardActions;
+  render(text: string): ReactNode;
 }) {
   const { questions } = todo;
   const several = questions.length > 1;
@@ -330,6 +429,7 @@ function AnswerForm({
   });
   const [drafts, setDrafts] = useState<AnswerDraft[]>(() => questions.map(blank));
   const [confirmingDismiss, setConfirmingDismiss] = useState(false);
+  const [deferring, setDeferring] = useState(false);
 
   // An update can reorder or replace questions and options. A pick made
   // against the old list must not carry over to whatever now sits at that
@@ -377,16 +477,26 @@ function AnswerForm({
   const send = () => {
     run(() => actions.answer(todo, answers));
   };
+  // Sending without closing carries only what the user entered: the one
+  // option of a single-option todo is not theirs until they close with it.
+  const entered = singleOption
+    ? answers.map((answer) => ({ ...answer, option: null }))
+    : answers;
+  const canSendOnly = entered.some(
+    (answer) => answer.option !== null || answer.text !== null,
+  );
+  const sendOnly = () => {
+    run(async () => {
+      await actions.note(todo, entered);
+      // What was sent now lives in the history; the form starts over.
+      setDrafts(questions.map(blank));
+    });
+  };
   const first = answers[0];
-  const sendLabel = several
-    ? "Send answers"
-    : singleOption
-      ? (only?.options[0]?.label ?? "Send")
-      : first?.option === null &&
-          first.text !== null &&
-          (only?.options.length ?? 0) > 0
-        ? "Send as free text"
-        : "Send answer";
+  // One option alone is the answer, so the button that closes carries it.
+  const sendLabel = singleOption
+    ? (only?.options[0]?.label ?? "Send and dismiss")
+    : "Send and dismiss";
   // The footer's note button serves a todo with one question; with several,
   // each question has its own.
   const footerNote =
@@ -407,7 +517,9 @@ function AnswerForm({
             aria-label={several ? `Question ${position}: ${ask}` : undefined}
             className="space-y-1.5"
           >
-            {several ? <QuestionHeading position={position} ask={ask} /> : null}
+            {several ? (
+              <QuestionHeading position={position} ask={render(ask)} />
+            ) : null}
             {hasOptions && !singleOption ? (
               <ul
                 role="radiogroup"
@@ -467,8 +579,20 @@ function AnswerForm({
         );
       })}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={busy || !canSend} onClick={send}>
+        <Button
+          size="sm"
+          disabled={busy || !canSend}
+          onClick={send}
+        >
           {sendLabel}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || !canSendOnly}
+          onClick={sendOnly}
+        >
+          Send only
         </Button>
         {footerNote ? (
           <Button
@@ -508,22 +632,131 @@ function AnswerForm({
             </Button>
           </>
         ) : (
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted-foreground"
-            onClick={() => setConfirmingDismiss(true)}
-          >
-            Dismiss
-          </Button>
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-foreground"
+              aria-expanded={deferring}
+              onClick={() => setDeferring((value) => !value)}
+            >
+              Defer
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-foreground"
+              onClick={() => setConfirmingDismiss(true)}
+            >
+              Dismiss
+            </Button>
+          </>
         )}
       </div>
+      {deferring ? (
+        <DeferMenu
+          nowMs={nowMs}
+          busy={busy}
+          onCancel={() => setDeferring(false)}
+          onPick={(until) =>
+            run(async () => {
+              await actions.defer(todo, until());
+              setDeferring(false);
+            })
+          }
+        />
+      ) : null}
     </div>
   );
 }
 
+const HISTORY_WHO: Record<TodoHistoryEntry["kind"], string> = {
+  update: "Agent updated",
+  note: "You sent",
+  reply: "Agent replied in chat",
+};
+
+/** Everything said about a todo after it was filed, newest first. */
+function History({
+  todo,
+  nowMs,
+  actions,
+  render,
+}: {
+  todo: Todo;
+  nowMs: number;
+  actions: TodoCardActions;
+  render(text: string): ReactNode;
+}) {
+  return (
+    <ol aria-label="History" className="space-y-2 text-xs text-muted-foreground">
+      {[...todo.history].reverse().map((entry, index) => {
+        const { messageSeq } = entry;
+        return (
+          <li key={`${entry.atMs}:${index}`}>
+            <p>
+              <span className="font-medium text-foreground">
+                {HISTORY_WHO[entry.kind]}
+              </span>{" "}
+              · {relativeTime(entry.atMs, nowMs)}
+              {messageSeq === null ? null : (
+                <>
+                  {" · "}
+                  <button
+                    type="button"
+                    onClick={() => actions.openThread(todo, messageSeq)}
+                    className="cursor-pointer rounded underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    Open in thread
+                  </button>
+                </>
+              )}
+            </p>
+            <p className="mt-0.5 whitespace-pre-wrap leading-snug">
+              {render(entry.text)}
+            </p>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** One line under the title on the newest thing said about the todo. */
+function LatestActivity({
+  todo,
+  nowMs,
+  render,
+}: {
+  todo: Todo;
+  nowMs: number;
+  render(text: string): ReactNode;
+}) {
+  const latest = todo.history.at(-1);
+  if (latest === undefined) return null;
+  const when = relativeTime(latest.atMs, nowMs);
+  const lead =
+    latest.kind === "update"
+      ? `Updated ${when}:`
+      : latest.kind === "reply"
+        ? `Agent replied ${when}:`
+        : `You sent ${when}:`;
+  return (
+    <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">
+      <span className="font-medium text-foreground">{lead}</span>{" "}
+      {render(latest.text)}
+    </p>
+  );
+}
+
 /** The questions of a finished todo, each with what the user answered. */
-function AnsweredQuestions({ todo }: { todo: Todo }) {
+function AnsweredQuestions({
+  todo,
+  render,
+}: {
+  todo: Todo;
+  render(text: string): ReactNode;
+}) {
   const titled = asksInTitle(todo);
   const several = todo.questions.length > 1;
   return (
@@ -539,7 +772,9 @@ function AnsweredQuestions({ todo }: { todo: Todo }) {
         if (titled && !listed) return null;
         return (
           <div key={`${position}:${ask}`} className="space-y-1.5">
-            {titled ? null : <QuestionHeading position={position} ask={ask} />}
+            {titled ? null : (
+              <QuestionHeading position={position} ask={render(ask)} />
+            )}
             {listed ? (
               <ul
                 aria-label={several ? `Options for question ${position}` : "Options"}
@@ -580,6 +815,7 @@ export function TodoCard({
   showThread,
   nowMs,
   actions,
+  links,
 }: {
   todo: Todo;
   freshness: Freshness | null;
@@ -589,6 +825,7 @@ export function TodoCard({
   showThread: boolean;
   nowMs: number;
   actions: TodoCardActions;
+  links: LinkContext;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -604,7 +841,10 @@ export function TodoCard({
 
   const type = TYPE_INFO[todo.type];
   const open = todo.status === "open";
-  const updated = todo.revision > 1;
+  const deferred = isDeferred(todo, nowMs);
+  const render = (text: string) => (
+    <RichText text={text} todo={todo} links={links} />
+  );
 
   return (
     <article
@@ -633,10 +873,32 @@ export function TodoCard({
             {freshness === "new" ? "New" : "Updated"}
           </Pill>
         )}
+        {awaitsAgent(todo) ? (
+          <Pill className="border-border text-muted-foreground">
+            Waiting for the agent
+          </Pill>
+        ) : null}
+        {deferred ? (
+          <Pill className="border-border text-muted-foreground">Deferred</Pill>
+        ) : null}
         {todo.threadArchived ? (
           <Pill className="border-border text-muted-foreground">
             Thread archived
           </Pill>
+        ) : null}
+        {showThread ? (
+          <button
+            type="button"
+            onClick={() => actions.openThread(todo)}
+            title="Open the thread"
+            className="flex min-w-0 cursor-pointer items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <Icon name="MessageSquare" className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">
+              {projectLabel === null ? "" : `${projectLabel} › `}
+              {threadLabel}
+            </span>
+          </button>
         ) : null}
         <span className="ml-auto shrink-0 text-xs text-muted-foreground">
           #{todo.id} · {relativeTime(todo.createdAtMs, nowMs)}
@@ -644,41 +906,65 @@ export function TodoCard({
       </header>
 
       <h3 className="text-sm font-semibold leading-snug text-foreground">
-        {todo.title}
+        {render(todo.title)}
       </h3>
 
-      {showThread ? (
-        <button
-          type="button"
-          onClick={() => actions.openThread(todo)}
-          className="flex max-w-full cursor-pointer items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <Icon name="MessageSquare" className="size-3.5 shrink-0" aria-hidden />
-          <span className="truncate">
-            {projectLabel === null ? "" : `${projectLabel} › `}
-            {threadLabel}
-          </span>
-        </button>
-      ) : null}
-
-      {updated && todo.changeNote !== null ? (
-        <p className="text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">
-            Updated {relativeTime(todo.updatedAtMs, nowMs)}:
-          </span>{" "}
-          {todo.changeNote}
+      {deferred && todo.deferredUntilMs !== null ? (
+        <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>Deferred until {formatWhen(todo.deferredUntilMs, nowMs)}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 px-2"
+            disabled={busy}
+            onClick={() => run(() => actions.defer(todo, null))}
+          >
+            Bring back now
+          </Button>
         </p>
       ) : null}
 
+      <LatestActivity todo={todo} nowMs={nowMs} render={render} />
+
       {todo.recommendation === null ? null : (
-        <Pyramid recommendation={todo.recommendation} points={todo.points} />
+        <Pyramid
+          recommendation={todo.recommendation}
+          points={todo.points}
+          render={render}
+        />
       )}
 
       {open ? (
-        <AnswerForm todo={todo} busy={busy} run={run} actions={actions} />
+        <>
+          <AnswerForm
+            todo={todo}
+            busy={busy}
+            nowMs={nowMs}
+            run={run}
+            actions={actions}
+            render={render}
+          />
+          {todo.delivery === "failed" ? (
+            <p className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+              <span>
+                Your note did not reach the thread
+                {todo.deliveryError === null ? "" : `: ${todo.deliveryError}`}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2"
+                disabled={busy}
+                onClick={() => run(() => actions.redeliver(todo))}
+              >
+                Send again
+              </Button>
+            </p>
+          ) : null}
+        </>
       ) : (
         <>
-          <AnsweredQuestions todo={todo} />
+          <AnsweredQuestions todo={todo} render={render} />
           <Outcome
             todo={todo}
             nowMs={nowMs}
@@ -699,36 +985,23 @@ export function TodoCard({
           {todo.details === null ? null : (
             <Disclosure label="Details">
               {() => (
-                <Markdown
+                <RichMarkdown
                   content={todo.details ?? ""}
-                  className="text-sm"
-                  // Naming the thread lets the UI plugins that render fenced
-                  // blocks in chat messages render them here the same way.
-                  experimental_message={{
-                    id: `todo-${todo.id}-rev-${todo.revision}`,
-                    threadId: todo.threadId,
-                    turnId: null,
-                    projectId: todo.projectId,
-                  }}
+                  todo={todo}
+                  links={links}
                 />
               )}
             </Disclosure>
           )}
           {todo.history.length === 0 ? null : (
-            <Disclosure
-              label={`History (${todo.history.length} ${todo.history.length === 1 ? "update" : "updates"})`}
-            >
+            <Disclosure label={`History (${todo.history.length})`}>
               {() => (
-                <ol className="space-y-1 text-xs text-muted-foreground">
-                  {[...todo.history].reverse().map((entry) => (
-                    <li key={entry.revision}>
-                      <span className="text-foreground">
-                        {relativeTime(entry.atMs, nowMs)}
-                      </span>{" "}
-                      — {entry.note}
-                    </li>
-                  ))}
-                </ol>
+                <History
+                  todo={todo}
+                  nowMs={nowMs}
+                  actions={actions}
+                  render={render}
+                />
               )}
             </Disclosure>
           )}

@@ -1,5 +1,6 @@
 import {
   createFakePluginHost,
+  makeQueueEntry,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import Database from "better-sqlite3";
@@ -48,6 +49,7 @@ async function setup(
             id: threadId,
             projectId: "proj_1",
             title: `Title of ${threadId}`,
+            environmentId: `env_of_${threadId}`,
           }),
         send: async (args) => {
           const call: SendCall = {
@@ -63,6 +65,10 @@ async function setup(
             ? { ok: true, delivery: "sent", messageSequence: 1 }
             : options.send(call);
         },
+      },
+      environments: {
+        get: async ({ environmentId }: { environmentId: string }) =>
+          ({ id: environmentId, hostId: "host_1" }) as never,
       },
       plugins: {
         callRpc: async (call: unknown) => {
@@ -190,9 +196,12 @@ describe("agent tools", () => {
     });
     expect(todo.history).toEqual([
       {
-        revision: 2,
         atMs: expect.any(Number),
-        note: "Benchmarks are in: BullMQ is 4x faster",
+        by: "agent",
+        kind: "update",
+        text: "Benchmarks are in: BullMQ is 4x faster",
+        revision: 2,
+        messageSeq: null,
       },
     ]);
   });
@@ -469,6 +478,339 @@ describe("answering", () => {
   });
 });
 
+describe("sending without closing", () => {
+  it("sends the pick and note to the thread and keeps the todo open", async () => {
+    const { tool, rpc, sent, only } = await setup();
+    await tool("user_todo_add", decide);
+
+    const noted = await rpc<Todo>("note", {
+      id: 1,
+      revision: 1,
+      answers: [{ option: 1, text: "Go ahead, and tell me when it is live" }],
+    });
+
+    expect(noted).toMatchObject({
+      status: "open",
+      delivery: "sent",
+      answers: null,
+      // Sending shows the user has seen the todo.
+      seenRevision: 1,
+    });
+    expect(noted.history).toEqual([
+      {
+        atMs: expect.any(Number),
+        by: "user",
+        kind: "note",
+        text: "pg-boss — Go ahead, and tell me when it is live",
+        revision: null,
+        // Where the message sits in the thread, to open it there.
+        messageSeq: 1,
+      },
+    ]);
+    expect(sent[0]?.input[0]?.text).toBe(
+      [
+        '[Todo #1 note] decide: "Pick the queue backend"',
+        'Choice: option 1, "pg-boss" (your recommendation)',
+        "Note: Go ahead, and tell me when it is live",
+        "The todo stays open: the user wants to follow this in the todo. Put the outcome into it with user_todo_update (they are notified), or close it with user_todo_close when nothing more is needed from them.",
+      ].join("\n"),
+    );
+    expect((await only()).status).toBe("open");
+    // The agent reads what is waiting on it when it lists its todos.
+    expect((await tool("user_todo_list", {})).text).toContain(
+      "The user sent this and kept the todo open: pg-boss — Go ahead, and tell me when it is live",
+    );
+  });
+
+  it("takes a note on some of several questions and leaves the rest alone", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", {
+      type: "ask",
+      title: "Settle the staging setup",
+      recommendation: "Use the defaults.",
+      questions: [
+        { ask: "Which region?", options: [{ label: "EU" }, { label: "US" }], recommended: 1 },
+        { ask: "Which domain?" },
+      ],
+    });
+
+    const noted = await rpc<Todo>("note", {
+      id: 1,
+      revision: 1,
+      answers: [
+        { option: null, text: null },
+        { option: null, text: "Is stage.example.com free?" },
+      ],
+    });
+
+    expect(noted.history.at(-1)?.text).toBe("Q2: Is stage.example.com free?");
+    expect(sent[0]?.input[0]?.text).toContain(
+      ["Q2. Which domain?", "  Answer: Is stage.example.com free?"].join("\n"),
+    );
+    expect(sent[0]?.input[0]?.text).not.toContain("Q1.");
+  });
+
+  it("refuses an empty note, a missing option and a stale revision", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", decide);
+
+    await expect(
+      rpc("note", { id: 1, revision: 1, answers: [{ option: null, text: "  " }] }),
+    ).rejects.toThrow("Pick an option or type a note to send.");
+    await expect(
+      rpc("note", { id: 1, revision: 1, answers: [{ option: 7, text: null }] }),
+    ).rejects.toThrow("Todo #1 has no option 7.");
+    await tool("user_todo_update", { id: 1, note: "raised", priority: "high" });
+    await expect(
+      rpc("note", { id: 1, revision: 1, answers: [{ option: 1, text: null }] }),
+    ).rejects.toThrow("was updated while you were answering");
+    expect(sent).toEqual([]);
+  });
+
+  it("notifies the user when the agent updates a todo they sent a note on", async () => {
+    const { tool, rpc, pushes, only } = await setup();
+    await tool("user_todo_add", decide);
+    await tool("user_todo_update", { id: 1, note: "First pass", priority: "high" });
+    // An update nobody asked to follow stays quiet.
+    expect(pushes).toEqual([]);
+
+    await rpc("note", { id: 1, revision: 2, answers: [{ option: 1, text: null }] });
+    await tool("user_todo_update", {
+      id: 1,
+      note: "Migrated; 2k jobs/s holds",
+      points: ["Live since 10:00"],
+    });
+
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatchObject({
+      method: "notifications.send",
+      input: {
+        title: "Todo updated: Pick the queue backend",
+        body: "Migrated; 2k jobs/s holds",
+        threadId: "thr_a",
+      },
+    });
+    // The history holds both sides, in order.
+    expect((await only()).history.map((entry) => [entry.by, entry.kind])).toEqual([
+      ["agent", "update"],
+      ["user", "note"],
+      ["agent", "update"],
+    ]);
+  });
+
+  it("stays quiet about follow-ups when that setting is off", async () => {
+    const { tool, rpc, pushes } = await setup({ settings: { pushFollowUps: false } });
+    await tool("user_todo_add", decide);
+    await rpc("note", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    await tool("user_todo_update", { id: 1, note: "Done", priority: "high" });
+    expect(pushes).toEqual([]);
+  });
+
+  it("keeps a note whose delivery failed, and can send it again", async () => {
+    let failing = true;
+    const { tool, rpc, sent } = await setup({
+      send: async () => {
+        if (failing) throw new Error("thread is busy");
+        return { ok: true, delivery: "sent", messageSequence: 9 };
+      },
+    });
+    await tool("user_todo_add", decide);
+
+    const noted = await rpc<Todo>("note", {
+      id: 1,
+      revision: 1,
+      answers: [{ option: null, text: "What does BullMQ cost?" }],
+    });
+    expect(noted).toMatchObject({
+      status: "open",
+      delivery: "failed",
+      deliveryError: "thread is busy",
+    });
+    expect(noted.history.at(-1)).toMatchObject({ by: "user", messageSeq: null });
+
+    failing = false;
+    const resent = await rpc<Todo>("redeliver", { id: 1 });
+    expect(resent).toMatchObject({ status: "open", delivery: "sent" });
+    expect(resent.history.at(-1)).toMatchObject({ by: "user", messageSeq: 9 });
+    expect(sent[1]?.input[0]?.text).toContain("[Todo #1 note]");
+    expect(sent[1]?.input[0]?.text).toContain("What does BullMQ cost?");
+  });
+});
+
+describe("the agent's chat reply", () => {
+  const idle = (threadId: string, lastAssistantText: string | null) => ({
+    thread: makeThreadResponse({ id: threadId }),
+    lastAssistantText,
+  });
+
+  it("goes into the history of the todo the user just answered", async () => {
+    const { tool, rpc, harness, only } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", "Done: pg-boss is wired in.\n\n```ts\nconst queue = boss();\n```"),
+    );
+
+    const todo = await only();
+    expect(todo.history).toEqual([
+      {
+        atMs: expect.any(Number),
+        by: "agent",
+        kind: "reply",
+        // Code blocks are left out of the excerpt.
+        text: "Done: pg-boss is wired in.\n\n[block]",
+        revision: null,
+        messageSeq: null,
+      },
+    ]);
+    // A finished todo has nothing to flag as new.
+    expect(todo.replyUnseen).toBe(false);
+
+    // Only the first turn after the answer is the reply.
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Unrelated work"));
+    expect((await only()).history).toHaveLength(1);
+  });
+
+  it("marks an open todo as changed until the user sees the reply", async () => {
+    const { tool, rpc, harness, only } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("note", { id: 1, revision: 1, answers: [{ option: null, text: "Cost?" }] });
+
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "About $20 a month."));
+
+    expect(await only()).toMatchObject({ status: "open", replyUnseen: true });
+    expect((await only()).history.map((entry) => entry.kind)).toEqual(["note", "reply"]);
+    expect(await rpc("markSeen", { ids: [1] })).toEqual({ updated: 1 });
+    expect((await only()).replyUnseen).toBe(false);
+  });
+
+  it("waits for a queued message to reach the agent before taking a reply", async () => {
+    const { tool, rpc, harness, only } = await setup({
+      send: async () => ({ ok: true, delivery: "queued", queuedMessage: {} }),
+    });
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+
+    // The turn that was running when the answer was queued ends first.
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Earlier work"));
+    expect((await only()).history).toEqual([]);
+
+    // Another plugin's queued message is not this todo's answer.
+    await harness.behavior.emitThreadEvent("message.dispatched", {
+      entry: makeQueueEntry({ threadId: "thr_a", originPluginId: "scheduled-send" }),
+    });
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Still not it"));
+    expect((await only()).history).toEqual([]);
+
+    await harness.behavior.emitThreadEvent("message.dispatched", {
+      entry: makeQueueEntry({ threadId: "thr_a", originPluginId: "todo-queue" }),
+    });
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Wired in."));
+    expect((await only()).history.map((entry) => entry.text)).toEqual(["Wired in."]);
+  });
+
+  it("leaves other threads and a dismissed todo alone", async () => {
+    const { tool, rpc, harness, list } = await setup();
+    await tool("user_todo_add", decide);
+    await tool("user_todo_add", { ...decide, title: "Other" }, OTHER_THREAD);
+    await rpc("dismiss", { id: 1, note: null });
+    await rpc("answer", { id: 2, revision: 1, answers: [{ option: 1, text: null }] });
+
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Noted, moving on."));
+
+    const todos = await list({ status: "all" });
+    expect(todos.find((todo) => todo.id === 1)?.history).toEqual([]);
+    expect(todos.find((todo) => todo.id === 2)?.history).toEqual([]);
+  });
+});
+
+describe("deferring", () => {
+  const NOW = Date.UTC(2026, 11, 8, 10, 0, 0);
+  const HOUR = 3_600_000;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("sets a todo aside without telling the thread, and counts it apart", async () => {
+    const { tool, rpc, sent, only } = await setup();
+    await tool("user_todo_add", decide);
+
+    const deferred = await rpc<Todo>("defer", { id: 1, untilMs: NOW + HOUR });
+
+    expect(deferred).toMatchObject({ status: "open", deferredUntilMs: NOW + HOUR });
+    expect(sent).toEqual([]);
+    expect(await rpc("summary")).toMatchObject({ open: 0, deferred: 1, total: 1 });
+    // The agent can see why no answer is coming yet.
+    expect((await tool("user_todo_list", {})).text).toContain(
+      "deferred by the user until 2026-12-08T11:00:00.000Z",
+    );
+
+    // Once the time has passed it counts as open again.
+    vi.setSystemTime(NOW + HOUR + 1);
+    expect(await rpc("summary")).toMatchObject({ open: 1, deferred: 0 });
+    expect((await only()).deferredUntilMs).toBe(NOW + HOUR);
+  });
+
+  it("brings a todo back early", async () => {
+    const { tool, rpc } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("defer", { id: 1, untilMs: NOW + HOUR });
+
+    expect(await rpc<Todo>("defer", { id: 1, untilMs: null })).toMatchObject({
+      deferredUntilMs: null,
+    });
+    expect(await rpc("summary")).toMatchObject({ open: 1, deferred: 0 });
+  });
+
+  it("refuses a past time, a time over a year away and a finished todo", async () => {
+    const { tool, rpc } = await setup();
+    await tool("user_todo_add", decide);
+
+    await expect(rpc("defer", { id: 1, untilMs: NOW - 1 })).rejects.toThrow(
+      "Pick a time in the future.",
+    );
+    await expect(
+      rpc("defer", { id: 1, untilMs: NOW + 400 * 24 * HOUR }),
+    ).rejects.toThrow("deferred for a year at most");
+    await rpc("dismiss", { id: 1, note: null });
+    await expect(rpc("defer", { id: 1, untilMs: NOW + HOUR })).rejects.toThrow(
+      "not open",
+    );
+  });
+
+  it("tells the user and open clients when a deferred todo is back", async () => {
+    const { tool, rpc, harness, pushes } = await setup();
+    await tool("user_todo_add", decide);
+    await harness.behavior.runSchedule("deferred-todos");
+    await rpc("defer", { id: 1, untilMs: NOW + HOUR });
+
+    vi.setSystemTime(NOW + 30 * 60_000);
+    await harness.behavior.runSchedule("deferred-todos");
+    expect(pushes).toEqual([]);
+
+    const before = harness.inspection.realtimeSignals.length;
+    vi.setSystemTime(NOW + HOUR + 30_000);
+    await harness.behavior.runSchedule("deferred-todos");
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatchObject({
+      input: { title: "Todo is back: Pick the queue backend", threadId: "thr_a" },
+    });
+    expect(harness.inspection.realtimeSignals.length).toBe(before + 1);
+
+    // It is announced once.
+    vi.setSystemTime(NOW + HOUR + 90_000);
+    await harness.behavior.runSchedule("deferred-todos");
+    expect(pushes).toHaveLength(1);
+  });
+});
+
 describe("several questions in one todo", () => {
   const launch = {
     type: "decide",
@@ -703,10 +1045,53 @@ describe("upgrading stored todos", () => {
       answers: null,
     });
     expect(store.get(4)).toMatchObject({ status: "dismissed", answers: null });
+    // Columns added later start empty.
+    expect(store.get(3)).toMatchObject({
+      history: [],
+      hostId: null,
+      deferredUntilMs: null,
+      replyUnseen: false,
+    });
     // The upgraded rows satisfy the same schema the app reads.
     for (const id of [1, 2, 3, 4]) {
       expect(todoSchema.safeParse(store.get(id)).success).toBe(true);
     }
+    db.close();
+  });
+});
+
+describe("upgrading stored history", () => {
+  it("turns each change note into an agent update, in order", () => {
+    const db = new Database(":memory:");
+    for (const statement of MIGRATIONS.slice(0, 2)) db.exec(statement);
+    db.prepare(
+      `INSERT INTO todos
+        (project_id, thread_id, type, priority, title, questions, history,
+         revision, created_at_ms, updated_at_ms)
+       VALUES ('proj_1', 'thr_a', 'ask', 'normal', 'Name it', ?, ?, 3, 1, 1)`,
+    ).run(
+      JSON.stringify([{ ask: null, options: [], recommended: null }]),
+      JSON.stringify([
+        { revision: 2, atMs: 10, note: "First change" },
+        { revision: 3, atMs: 20, note: 'Second, with "quotes"' },
+      ]),
+    );
+
+    for (const statement of MIGRATIONS.slice(2)) db.exec(statement);
+
+    const todo = new TodoStore(db).get(1);
+    expect(todo?.history).toEqual([
+      { atMs: 10, by: "agent", kind: "update", text: "First change", revision: 2, messageSeq: null },
+      {
+        atMs: 20,
+        by: "agent",
+        kind: "update",
+        text: 'Second, with "quotes"',
+        revision: 3,
+        messageSeq: null,
+      },
+    ]);
+    expect(todoSchema.safeParse(todo).success).toBe(true);
     db.close();
   });
 });
@@ -735,9 +1120,12 @@ describe("the queue across threads", () => {
       open: 2,
       urgent: 1,
       high: 1,
+      deferred: 0,
+      done: 1,
+      total: 3,
       byThread: {
-        thr_a: { open: 1, urgent: 0, high: 1, total: 2 },
-        thr_b: { open: 1, urgent: 1, high: 0, total: 1 },
+        thr_a: { open: 1, urgent: 0, high: 1, deferred: 0, done: 1, total: 2 },
+        thr_b: { open: 1, urgent: 1, high: 0, deferred: 0, done: 0, total: 1 },
       },
     });
   });

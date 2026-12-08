@@ -1,4 +1,24 @@
-import type { Todo, TodoOption, TodoQuestion } from "../shared/model";
+import type {
+  Todo,
+  TodoHistoryEntry,
+  TodoOption,
+  TodoQuestion,
+} from "../shared/model";
+
+/** A history entry; an agent update unless a test says otherwise. */
+export function historyEntry(
+  overrides: Partial<TodoHistoryEntry> = {},
+): TodoHistoryEntry {
+  return {
+    atMs: 2_000,
+    by: "agent",
+    kind: "update",
+    text: "Benchmarks are in",
+    revision: 2,
+    messageSeq: null,
+    ...overrides,
+  };
+}
 
 /** The questions of a todo that asks one thing, in its title. */
 export function titleQuestion(
@@ -24,6 +44,7 @@ export function makeTodo(overrides: Partial<Todo> = {}): Todo {
     threadId: "thr_a",
     threadTitle: "Queue work",
     threadArchived: false,
+    hostId: "host_1",
     type: "decide",
     priority: "normal",
     status: "open",
@@ -37,6 +58,8 @@ export function makeTodo(overrides: Partial<Todo> = {}): Todo {
     details: null,
     revision: 1,
     seenRevision: 1,
+    replyUnseen: false,
+    deferredUntilMs: null,
     changeNote: null,
     history: [],
     createdAtMs: 1_000,

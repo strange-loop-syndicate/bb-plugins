@@ -2,6 +2,9 @@
 // the CLI, and the message a thread receives when the user answers.
 import {
   asksInTitle,
+  awaitsAgent,
+  isDeferred,
+  singleLine,
   type Todo,
   type TodoAnswer,
   type TodoQuestion,
@@ -12,10 +15,14 @@ function quote(text: string): string {
 }
 
 /** `#12 [decide · high] "Pick the queue backend" (rev 2)` */
-export function formatTodoLine(todo: Todo): string {
+export function formatTodoLine(todo: Todo, nowMs?: number): string {
   const revision = todo.revision > 1 ? ` (rev ${todo.revision})` : "";
   const status = todo.status === "open" ? "" : ` — ${todo.status}`;
-  return `#${todo.id} [${todo.type} · ${todo.priority}] ${quote(todo.title)}${revision}${status}`;
+  const deferred =
+    nowMs !== undefined && isDeferred(todo, nowMs) && todo.deferredUntilMs !== null
+      ? ` — deferred by the user until ${new Date(todo.deferredUntilMs).toISOString()}`
+      : "";
+  return `#${todo.id} [${todo.type} · ${todo.priority}] ${quote(todo.title)}${revision}${status}${deferred}`;
 }
 
 function formatOptions(question: TodoQuestion, indent: string): string[] {
@@ -70,20 +77,111 @@ function formatClosure(todo: Todo): string[] {
 }
 
 /** A todo with its recommendation, questions, and outcome, for list output. */
-export function formatTodoBlock(todo: Todo): string {
-  const lines = [formatTodoLine(todo)];
+export function formatTodoBlock(todo: Todo, nowMs?: number): string {
+  const lines = [formatTodoLine(todo, nowMs)];
   if (todo.recommendation !== null) {
     lines.push(`  Recommendation: ${todo.recommendation}`);
   }
   for (const point of todo.points) lines.push(`  - ${point}`);
   lines.push(...formatQuestions(todo));
+  // What the user sent while keeping the todo open is still waiting on the
+  // agent until the agent updates the todo.
+  const last = todo.history.at(-1);
+  if (awaitsAgent(todo) && last !== undefined) {
+    lines.push(
+      `  The user sent this and kept the todo open: ${singleLine(last.text)}`,
+    );
+  }
   lines.push(...formatClosure(todo));
   return lines.join("\n");
 }
 
-export function formatTodoList(todos: Todo[], empty: string): string {
+export function formatTodoList(todos: Todo[], empty: string, nowMs?: number): string {
   if (todos.length === 0) return empty;
-  return todos.map(formatTodoBlock).join("\n");
+  return todos.map((todo) => formatTodoBlock(todo, nowMs)).join("\n");
+}
+
+/** One answer as the user's history shows it: `Approve — after 6pm`. */
+function summarizeAnswer(answer: TodoAnswer): string {
+  const parts = [answer.optionLabel, answer.text].filter(
+    (part): part is string => part !== null,
+  );
+  return parts.join(" — ");
+}
+
+/**
+ * What the user sent while keeping a todo open, as its history keeps it.
+ * `answers` has one entry per question; null marks a question left alone.
+ */
+export function summarizeNote(
+  todo: Todo,
+  answers: readonly (TodoAnswer | null)[],
+): string {
+  if (asksInTitle(todo)) {
+    const only = answers[0] ?? null;
+    return only === null ? "" : summarizeAnswer(only);
+  }
+  return answers
+    .flatMap((answer, index) =>
+      answer === null ? [] : [`Q${index + 1}: ${summarizeAnswer(answer)}`],
+    )
+    .join("\n");
+}
+
+export const NOTE_FOLLOW_UP =
+  "The todo stays open: the user wants to follow this in the todo. Put the outcome into it with user_todo_update (they are notified), or close it with user_todo_close when nothing more is needed from them.";
+
+/** The message a thread gets when the user sends something and keeps the todo open. */
+export function formatNoteMessage(
+  todo: Todo,
+  answers: readonly (TodoAnswer | null)[],
+): string {
+  const lines = [`[Todo #${todo.id} note] ${todo.type}: ${quote(todo.title)}`];
+  const titled = asksInTitle(todo);
+  const indent = titled ? "" : "  ";
+  todo.questions.forEach((question, index) => {
+    const answer = answers[index] ?? null;
+    if (answer === null) return;
+    if (!titled) lines.push(`Q${index + 1}. ${question.ask ?? todo.title}`);
+    lines.push(...formatChoice(question, answer, indent));
+  });
+  lines.push(NOTE_FOLLOW_UP);
+  return lines.join("\n");
+}
+
+/** The same message rebuilt from the history, to send a failed one again. */
+export function formatNoteMessageFromHistory(todo: Todo, text: string): string {
+  return [
+    `[Todo #${todo.id} note] ${todo.type}: ${quote(todo.title)}`,
+    text,
+    NOTE_FOLLOW_UP,
+  ].join("\n");
+}
+
+function formatChoice(
+  question: TodoQuestion,
+  answer: TodoAnswer,
+  indent: string,
+): string[] {
+  const lines: string[] = [];
+  if (answer.option !== null) {
+    const { recommended } = question;
+    const verdict =
+      recommended === null
+        ? ""
+        : answer.option === recommended
+          ? " (your recommendation)"
+          : ` (not your recommendation; you recommended option ${recommended}, ${quote(question.options[recommended - 1]?.label ?? "")})`;
+    lines.push(
+      `${indent}Choice: option ${answer.option}, ${quote(answer.optionLabel ?? "")}${verdict}`,
+    );
+  }
+  if (answer.text !== null) {
+    lines.push(
+      `${indent}${answer.option === null ? "Answer" : "Note"}: ${answer.text}`,
+    );
+  }
+  return lines;
 }
 
 /** The message a thread gets when the user answers one of its todos. */
@@ -100,23 +198,7 @@ export function formatAnswerMessage(todo: Todo): string {
       lines.push(`${indent}No answer.`);
       return;
     }
-    if (answer.option !== null) {
-      const { recommended } = question;
-      const verdict =
-        recommended === null
-          ? ""
-          : answer.option === recommended
-            ? " (your recommendation)"
-            : ` (not your recommendation; you recommended option ${recommended}, ${quote(question.options[recommended - 1]?.label ?? "")})`;
-      lines.push(
-        `${indent}Choice: option ${answer.option}, ${quote(answer.optionLabel ?? "")}${verdict}`,
-      );
-    }
-    if (answer.text !== null) {
-      lines.push(
-        `${indent}${answer.option === null ? "Answer" : "Note"}: ${answer.text}`,
-      );
-    }
+    lines.push(...formatChoice(question, answer, indent));
   });
   return lines.join("\n");
 }

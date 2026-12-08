@@ -104,8 +104,12 @@ export const MAX_POINTS = 3;
 export const MAX_OPTIONS = 5;
 /** Questions one todo may hold; they must belong to the same topic. */
 export const MAX_QUESTIONS = 4;
-/** Change notes kept on a todo; older ones drop off. */
-export const MAX_HISTORY = 20;
+/** History entries kept on a todo; older ones drop off. */
+export const MAX_HISTORY = 30;
+/** How much of an agent's chat reply the history keeps. */
+export const MAX_REPLY_EXCERPT = 1200;
+/** The furthest ahead a todo can be deferred. */
+export const MAX_DEFER_MS = 366 * 24 * 60 * 60 * 1000;
 /** Longest free-text answer the user can send. */
 export const MAX_ANSWER_TEXT = 4000;
 
@@ -175,10 +179,23 @@ const questionSchema = z.object({
 });
 export type TodoQuestion = z.infer<typeof questionSchema>;
 
+export const HISTORY_KINDS = ["update", "note", "reply"] as const;
+export type TodoHistoryKind = (typeof HISTORY_KINDS)[number];
+
+/**
+ * One step in the exchange about a todo: the agent changed it (`update`), the
+ * user sent something while keeping it open (`note`), or the agent answered in
+ * chat to what the user sent (`reply`).
+ */
 const historyEntrySchema = z.object({
-  revision: z.number().int().positive(),
   atMs: z.number().int().nonnegative(),
-  note: z.string(),
+  by: z.enum(["agent", "user"]),
+  kind: z.enum(HISTORY_KINDS),
+  text: z.string(),
+  /** The revision an update produced; null for the other kinds. */
+  revision: z.number().int().positive().nullable(),
+  /** The thread message that carried a note, to open it there; else null. */
+  messageSeq: z.number().int().nonnegative().nullable(),
 });
 export type TodoHistoryEntry = z.infer<typeof historyEntrySchema>;
 
@@ -197,6 +214,8 @@ export const todoSchema = z.object({
   threadId: z.string(),
   threadTitle: z.string().nullable(),
   threadArchived: z.boolean(),
+  /** The machine the thread runs on, to open the files a todo cites. */
+  hostId: z.string().nullable(),
   type: z.enum(TODO_TYPES),
   priority: z.enum(TODO_PRIORITIES),
   status: z.enum(TODO_STATUSES),
@@ -209,6 +228,10 @@ export const todoSchema = z.object({
   revision: z.number().int().positive(),
   /** The last revision the user saw; 0 before the first view. */
   seenRevision: z.number().int().nonnegative(),
+  /** True while the agent has replied in chat and the user has not seen it. */
+  replyUnseen: z.boolean(),
+  /** Hidden from the open list until this time; null when not deferred. */
+  deferredUntilMs: z.number().int().nonnegative().nullable(),
   changeNote: z.string().nullable(),
   history: z.array(historyEntrySchema),
   createdAtMs: z.number().int().nonnegative(),
@@ -674,7 +697,49 @@ export function isDone(status: TodoStatus): boolean {
   return status !== "open";
 }
 
-/** True while the user has not seen the todo's current revision. */
-export function isUnseen(todo: Pick<Todo, "revision" | "seenRevision">): boolean {
-  return todo.seenRevision < todo.revision;
+/** True while the user has not seen the todo's latest revision or reply. */
+export function isUnseen(
+  todo: Pick<Todo, "revision" | "seenRevision" | "replyUnseen">,
+): boolean {
+  return todo.seenRevision < todo.revision || todo.replyUnseen;
+}
+
+/** True while an open todo is set aside until a later time. */
+export function isDeferred(
+  todo: Pick<Todo, "status" | "deferredUntilMs">,
+  nowMs: number,
+): boolean {
+  return (
+    todo.status === "open" &&
+    todo.deferredUntilMs !== null &&
+    todo.deferredUntilMs > nowMs
+  );
+}
+
+/**
+ * True when the last word on an open todo is the user's: they sent something
+ * and kept it open, and the agent has neither updated it nor replied since.
+ */
+export function awaitsAgent(todo: Pick<Todo, "status" | "history">): boolean {
+  return todo.status === "open" && todo.history.at(-1)?.by === "user";
+}
+
+/** The latest thing the user sent while keeping the todo open, if any. */
+export function lastUserNote(
+  todo: Pick<Todo, "history">,
+): TodoHistoryEntry | undefined {
+  return [...todo.history].reverse().find((entry) => entry.by === "user");
+}
+
+/** A chat reply cut down to what the history keeps: no code blocks, capped. */
+export function excerptReply(text: string): string {
+  const plain = text
+    .replace(/```[\s\S]*?(```|$)/gu, "[block]")
+    .replace(/[ \t]+\n/gu, "\n")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+  const characters = Array.from(plain);
+  return characters.length <= MAX_REPLY_EXCERPT
+    ? plain
+    : `${characters.slice(0, MAX_REPLY_EXCERPT).join("").trimEnd()}…`;
 }

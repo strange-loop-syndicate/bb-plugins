@@ -15,6 +15,8 @@ import type { Todo } from "../shared/model";
 import { makeTodo } from "./fixtures";
 
 const label = (todo: Todo) => todo.threadTitle ?? "";
+const project = (todo: Todo) => `Project ${todo.projectId}`;
+const NOW = 10_000;
 const view = (patch: Partial<QueueView>): QueueView => ({ ...DEFAULT_VIEW, ...patch });
 const ids = (todos: Todo[]) => todos.map((todo) => todo.id);
 
@@ -37,25 +39,25 @@ const todos = [
 
 describe("filterTodos", () => {
   it("keeps everything with no filters", () => {
-    expect(ids(filterTodos(todos, DEFAULT_VIEW, label))).toEqual([1, 2, 3, 4]);
+    expect(ids(filterTodos(todos, DEFAULT_VIEW, label, NOW))).toEqual([1, 2, 3, 4]);
   });
 
   it("filters by type, priority, project and thread together", () => {
-    expect(ids(filterTodos(todos, view({ types: ["ask", "review"] }), label))).toEqual([3, 4]);
-    expect(ids(filterTodos(todos, view({ priorities: ["urgent"] }), label))).toEqual([2, 4]);
-    expect(ids(filterTodos(todos, view({ projectId: "proj_2" }), label))).toEqual([2]);
-    expect(ids(filterTodos(todos, view({ threadId: "thr_a" }), label))).toEqual([1, 3, 4]);
+    expect(ids(filterTodos(todos, view({ types: ["ask", "review"] }), label, NOW))).toEqual([3, 4]);
+    expect(ids(filterTodos(todos, view({ priorities: ["urgent"] }), label, NOW))).toEqual([2, 4]);
+    expect(ids(filterTodos(todos, view({ projectId: "proj_2" }), label, NOW))).toEqual([2]);
+    expect(ids(filterTodos(todos, view({ threadId: "thr_a" }), label, NOW))).toEqual([1, 3, 4]);
     expect(
-      ids(filterTodos(todos, view({ priorities: ["urgent"], threadId: "thr_a" }), label)),
+      ids(filterTodos(todos, view({ priorities: ["urgent"], threadId: "thr_a" }), label, NOW)),
     ).toEqual([4]);
   });
 
   it("searches title, options, thread name and id, every word required", () => {
-    expect(ids(filterTodos(todos, view({ query: "production approve" }), label))).toEqual([2]);
-    expect(ids(filterTodos(todos, view({ query: "bullmq" }), label))).toEqual([1, 2, 3, 4]);
-    expect(ids(filterTodos(todos, view({ query: "deploy" }), label))).toEqual([2]);
-    expect(ids(filterTodos(todos, view({ query: "#3" }), label))).toEqual([3]);
-    expect(ids(filterTodos(todos, view({ query: "nothing-matches" }), label))).toEqual([]);
+    expect(ids(filterTodos(todos, view({ query: "production approve" }), label, NOW))).toEqual([2]);
+    expect(ids(filterTodos(todos, view({ query: "bullmq" }), label, NOW))).toEqual([1, 2, 3, 4]);
+    expect(ids(filterTodos(todos, view({ query: "deploy" }), label, NOW))).toEqual([2]);
+    expect(ids(filterTodos(todos, view({ query: "#3" }), label, NOW))).toEqual([3]);
+    expect(ids(filterTodos(todos, view({ query: "nothing-matches" }), label, NOW))).toEqual([]);
   });
 });
 
@@ -92,14 +94,14 @@ describe("groupTodos", () => {
   const sorted = sortTodos(todos, "priority", label);
 
   it("returns one unlabelled group when ungrouped, none when empty", () => {
-    expect(groupTodos(sorted, "none", label)).toEqual([
+    expect(groupTodos(sorted, "none", label, project)).toEqual([
       { key: "all", label: null, todos: sorted },
     ]);
-    expect(groupTodos([], "none", label)).toEqual([]);
+    expect(groupTodos([], "none", label, project)).toEqual([]);
   });
 
   it("groups by thread in the order threads first appear", () => {
-    const groups = groupTodos(sorted, "thread", label);
+    const groups = groupTodos(sorted, "thread", label, project);
     expect(groups.map((group) => [group.label, ids(group.todos)])).toEqual([
       ["Queue work", [4, 3, 1]],
       ["Deploy", [2]],
@@ -107,14 +109,14 @@ describe("groupTodos", () => {
   });
 
   it("groups by type and priority in their fixed order", () => {
-    expect(groupTodos(sorted, "type", label).map((group) => group.label)).toEqual([
+    expect(groupTodos(sorted, "type", label, project).map((group) => group.label)).toEqual([
       "Ask",
       "Decide",
       "Review",
       "Approve",
     ]);
     expect(
-      groupTodos(sorted, "priority", label).map((group) => [group.label, ids(group.todos)]),
+      groupTodos(sorted, "priority", label, project).map((group) => [group.label, ids(group.todos)]),
     ).toEqual([
       ["Urgent", [4, 2]],
       ["High", [3]],

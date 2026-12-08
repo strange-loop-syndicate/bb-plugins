@@ -48,7 +48,9 @@ const AGENT_INSTRUCTIONS = [
   "- Write it as a pyramid: the title is the ask, the recommendation is your answer in one sentence, then up to 3 supporting points. Points and options must not overlap and must leave no gap (MECE).",
   "- Always recommend: mark the option you would pick, for every question.",
   "- Priority: urgent only when work has stopped and cannot wait (it notifies the user), high when it is needed today, normal otherwise.",
-  "- Keep it short. Every field has a hard length limit, and an over-long todo is rejected with the exact overages. Use `details` only when the user needs a diagram, table or UI card to answer.",
+  "- Keep it short. Every field has a hard length limit, and an over-long todo is rejected with the exact overages. Use `details` only when the user needs a diagram, table, UI card or references to answer.",
+  "- Make every reference checkable, in `details`: an issue, PR, doc or dashboard as a Markdown link; a file as its absolute path (it becomes a link; cite a file, not a folder); another thread by its id.",
+  "- `[Todo #N note]` means the user sent a pick or a note and kept the todo open: act on it, then put the outcome into the same todo with user_todo_update. What you answer in chat right after is saved to the todo's history.",
   "- Never ask for a password, key or token in a todo: an answer is stored and sent to the thread as plain text. Request secrets with the secrets plugin.",
   "- After filing a todo, carry on with any work that does not depend on the answer.",
 ].join("\n");
@@ -137,6 +139,21 @@ export default async function plugin(bb: BbPluginApi) {
         "Sends a push notification through the Push Notifications plugin when a todo is urgent.",
       default: true,
     },
+    pushFollowUps: {
+      type: "boolean",
+      label: "Notify me about follow-ups",
+      description:
+        "Sends a push notification when an agent updates a todo you sent a note on, and when a deferred todo comes back.",
+      default: true,
+    },
+    referenceLinks: {
+      type: "string",
+      label: "Reference links",
+      description:
+        "Turns issue and task keys in a todo into links. One rule per line: a key prefix, =, and a URL with {key} where the key goes. Example: M=https://linear.app/acme/issue/{key}",
+      experimental_multiline: true,
+      default: "",
+    },
     deliveryMode: {
       type: "select",
       label: "Answer delivery to a busy thread",
@@ -159,6 +176,7 @@ export default async function plugin(bb: BbPluginApi) {
       allowDetails: values.allowDetails,
       maxOpenPerThread: values.maxOpenPerThread,
       pushUrgent: values.pushUrgent,
+      pushFollowUps: values.pushFollowUps,
     };
   }
 
@@ -179,24 +197,36 @@ export default async function plugin(bb: BbPluginApi) {
         return null;
       }
     },
-    async sendToThread(threadId, text): Promise<Delivery> {
+    async threadHost(threadId) {
+      try {
+        const thread = await bb.sdk.threads.get({ threadId });
+        if (thread.environmentId === null) return null;
+        const environment = await bb.sdk.environments.get({
+          environmentId: thread.environmentId,
+        });
+        return environment.hostId;
+      } catch {
+        // Without it the files a todo cites are shown as text, not links.
+        return null;
+      }
+    },
+    async sendToThread(threadId, text) {
       const { deliveryMode } = await settings.get();
       const result = await bb.sdk.threads.send({
         threadId,
         mode: oneOf(deliveryMode, DELIVERY_MODES, "auto"),
         input: [{ type: "text", text, mentions: [] }],
       });
-      return result.delivery;
+      return {
+        delivery: result.delivery,
+        messageSeq: result.delivery === "sent" ? result.messageSequence : null,
+      };
     },
-    async notifyUrgent(todo) {
+    async notify(notification) {
       await bb.sdk.plugins.callRpc({
         pluginId: "push-notifications",
         method: "notifications.send",
-        input: {
-          title: `Urgent todo: ${todo.title}`,
-          body: todo.recommendation ?? "",
-          threadId: todo.threadId,
-        },
+        input: notification,
         outputSchema: z.unknown(),
       });
     },
@@ -235,6 +265,27 @@ export default async function plugin(bb: BbPluginApi) {
   });
   bb.events.on("thread.deleted", ({ thread }) => {
     service.threadDeleted(thread.id);
+  });
+  // After the user sends an answer or a note from a todo, the agent's next
+  // finished turn is its reply; that text goes into the todo's history.
+  bb.events.on("message.dispatched", ({ entry }) => {
+    if (entry.originPluginId === bb.pluginId) {
+      service.messageDispatched(entry.threadId);
+    }
+  });
+  bb.events.on("thread.idle", ({ thread, lastAssistantText }) => {
+    service.agentReplied(thread.id, lastAssistantText);
+  });
+
+  // Deferred todos come back on their own: the open list hides them by time,
+  // and this check tells open clients and the user when one is due again.
+  const DEFERRALS_CHECKED_KEY = "deferrals-checked-ms";
+  bb.background.schedule("deferred-todos", "* * * * *", async () => {
+    const nowMs = Date.now();
+    const checkedMs =
+      (await bb.storage.kv.get<number>(DEFERRALS_CHECKED_KEY)) ?? nowMs;
+    await bb.storage.kv.set(DEFERRALS_CHECKED_KEY, nowMs);
+    await service.wakeDeferred(checkedMs);
   });
 
   // Agent tools ---------------------------------------------------------------
@@ -354,6 +405,7 @@ export default async function plugin(bb: BbPluginApi) {
           scope === "open"
             ? "This thread has no open todos."
             : "This thread has no such todos.",
+          Date.now(),
         );
       }),
   });
@@ -372,6 +424,8 @@ export default async function plugin(bb: BbPluginApi) {
         return service.summary();
       }),
     answer: (input) => runRpc(() => service.answer(input)),
+    note: (input) => runRpc(() => service.note(input)),
+    defer: (input) => runRpc(() => service.defer(input)),
     dismiss: (input) => runRpc(() => service.dismiss(input)),
     redeliver: ({ id }) => runRpc(() => service.redeliver(id)),
     markSeen: ({ ids }) =>

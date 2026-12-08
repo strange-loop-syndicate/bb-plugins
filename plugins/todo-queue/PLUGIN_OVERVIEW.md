@@ -5,13 +5,16 @@ click.
 ## What you get
 
 - A **Todos** page in the sidebar with every open todo from every thread. Filter
-  by type, priority, project or thread, search, sort and group. Fold a group
+  by type, priority, project or thread, search, sort and group by project,
+  thread, type or priority. Every list and filter shows its count. Fold a group
   to get it out of the way; it keeps its count and still flags urgent and new
   todos. The sidebar badge counts open todos and turns red when one is urgent.
 - A **Todos** tab in each thread's side panel, plus a chip above the composer
   and a count on the thread's row.
 - Six types: ask, decide, review, approve, do and FYI. Three priorities:
   urgent, high and normal. Urgent todos send a push notification.
+- A **Deferred** list for todos you set aside: for an hour, three hours, until
+  tomorrow, until next week, or until a time you pick.
 - A **Done** view with every answered, dismissed and withdrawn todo and the
   answer you gave.
 
@@ -30,6 +33,17 @@ options and recommended one, and you send all the answers together.
 The plugin records the answer and sends it to the thread that asked, so the
 agent carries on. If the thread cannot be reached, the answer is kept and you
 can send it again.
+
+**Send and dismiss** closes the todo. **Send only** sends your note and keeps
+the todo open: the agent acts on it and updates the same todo, and you get a
+push notification when it does. The todo's history shows the whole exchange:
+the agent's updates, what you sent, and what the agent answered in chat.
+
+## References you can check
+
+A web page, a thread and a file's absolute path in a todo are links. A file
+opens in BB's preview, from the machine the thread runs on. Issue and task keys
+become links once you add a rule for their prefix in the settings.
 
 ## The only place agents ask
 

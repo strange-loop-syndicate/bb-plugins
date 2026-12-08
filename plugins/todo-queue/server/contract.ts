@@ -11,19 +11,37 @@ import {
 
 const todoId = z.number().int().positive();
 
+const count = z.number().int().nonnegative();
+
 const threadCountsSchema = z.object({
-  open: z.number().int().nonnegative(),
-  urgent: z.number().int().nonnegative(),
-  high: z.number().int().nonnegative(),
-  total: z.number().int().nonnegative(),
+  /** Open and waiting now; deferred todos are counted apart. */
+  open: count,
+  urgent: count,
+  high: count,
+  deferred: count,
+  done: count,
+  total: count,
 });
 
-export const summarySchema = z.object({
-  open: z.number().int().nonnegative(),
-  urgent: z.number().int().nonnegative(),
-  high: z.number().int().nonnegative(),
+export const summarySchema = threadCountsSchema.extend({
   byThread: z.record(z.string(), threadCountsSchema),
 });
+
+/** What the user gave for each question of a todo, in order. */
+const answersInput = z
+  .array(
+    z
+      .object({
+        option: z.number().int().positive().nullable(),
+        text: z
+          .string()
+          .max(MAX_ANSWER_TEXT * 4)
+          .nullable(),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(MAX_QUESTIONS);
 
 export const rpcContract = defineRpcContract({
   /** Todos of one thread, or of every thread when `threadId` is left out. */
@@ -44,21 +62,27 @@ export const rpcContract = defineRpcContract({
         id: todoId,
         revision: z.number().int().positive(),
         /** One entry per question of the todo, in order. */
-        answers: z
-          .array(
-            z
-              .object({
-                option: z.number().int().positive().nullable(),
-                text: z
-                  .string()
-                  .max(MAX_ANSWER_TEXT * 4)
-                  .nullable(),
-              })
-              .strict(),
-          )
-          .min(1)
-          .max(MAX_QUESTIONS),
+        answers: answersInput,
       })
+      .strict(),
+    output: todoSchema,
+  },
+  /** Send what is filled in so far to the thread and keep the todo open. */
+  note: {
+    input: z
+      .object({
+        id: todoId,
+        revision: z.number().int().positive(),
+        /** One entry per question; an empty one leaves that question alone. */
+        answers: answersInput,
+      })
+      .strict(),
+    output: todoSchema,
+  },
+  /** Set a todo aside until a time; null brings it back now. */
+  defer: {
+    input: z
+      .object({ id: todoId, untilMs: z.number().int().positive().nullable() })
       .strict(),
     output: todoSchema,
   },

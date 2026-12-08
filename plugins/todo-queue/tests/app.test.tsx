@@ -3,9 +3,10 @@ import type { ReactElement } from "react";
 import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { resetQueueSummaryForTests } from "../hooks/use-todos";
+import { fileHref } from "../lib/references";
 import type { QueueSummaryDto } from "../server/contract";
-import type { Todo } from "../shared/model";
-import { makeTodo, titleQuestion } from "./fixtures";
+import { isDeferred, type Todo } from "../shared/model";
+import { historyEntry, makeTodo, titleQuestion } from "./fixtures";
 
 const app = await loadPluginApp(() => import("../app"));
 const page = app.navPanels[0]!;
@@ -40,6 +41,8 @@ const urgentApprove = makeTodo({
 interface Backend {
   todos: Todo[];
   answered: unknown[];
+  noted: unknown[];
+  deferred: { id: number; untilMs: number | null }[];
   listInputs: { threadId?: string; status: string }[];
   seen: number[][];
 }
@@ -48,13 +51,25 @@ function renderWith(
   registration: { component: never },
   props: object,
   todos: Todo[],
-  options: { tabVisible?: boolean; openTab?: () => boolean } = {},
+  options: {
+    tabVisible?: boolean;
+    openTab?: () => boolean;
+    settings?: Record<string, string>;
+  } = {},
 ) {
-  const backend: Backend = { todos, answered: [], listInputs: [], seen: [] };
+  const backend: Backend = {
+    todos,
+    answered: [],
+    noted: [],
+    deferred: [],
+    listInputs: [],
+    seen: [],
+  };
   const slot = renderSlot(registration, props as never, {
     pluginId: "todo-queue",
     sidebarThreads,
     ...(options.tabVisible === undefined ? {} : { tabVisible: options.tabVisible }),
+    ...(options.settings === undefined ? {} : { settings: options.settings }),
     ...(options.openTab === undefined
       ? {}
       : { experimental_panel: { openTab: options.openTab } }),
@@ -74,6 +89,17 @@ function renderWith(
         backend.answered.push(input);
         return { ...makeTodo({ id: input.id }), status: "answered", delivery: "sent" };
       },
+      note: (input: { id: number }) => {
+        backend.noted.push(input);
+        return { ...makeTodo({ id: input.id }), delivery: "sent" };
+      },
+      defer: (input: { id: number; untilMs: number | null }) => {
+        backend.deferred.push(input);
+        backend.todos = backend.todos.map((todo) =>
+          todo.id === input.id ? { ...todo, deferredUntilMs: input.untilMs } : todo,
+        );
+        return makeTodo({ id: input.id, deferredUntilMs: input.untilMs });
+      },
       markSeen: (input: { ids: number[] }) => {
         backend.seen.push(input.ids);
         return { updated: input.ids.length };
@@ -84,32 +110,36 @@ function renderWith(
 }
 
 function summarise(todos: Todo[]): QueueSummaryDto {
-  const summary: QueueSummaryDto = { open: 0, urgent: 0, high: 0, byThread: {} };
+  const zero = () => ({ open: 0, urgent: 0, high: 0, deferred: 0, done: 0, total: 0 });
+  const summary: QueueSummaryDto = { ...zero(), byThread: {} };
   for (const todo of todos) {
-    const counts = (summary.byThread[todo.threadId] ??= {
-      open: 0,
-      urgent: 0,
-      high: 0,
-      total: 0,
-    });
-    counts.total += 1;
-    if (todo.status !== "open") continue;
-    counts.open += 1;
-    summary.open += 1;
-    if (todo.priority === "urgent") {
-      counts.urgent += 1;
-      summary.urgent += 1;
-    }
-    if (todo.priority === "high") {
-      counts.high += 1;
-      summary.high += 1;
+    const counts = (summary.byThread[todo.threadId] ??= zero());
+    for (const tally of [counts, summary]) {
+      tally.total += 1;
+      if (todo.status !== "open") tally.done += 1;
+      else if (isDeferred(todo, Date.now())) tally.deferred += 1;
+      else {
+        tally.open += 1;
+        if (todo.priority === "urgent") tally.urgent += 1;
+        if (todo.priority === "high") tally.high += 1;
+      }
     }
   }
   return summary;
 }
 
-const renderPage = (todos: Todo[]) =>
-  renderWith(page as never, { subPath: "" }, todos);
+const renderPage = (todos: Todo[], settings?: Record<string, string>) =>
+  renderWith(
+    page as never,
+    { subPath: "" },
+    todos,
+    settings === undefined ? {} : { settings },
+  );
+
+/** The count shown next to a filter's name. */
+function countOn(control: HTMLElement): string | null {
+  return control.querySelector("[data-count]")?.textContent ?? null;
+}
 
 function cardTitles(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll("article h3")).map(
@@ -177,7 +207,7 @@ describe("the Todos page", () => {
     const { slot, backend } = renderPage([makeTodo({ revision: 3 })]);
     const card = await slot.findByRole("article");
 
-    const send = within(card).getByRole("button", { name: "Send answer" });
+    const send = within(card).getByRole("button", { name: "Send and dismiss" });
     expect(send).toHaveProperty("disabled", true);
     fireEvent.click(within(card).getByRole("radio", { name: /BullMQ/u }));
     fireEvent.click(send);
@@ -197,7 +227,7 @@ describe("the Todos page", () => {
     fireEvent.change(within(card).getByRole("textbox", { name: "Note" }), {
       target: { value: "  Use SQS instead  " },
     });
-    fireEvent.click(within(card).getByRole("button", { name: "Send as free text" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Send and dismiss" }));
 
     await waitFor(() => {
       expect(backend.answered).toEqual([
@@ -213,7 +243,7 @@ describe("the Todos page", () => {
     const card = await slot.findByRole("article");
 
     expect(within(card).queryByRole("radio")).toBeNull();
-    const send = within(card).getByRole("button", { name: "Send answer" });
+    const send = within(card).getByRole("button", { name: "Send and dismiss" });
     expect(send).toHaveProperty("disabled", true);
     fireEvent.change(within(card).getByRole("textbox", { name: "Your answer" }), {
       target: { value: "stage.example.com" },
@@ -277,7 +307,7 @@ describe("the Todos page", () => {
     expect(within(second).queryByRole("radio")).toBeNull();
 
     // Every question needs an answer before the todo can be sent.
-    const send = within(card).getByRole("button", { name: "Send answers" });
+    const send = within(card).getByRole("button", { name: "Send and dismiss" });
     expect(send).toHaveProperty("disabled", true);
     fireEvent.click(within(first).getByRole("radio", { name: /Basic/u }));
     expect(send).toHaveProperty("disabled", true);
@@ -319,7 +349,7 @@ describe("the Todos page", () => {
       within(card).getByRole("textbox", { name: "Your answer for question 2" }),
       { target: { value: "Marketing" } },
     );
-    fireEvent.click(within(card).getByRole("button", { name: "Send answers" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Send and dismiss" }));
 
     await waitFor(() => {
       expect(backend.answered).toEqual([
@@ -375,7 +405,7 @@ describe("the Todos page", () => {
       within(card).getByRole("textbox", { name: "Your answer for question 2" }),
     ).toHaveProperty("value", "Marketing");
     expect(
-      within(card).getByRole("button", { name: "Send answers" }),
+      within(card).getByRole("button", { name: "Send and dismiss" }),
     ).toHaveProperty("disabled", true);
   });
 
@@ -564,7 +594,7 @@ describe("the Todos page", () => {
     expect(outcome.textContent).toContain('You chose "BullMQ" 1m ago');
     expect(outcome.textContent).toContain("Use the shared Redis");
     expect(outcome.textContent).toContain("Sent to the thread");
-    expect(slot.queryByRole("button", { name: "Send answer" })).toBeNull();
+    expect(slot.queryByRole("button", { name: "Send and dismiss" })).toBeNull();
   });
 
   it("shows the answer to each question of a finished todo", async () => {
@@ -658,7 +688,7 @@ describe("the Todos page", () => {
         seenRevision: 1,
         changeNote: "Benchmarks are in",
         updatedAtMs: Date.now() - 5 * 60_000,
-        history: [{ revision: 2, atMs: Date.now() - 5 * 60_000, note: "Benchmarks are in" }],
+        history: [historyEntry({ atMs: Date.now() - 5 * 60_000 })],
       }),
     ]);
 
@@ -666,8 +696,10 @@ describe("the Todos page", () => {
     expect(within(card).getByText("Updated")).toBeTruthy();
     expect(card.textContent).toContain("Updated 5m ago: Benchmarks are in");
     expect(within(card).queryByRole("list", { name: "" })).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "History (1 update)" }));
-    expect(card.textContent).toContain("5m ago — Benchmarks are in");
+    fireEvent.click(within(card).getByRole("button", { name: "History (1)" }));
+    const history = within(card).getByRole("list", { name: "History" });
+    expect(history.textContent).toContain("Agent updated · 5m ago");
+    expect(history.textContent).toContain("Benchmarks are in");
   });
 
   it("keeps details folded until asked for", async () => {
@@ -688,6 +720,382 @@ describe("the Todos page", () => {
     expect(slot.inspection.navigateCalls).toEqual([
       { method: "toThread", threadId: "thr_a" },
     ]);
+  });
+});
+
+describe("following up on a todo", () => {
+  it("names the thread in the first row, beside the type and priority", async () => {
+    const { slot } = renderPage([urgentApprove]);
+    const card = await slot.findByRole("article");
+
+    const header = card.querySelector("header");
+    expect(header?.textContent).toContain("Approve");
+    expect(header?.textContent).toContain("Urgent");
+    expect(header?.textContent).toContain("Ops › Deploy");
+    fireEvent.click(within(header as HTMLElement).getByRole("button", { name: /Deploy/u }));
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "thr_b" },
+    ]);
+  });
+
+  it("sends a pick and a note without closing the todo", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    const sendOnly = within(card).getByRole("button", { name: "Send only" });
+    expect(sendOnly).toHaveProperty("disabled", true);
+    fireEvent.click(within(card).getByRole("radio", { name: /pg-boss/u }));
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    fireEvent.change(within(card).getByRole("textbox", { name: "Note" }), {
+      target: { value: "Go ahead and tell me when it is live" },
+    });
+    fireEvent.click(sendOnly);
+
+    await waitFor(() => {
+      expect(backend.noted).toEqual([
+        {
+          id: 1,
+          revision: 1,
+          answers: [{ option: 1, text: "Go ahead and tell me when it is live" }],
+        },
+      ]);
+    });
+    expect(backend.answered).toEqual([]);
+    // What was sent is in the history now, so the form starts over.
+    await waitFor(() => {
+      expect(
+        within(card).getByRole("radio", { name: /pg-boss/u }).getAttribute("aria-checked"),
+      ).toBe("false");
+    });
+  });
+
+  it("sends only the note of a single-option todo, not its option", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ type: "fyi", questions: titleQuestion(["Acknowledge"]) }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).getByRole("button", { name: "Send only" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    fireEvent.change(within(card).getByRole("textbox", { name: "Note" }), {
+      target: { value: "Which report?" },
+    });
+    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
+
+    await waitFor(() => {
+      expect(backend.noted).toEqual([
+        { id: 1, revision: 1, answers: [{ option: null, text: "Which report?" }] },
+      ]);
+    });
+  });
+
+  it("shows who said what in the history, and opens a note in its thread", async () => {
+    const now = Date.now();
+    const { slot } = renderPage([
+      makeTodo({
+        revision: 2,
+        seenRevision: 2,
+        history: [
+          historyEntry({ atMs: now - 30 * 60_000, text: "Benchmarks are in" }),
+          historyEntry({
+            atMs: now - 10 * 60_000,
+            by: "user",
+            kind: "note",
+            text: "pg-boss — go ahead",
+            revision: null,
+            messageSeq: 41,
+          }),
+          historyEntry({
+            atMs: now - 5 * 60_000,
+            kind: "reply",
+            text: "Migrating now; I will update this todo.",
+            revision: null,
+          }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    // The newest entry is summed up under the title.
+    expect(card.textContent).toContain(
+      "Agent replied 5m ago: Migrating now; I will update this todo.",
+    );
+    expect(within(card).queryByText("Waiting for the agent")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "History (3)" }));
+    const entries = within(within(card).getByRole("list", { name: "History" })).getAllByRole(
+      "listitem",
+    );
+    expect(entries.map((entry) => entry.textContent)).toEqual([
+      "Agent replied in chat · 5m agoMigrating now; I will update this todo.",
+      "You sent · 10m ago · Open in threadpg-boss — go ahead",
+      "Agent updated · 30m agoBenchmarks are in",
+    ]);
+    fireEvent.click(within(card).getByRole("button", { name: "Open in thread" }));
+    expect(slot.inspection.navigateCalls).toEqual([
+      { method: "toThread", threadId: "thr_a", options: { messageSeq: 41 } },
+    ]);
+  });
+
+  it("says a todo waits for the agent while the user's note is the last word", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        history: [
+          historyEntry({ by: "user", kind: "note", text: "Cost?", revision: null }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).getByText("Waiting for the agent")).toBeTruthy();
+    expect(card.textContent).toContain("You sent");
+  });
+
+  it("marks an open todo Updated when the agent replied in chat", async () => {
+    const { slot, backend } = renderPage([makeTodo({ replyUnseen: true })]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).getByText("Updated")).toBeTruthy();
+    await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 3000 });
+  });
+
+  it("offers to send a note again when it did not reach the thread", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        delivery: "failed",
+        deliveryError: "thread is busy",
+        history: [historyEntry({ by: "user", kind: "note", text: "Cost?", revision: null })],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    expect(card.textContent).toContain("Your note did not reach the thread: thread is busy");
+    expect(within(card).getByRole("button", { name: "Send again" })).toBeTruthy();
+  });
+});
+
+describe("deferring a todo", () => {
+  it("defers for a ready-made time and moves the todo to the Deferred list", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Defer" }));
+    const menu = within(card).getByRole("group", { name: "Defer until" });
+    expect(
+      within(menu)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["1 hour", "3 hours", "Tomorrow", "Next week", "Custom", "Cancel"]);
+    const before = Date.now();
+    fireEvent.click(within(menu).getByRole("button", { name: /^3 hours/u }));
+
+    await waitFor(() => expect(backend.deferred).toHaveLength(1));
+    const { untilMs } = backend.deferred[0]!;
+    expect(untilMs).toBeGreaterThanOrEqual(before + 3 * 3_600_000);
+    expect(untilMs).toBeLessThan(before + 3 * 3_600_000 + 5_000);
+    // It is no longer waiting on the user now.
+    await slot.findByText("Nothing is waiting on you.");
+    // The server tells every client when the queue changes.
+    await slot.behavior.emitRealtime("todos-changed", {});
+
+    const status = within(slot.getByRole("group", { name: "Status" }));
+    await waitFor(() => {
+      expect(countOn(status.getByRole("button", { name: "Deferred" }))).toBe("1");
+    });
+    fireEvent.click(status.getByRole("button", { name: "Deferred" }));
+    const deferred = await slot.findByRole("article");
+    expect(deferred.textContent).toContain("Deferred until");
+
+    fireEvent.click(within(deferred).getByRole("button", { name: "Bring back now" }));
+    await waitFor(() => {
+      expect(backend.deferred.at(-1)).toEqual({ id: 1, untilMs: null });
+    });
+    await slot.findByText("Nothing is deferred.");
+  });
+
+  it("defers until a date and time the user picks", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("button", { name: "Defer" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Custom" }));
+    const menu = within(within(card).getByRole("group", { name: "Defer until" }));
+    const input = menu.getByLabelText("Defer until date and time");
+    fireEvent.change(input, { target: { value: "2020-01-01T09:00" } });
+    // A time that has passed cannot be picked.
+    expect(menu.getByRole("button", { name: "Defer" })).toHaveProperty("disabled", true);
+    fireEvent.change(input, { target: { value: "2099-03-04T15:30" } });
+    fireEvent.click(menu.getByRole("button", { name: "Defer" }));
+
+    await waitFor(() => {
+      expect(backend.deferred).toEqual([
+        { id: 1, untilMs: new Date("2099-03-04T15:30").getTime() },
+      ]);
+    });
+  });
+
+  it("shows a deferred todo again once its time has passed", async () => {
+    const { slot } = renderPage([makeTodo({ deferredUntilMs: Date.now() - 60_000 })]);
+
+    const card = await slot.findByRole("article");
+    expect(within(card).queryByText("Deferred")).toBeNull();
+  });
+});
+
+describe("counts and grouping", () => {
+  const mixed = [
+    makeTodo({ id: 1, type: "decide", priority: "normal" }),
+    makeTodo({ id: 3, type: "ask", priority: "high", questions: titleQuestion([]) }),
+    urgentApprove,
+    makeTodo({ id: 4, status: "answered", answers: [{ option: 1, optionLabel: "pg-boss", text: null }] }),
+  ];
+
+  it("shows how many todos each list and each filter holds", async () => {
+    const { slot } = renderPage(mixed);
+    await slot.findByText("Approve the production deploy");
+
+    const status = within(slot.getByRole("group", { name: "Status" }));
+    expect(
+      ["Open", "Deferred", "Done", "All"].map((name) =>
+        countOn(status.getByRole("button", { name })),
+      ),
+    ).toEqual(["3", "0", "1", "4"]);
+    const types = within(slot.getByRole("group", { name: "Type" }));
+    expect(
+      ["Ask", "Decide", "Review", "Approve", "Do", "FYI"].map((name) =>
+        countOn(types.getByRole("button", { name })),
+      ),
+    ).toEqual(["1", "1", "0", "1", "0", "0"]);
+    const priorities = within(slot.getByRole("group", { name: "Priority" }));
+    expect(
+      ["Urgent", "High", "Normal"].map((name) =>
+        countOn(priorities.getByRole("button", { name })),
+      ),
+    ).toEqual(["1", "1", "1"]);
+  });
+
+  it("counts a filter by what the other filters leave", async () => {
+    const { slot } = renderPage(mixed);
+    await slot.findByText("Approve the production deploy");
+
+    fireEvent.click(
+      within(slot.getByRole("group", { name: "Priority" })).getByRole("button", {
+        name: "Urgent",
+      }),
+    );
+
+    const types = within(slot.getByRole("group", { name: "Type" }));
+    await waitFor(() => {
+      expect(countOn(types.getByRole("button", { name: "Approve" }))).toBe("1");
+      expect(countOn(types.getByRole("button", { name: "Ask" }))).toBe("0");
+    });
+    // A filter's own values keep showing what picking them would give.
+    const priorities = within(slot.getByRole("group", { name: "Priority" }));
+    expect(countOn(priorities.getByRole("button", { name: "High" }))).toBe("1");
+    expect(slot.getByRole("combobox", { name: "Project" }).textContent).toContain("Ops (1)");
+  });
+
+  it("groups by project, keeping each card's thread", async () => {
+    const { slot } = renderPage(mixed);
+    await slot.findByText("Approve the production deploy");
+
+    fireEvent.change(slot.getByRole("combobox", { name: "Group" }), {
+      target: { value: "project" },
+    });
+
+    const sections = await slot.findAllByRole("region");
+    expect(sections.map((section) => section.getAttribute("aria-label"))).toEqual([
+      "Ops",
+      "Platform",
+    ]);
+    expect(within(sections[1]!).getAllByRole("article")).toHaveLength(2);
+    expect(sections[0]!.querySelector("article header")?.textContent).toContain("Ops › Deploy");
+  });
+});
+
+describe("references in a todo", () => {
+  const settings = {
+    referenceLinks: "M=https://linear.app/acme/issue/{key}\nOPS=/plugins/tasks/tasks/task/{key}",
+  };
+
+  it("links issue keys, threads and files in the card's lines", async () => {
+    const { slot } = renderPage(
+      [
+        makeTodo({
+          title: "Settle the report for OPS-5",
+          recommendation: "Pay it: M-12 has the numbers.",
+          points: ["Evidence is in /Users/claude/work/report.md:12"],
+        }),
+      ],
+      settings,
+    );
+    const card = await slot.findByRole("article");
+
+    expect(
+      within(card)
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["OPS-5", "/plugins/tasks/tasks/task/OPS-5"],
+        ["M-12", "https://linear.app/acme/issue/M-12"],
+      ]),
+    );
+    expect(within(card).getByText("/Users/claude/work/report.md:12").closest("a")).not.toBeNull();
+  });
+
+  it("leaves keys as text when no rule covers them", async () => {
+    const { slot } = renderPage([makeTodo({ recommendation: "Pay it: M-12 has the numbers." })]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).queryByRole("link", { name: "M-12" })).toBeNull();
+  });
+
+  it("opens a file cited in the details in BB's preview", async () => {
+    const { slot } = renderPage(
+      [makeTodo({ details: "The evidence is in `/Users/claude/work/report.md:12`, see M-12." })],
+      settings,
+    );
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+
+    // BB's Markdown gets the body with its references written as links.
+    const body = within(card).getByTestId("bb-markdown");
+    const href = fileHref("/Users/claude/work/report.md", 12);
+    expect(body.textContent).toBe(
+      `The evidence is in [\`/Users/claude/work/report.md:12\`](${href}), see [M-12](https://linear.app/acme/issue/M-12).`,
+    );
+
+    // The test host shows Markdown as text, so stand in for the link BB
+    // renders from it; a click on it must open the file, not follow the link.
+    const link = document.createElement("a");
+    link.setAttribute("href", href);
+    link.textContent = "/Users/claude/work/report.md:12";
+    body.append(link);
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+
+    expect(click.defaultPrevented).toBe(true);
+    expect(slot.inspection.navigateCalls).toEqual([
+      {
+        method: "experimental_openFilePreview",
+        options: {
+          target: { kind: "host", hostId: "host_1", path: "/Users/claude/work/report.md" },
+          location: { kind: "line", line: 12, column: null },
+        },
+      },
+    ]);
+
+    // Any other link in the body is left to BB.
+    const other = document.createElement("a");
+    other.setAttribute("href", "https://linear.app/acme/issue/M-12");
+    body.append(other);
+    const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
+    other.dispatchEvent(plain);
+    expect(plain.defaultPrevented).toBe(false);
+    expect(slot.inspection.navigateCalls).toHaveLength(1);
   });
 });
 

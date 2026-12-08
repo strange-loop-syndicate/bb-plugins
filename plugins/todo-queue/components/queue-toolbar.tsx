@@ -12,12 +12,14 @@ import {
   SORT_KEYS,
   SORT_LABELS,
   STATUS_LABELS,
+  VIEW_STATUSES,
   countActiveFilters,
+  type FacetCounts,
   type QueueView,
+  type ViewStatus,
 } from "@/lib/queue";
 import {
   PRIORITY_INFO,
-  STATUS_SCOPES,
   TODO_PRIORITIES,
   TODO_TYPES,
   TYPE_INFO,
@@ -26,6 +28,18 @@ import {
 export interface FilterChoice {
   id: string;
   label: string;
+}
+
+/**
+ * A count next to a filter's name; dimmer than the name it belongs to. It is
+ * kept out of the control's accessible name, which stays the filter's name.
+ */
+function Count({ value }: { value: number }) {
+  return (
+    <span aria-hidden className="tabular-nums opacity-60" data-count>
+      {value}
+    </span>
+  );
 }
 
 const SELECT_CLASS =
@@ -92,6 +106,8 @@ export function QueueToolbar({
   compact,
   projects,
   threads,
+  statusCounts,
+  facets,
 }: {
   view: QueueView;
   onChange(patch: Partial<QueueView>): void;
@@ -99,6 +115,10 @@ export function QueueToolbar({
   compact: boolean;
   projects: FilterChoice[];
   threads: FilterChoice[];
+  /** Todos in each list, before any filter; null until they are known. */
+  statusCounts: Record<ViewStatus, number> | null;
+  /** What each filter value would show; null until the list has loaded. */
+  facets: FacetCounts | null;
 }) {
   const activeFilters = countActiveFilters(view);
   const [filtersOpen, setFiltersOpen] = useState(!compact || activeFilters > 0);
@@ -112,20 +132,21 @@ export function QueueToolbar({
           aria-label="Status"
           className="inline-flex overflow-hidden rounded-md border border-input"
         >
-          {STATUS_SCOPES.map((status) => (
+          {VIEW_STATUSES.map((status) => (
             <button
               key={status}
               type="button"
               aria-pressed={view.status === status}
               onClick={() => onChange({ status })}
               className={cn(
-                "h-8 cursor-pointer px-3 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                "inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                 view.status === status
                   ? "bg-state-active font-medium text-foreground"
                   : "text-muted-foreground hover:bg-state-hover hover:text-foreground",
               )}
             >
               {STATUS_LABELS[status]}
+              {statusCounts === null ? null : <Count value={statusCounts[status]} />}
             </button>
           ))}
         </div>
@@ -212,6 +233,7 @@ export function QueueToolbar({
                   aria-hidden
                 />
                 {TYPE_INFO[type].label}
+                {facets === null ? null : <Count value={facets.types[type]} />}
               </Toggle>
             ))}
           </div>
@@ -225,6 +247,9 @@ export function QueueToolbar({
                 }
               >
                 {PRIORITY_INFO[priority].label}
+                {facets === null ? null : (
+                  <Count value={facets.priorities[priority]} />
+                )}
               </Toggle>
             ))}
           </div>
@@ -238,6 +263,7 @@ export function QueueToolbar({
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>
                   {project.label}
+                  {facets === null ? "" : ` (${facets.projects.get(project.id) ?? 0})`}
                 </option>
               ))}
             </Select>
@@ -252,6 +278,7 @@ export function QueueToolbar({
               {threads.map((thread) => (
                 <option key={thread.id} value={thread.id}>
                   {thread.label}
+                  {facets === null ? "" : ` (${facets.threads.get(thread.id) ?? 0})`}
                 </option>
               ))}
             </Select>
