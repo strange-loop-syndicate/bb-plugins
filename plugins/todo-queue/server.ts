@@ -27,6 +27,10 @@ import { RequestStore, formatTodoRequest } from "./server/requests";
 import { MIGRATIONS, TodoStore } from "./server/store";
 import { TODO_REQUEST_PROVIDER } from "./shared/request";
 import { uiSettingDescriptors } from "./shared/ui-settings";
+import { readKeymap, storeKeymap, type StoredKeymap } from "./shared/keymap";
+
+/** Where the user's keys for the list shortcuts are kept. */
+const KEYMAP_KEY = "keymap";
 import {
   BREVITY_LEVELS,
   BREVITY_PRESETS,
@@ -35,6 +39,7 @@ import {
   MAX_QUESTIONS,
   STATUS_SCOPES,
   TODOS_CHANGED,
+  KEYMAP_CHANGED,
   singleLine,
   todoDraftSchema,
   todoPatchSchema,
@@ -60,7 +65,7 @@ const agentInstructions = (allowReopen: boolean) => [
   "- Keep it short. Every field has a hard length limit, and an over-long todo is rejected with the exact overages. Use `details` only when the user needs a diagram, table, UI card or references to answer.",
   "- Make every reference checkable, in `details`: an issue, PR, doc or dashboard as a Markdown link; a file as its absolute path (it becomes a link; cite a file, not a folder); another thread by its id.",
   "- `[Todo #N note]` means the user sent a pick or a note and kept the todo open: act on it, then put the outcome into the same todo with user_todo_update.",
-  "- When you reply in chat to a `[Todo #N answered]` or `[Todo #N note]` message, end that reply with the line `[Reply to todo #N]`, alone on its line (for several todos: `[Reply to todo #3, #5]`). The reply is then saved to that todo's history. Use the line only on a reply to something the user sent from a todo.",
+  "- When you reply in chat to a `[Todo #N answered]` or `[Todo #N note]` message, end that reply with the line `::todo-reply{id=\"N\"}`, alone on its line after a blank line (for several todos: `::todo-reply{id=\"3,5\"}`). The reply is then saved to that todo's history, and the line shows the user a link to the todo. Use the line only on a reply to something the user sent from a todo.",
   "- Never ask for a password, key or token in a todo: an answer is stored and sent to the thread as plain text. Request secrets with the secrets plugin.",
   "- After filing a todo, carry on with any work that does not depend on the answer.",
 ].join("\n");
@@ -497,6 +502,16 @@ export default async function plugin(bb: BbPluginApi) {
     requestSave: async (input) => {
       const saved = await requests.save(input, Date.now());
       return { id: saved.id };
+    },
+    keymap: async () => ({
+      keymap: storeKeymap(readKeymap(await bb.storage.kv.get<StoredKeymap>(KEYMAP_KEY))),
+    }),
+    setKeymap: async ({ keymap }) => {
+      // Stored as read back, so a clash or an unknown key never reaches the app.
+      const stored = storeKeymap(readKeymap(keymap));
+      await bb.storage.kv.set(KEYMAP_KEY, stored);
+      bb.realtime.publish(KEYMAP_CHANGED, {});
+      return { keymap: stored };
     },
   });
 

@@ -135,7 +135,7 @@ export function summarizeNote(
  * instructions said so.
  */
 export function replyMarkerAsk(todo: Pick<Todo, "id">): string {
-  return `End your reply in chat with the line ${replyMarker(todo.id)} so that it is saved to this todo.`;
+  return `End your reply in chat with the line ${replyMarker(todo.id)}, alone on its line after a blank line, so that it is saved to this todo.`;
 }
 
 export const NOTE_FOLLOW_UP =

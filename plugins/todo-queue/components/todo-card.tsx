@@ -16,7 +16,9 @@ import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { loadDraft, saveDraft } from "@/lib/draft-store";
 import { useUiPrefs } from "@/hooks/use-ui-prefs";
+import { useKeymapValue } from "@/hooks/use-keymap";
 import { isActivatedByEnter, ownsKeys } from "@/lib/keys";
+import { actionOf, pressed } from "../shared/keymap";
 import {
   deferChoices,
   formatWhen,
@@ -504,6 +506,7 @@ function AnswerForm({
   // the plugin, or a look at another thread, must not lose it.
   const pluginId = experimental_usePluginId();
   const { keepDrafts, hotkeys } = useUiPrefs();
+  const keymap = useKeymapValue();
   const [drafts, setDrafts] = useState<AnswerDraft[]>(() => {
     const kept = keepDrafts ? loadDraft(pluginId, todo.id, Date.now()) : null;
     return questions.map((question, index) => {
@@ -678,29 +681,31 @@ function AnswerForm({
     edit(active, { option: next });
   };
   keys.current = (event) => {
-    if (event.altKey) {
-      if (event.shiftKey || event.code !== "KeyA") return false;
-      openNote(active);
-      return true;
+    switch (actionOf(keymap, event)) {
+      case "note":
+        openNote(active);
+        return true;
+      case "send":
+      case "sendOnly":
+        sendByKey(pressed(keymap, "sendOnly", event), event.repeat);
+        return true;
+      case "optionNext":
+      case "optionPrev":
+        stepOption(pressed(keymap, "optionNext", event) ? 1 : -1);
+        return true;
+      case "questionNext":
+      case "questionPrev": {
+        if (!several) return false;
+        const step = pressed(keymap, "questionNext", event) ? 1 : -1;
+        setActiveIndex(Math.min(Math.max(active + step, 0), questions.length - 1));
+        return true;
+      }
+      default:
+        return false;
     }
-    if (event.key === "Enter") {
-      sendByKey(event.shiftKey, event.repeat);
-      return true;
-    }
-    if (!event.shiftKey) return false;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      stepOption(event.key === "ArrowDown" ? 1 : -1);
-      return true;
-    }
-    if (several && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
-      const step = event.key === "ArrowRight" ? 1 : -1;
-      setActiveIndex(Math.min(Math.max(active + step, 0), questions.length - 1));
-      return true;
-    }
-    return false;
   };
-  // In a text field Enter and Shift+Enter send as they do on the card, so
-  // Alt+Enter is the line break. Escape goes back to the card.
+  // In a text field the send keys send as they do on the card, and the line
+  // break key starts a new line. Escape goes back to the card.
   const onFieldKey = (index: number) => (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
@@ -709,12 +714,15 @@ function AnswerForm({
       return;
     }
     // Without the shortcuts Enter in a note is an ordinary line break.
-    if (event.key !== "Enter" || !hotkeys) return;
-    event.preventDefault();
-    if (!event.altKey) {
-      sendByKey(event.shiftKey, event.repeat);
+    if (!hotkeys) return;
+    const action = actionOf(keymap, event);
+    if (action === "send" || action === "sendOnly") {
+      event.preventDefault();
+      sendByKey(action === "sendOnly", event.repeat);
       return;
     }
+    if (action !== "lineBreak") return;
+    event.preventDefault();
     const field = event.currentTarget;
     const start = field.selectionStart;
     const next = `${field.value.slice(0, start)}\n${field.value.slice(field.selectionEnd)}`;
@@ -1264,6 +1272,7 @@ export function TodoCard({
   const formKeys = useRef<FormKeyHandler | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const prefs = useUiPrefs();
+  const keymap = useKeymapValue();
   const focusCard = () => article.current?.focus({ preventScroll: true });
   // Hotkeys on the card itself. Up and Down are left to the list, and a key
   // pressed in a field or widget stays with that field.
@@ -1272,11 +1281,11 @@ export function TodoCard({
     if (!prefs.hotkeys || card === null) return;
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.metaKey || event.ctrlKey || ownsKeys(event.target, card)) return;
-    const arrowAcross = event.key === "ArrowRight" || event.key === "ArrowLeft";
-    if (arrowAcross && !event.shiftKey && !event.altKey) {
+    const details = actionOf(keymap, event);
+    if (details === "detailsOpen" || details === "detailsClose") {
       if (todo.details === null) return;
       event.preventDefault();
-      setDetailsOpen(event.key === "ArrowRight");
+      setDetailsOpen(details === "detailsOpen");
       return;
     }
     // Enter on a button or link presses it, as everywhere else.

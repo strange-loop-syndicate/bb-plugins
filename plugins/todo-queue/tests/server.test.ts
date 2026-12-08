@@ -27,7 +27,7 @@ const decide = {
 
 // The last line of an answer or a note the thread receives.
 const MARKER_ASK =
-  "End your reply in chat with the line [Reply to todo #1] so that it is saved to this todo.";
+  'End your reply in chat with the line ::todo-reply{id="1"}, alone on its line after a blank line, so that it is saved to this todo.';
 
 interface SendCall {
   threadId: string;
@@ -129,7 +129,7 @@ describe("agent tools", () => {
     expect(instructions).toContain("go in one todo as `questions` (up to 4)");
     expect(instructions).toContain("call user_todo_update on the existing todo");
     expect(instructions).toContain("open it again with user_todo_reopen");
-    expect(instructions).toContain("end that reply with the line `[Reply to todo #N]`");
+    expect(instructions).toContain('end that reply with the line `::todo-reply{id="N"}`');
     expect(instructions.length).toBeLessThanOrEqual(4096);
   });
 
@@ -830,7 +830,7 @@ describe("the agent's chat reply", () => {
     const { tool, rpc, harness, only } = await setup();
     await tool("user_todo_add", decide);
     await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
-    const turn = idle("thr_a", "Wired in.\n[Reply to todo #1]");
+    const turn = idle("thr_a", 'Wired in.\n\n::todo-reply{id="1"}');
 
     await harness.behavior.emitThreadEvent("thread.idle", turn);
     await harness.behavior.emitThreadEvent("thread.idle", turn);
@@ -848,9 +848,9 @@ describe("the agent's chat reply", () => {
     await rpc("dismiss", { id: 3, note: null });
 
     const lastLines = sent.map((call) => call.input[0]?.text.split("\n").at(-1));
-    expect(lastLines[0]).toContain("[Reply to todo #1]");
-    expect(lastLines[1]).toContain("[Reply to todo #2]");
-    expect(sent[2]?.input[0]?.text).not.toContain("Reply to todo");
+    expect(lastLines[0]).toContain('::todo-reply{id="1"}');
+    expect(lastLines[1]).toContain('::todo-reply{id="2"}');
+    expect(sent[2]?.input[0]?.text).not.toContain("todo-reply");
   });
 
   it("leaves other threads and a dismissed todo alone", async () => {
@@ -1789,5 +1789,30 @@ describe("a todo the user asks for from a chat message", () => {
     expect(await store.collectGarbage(REQUEST_MAX_AGE_MS + 1)).toBe(2);
     expect([...data.keys()].sort()).toEqual(["deferrals-checked-ms", "todo-request:new"]);
     expect((await store.read("new"))?.quote).toBe(request.quote);
+  });
+});
+
+describe("keys of the list shortcuts", () => {
+  it("keeps the user's keys, drops a clash, and tells the app", async () => {
+    const { rpc, harness } = await setup();
+    const initial = await rpc<{ keymap: Record<string, string> }>("keymap");
+    expect(initial.keymap).toMatchObject({ todoNext: "ArrowDown", note: "Alt+A" });
+
+    const saved = await rpc<{ keymap: Record<string, string> }>("setKeymap", {
+      keymap: { todoNext: "J", todoPrev: "J", send: "S", note: "" },
+    });
+    // todoPrev clashes with J and keeps Up; a plain S cannot send.
+    expect(saved.keymap).toMatchObject({
+      todoNext: "J",
+      todoPrev: "ArrowUp",
+      send: "Enter",
+      note: "",
+    });
+    expect((await rpc<{ keymap: Record<string, string> }>("keymap")).keymap).toEqual(
+      saved.keymap,
+    );
+    expect(harness.inspection.realtimeSignals.map((signal) => signal.channel)).toContain(
+      "keymap-changed",
+    );
   });
 });

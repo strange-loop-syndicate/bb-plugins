@@ -8,16 +8,22 @@ import {
   experimental_MESSAGE_ACTION_GROUPS as MESSAGE_ACTION_GROUPS,
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS as SEGMENT_GROUPS,
   experimental_useAppPanel,
+  experimental_useFixedTabTarget,
   experimental_useTabVisible,
+  useBbNavigate,
 } from "@get-bb/plugin-sdk/app";
 import type {
   ExperimentalBadge,
+  JsonValue,
+  PluginMessageDirectiveProps,
+  PluginNavPanelProps,
   ExperimentalThreadContextSegmentInput,
   ExperimentalThreadContextSegmentProps,
   ExperimentalThreadRowMetadataProps,
   ExperimentalThreadTabProps,
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
+import { KeyboardSettings } from "@/components/keyboard-settings";
 import { QueueView } from "@/components/queue-view";
 import { TodoRequestOverlay } from "@/components/todo-request-card";
 import { useQueueSummary } from "@/hooks/use-todos";
@@ -25,14 +31,43 @@ import { useUiPrefs } from "@/hooks/use-ui-prefs";
 import { requestStore } from "@/lib/request-store";
 import { cn } from "@/lib/utils";
 import type { QueueSummaryDto } from "./server/contract";
+import { REPLY_DIRECTIVE, parseReplyIds } from "./shared/model";
 import { MAX_REQUEST_QUOTE } from "./shared/request";
 import type { UiPrefs } from "./shared/ui-settings";
+
+/** Where a link to one todo points the thread's Todos tab. */
+interface TodoTarget {
+  [key: string]: JsonValue;
+  todoId: number;
+}
+
+function isTodoTarget(value: JsonValue): value is TodoTarget {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const id = (value as { todoId?: unknown }).todoId;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+}
 
 const THREAD_TAB = {
   id: "todos",
   context: { kind: "thread" },
   availability: "fixed",
+  experimental_target: { validate: isTodoTarget },
 } as const;
+
+/** The Todos page's path, and the part after it that names one todo. */
+const PAGE_PATH = "todos";
+
+function todoIdOf(subPath: string): number | null {
+  let segment: string;
+  try {
+    segment = decodeURIComponent(subPath.split("/")[0] ?? "");
+  } catch {
+    return null;
+  }
+  if (!/^\d+$/u.test(segment)) return null;
+  const id = Number(segment);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -44,12 +79,17 @@ function describeOpen(counts: { open: number; urgent: number }): string {
   return `${plural(counts.open, "open todo")}${urgent}`;
 }
 
-/** The page listing every thread's todos. */
-function TodosPage() {
+/** The page listing every thread's todos; `/todos/41` shows todo 41 alone. */
+function TodosPage({ subPath }: PluginNavPanelProps) {
+  const navigate = useBbNavigate();
   return (
     <div className="h-full min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto box-border w-full max-w-3xl px-4 pb-6 pt-3 md:px-5 md:pt-4">
-        <QueueView visible />
+        <QueueView
+          visible
+          focusId={todoIdOf(subPath)}
+          onShowAll={() => navigate.toPluginPanel(PAGE_PATH)}
+        />
       </div>
     </div>
   );
@@ -70,13 +110,21 @@ function useTodosBadge(): ExperimentalBadge | null {
 function ThreadTodosTab({ threadId }: ExperimentalThreadTabProps) {
   // BB keeps a closed panel's tab mounted; read only while it is showing.
   const visible = experimental_useTabVisible();
+  // Set by a link to one todo; cleared to go back to the list.
+  const target = experimental_useFixedTabTarget<TodoTarget>(THREAD_TAB);
   return (
     // The space under the list is inside the scrolled content, not padding of
     // the scroll box: the hotkey legend sticks to the box's content edge and
     // would otherwise float above a strip of scrolling cards.
     <div className="h-full min-h-0 overflow-y-auto px-3 pt-3">
       <div className="pb-3">
-        <QueueView threadId={threadId} visible={visible} />
+        <QueueView
+          threadId={threadId}
+          visible={visible}
+          focusId={target?.target.todoId ?? null}
+          focusKey={target?.sequence ?? 0}
+          onShowAll={() => target?.clear()}
+        />
       </div>
     </div>
   );
@@ -141,12 +189,54 @@ function ThreadRowTodos({
   );
 }
 
+/**
+ * The line an agent ends a reply to a todo with, `::todo-reply{id="41"}`,
+ * shown as a link that opens the todo in the thread's Todos tab, or on the
+ * Todos page where the tab cannot open.
+ */
+function ReplyLink({ attributes, source }: PluginMessageDirectiveProps) {
+  const panel = experimental_useAppPanel();
+  const navigate = useBbNavigate();
+  const { replyLinks } = useUiPrefs();
+  const ids = parseReplyIds(attributes.id ?? attributes.ids ?? "");
+  if (ids.length === 0) {
+    return <span className="text-xs text-muted-foreground">{source}</span>;
+  }
+  const open = (todoId: number) => {
+    if (panel.openTab({ tab: THREAD_TAB, target: { todoId } })) return;
+    navigate.toPluginPanel(PAGE_PATH, { subPath: String(todoId) });
+  };
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+      <Icon name="ListTodo" className="size-3.5" aria-hidden />
+      {ids.length === 1 ? "Reply to todo" : "Reply to todos"}
+      {ids.map((id, index) => (
+        <span key={id}>
+          {replyLinks ? (
+            <button
+              type="button"
+              onClick={() => open(id)}
+              title={`Open todo #${id}`}
+              className="cursor-pointer rounded underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              #{id}
+            </button>
+          ) : (
+            `#${id}`
+          )}
+          {index < ids.length - 1 ? "," : null}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export default definePluginApp((app) => {
   app.slots.navPanel({
     id: "todos",
     title: "Todos",
     icon: "ListTodo",
-    path: "todos",
+    path: PAGE_PATH,
     component: TodosPage,
     experimental_useBadge: useTodosBadge,
   });
@@ -158,6 +248,13 @@ export default definePluginApp((app) => {
     layout: "flush",
     component: ThreadTodosTab,
     useVisible: useThreadHasTodos,
+  });
+  app.slots.messageDirective({ id: REPLY_DIRECTIVE, component: ReplyLink });
+  app.slots.settingsSection({
+    id: "keys",
+    title: "Keyboard shortcuts",
+    description: "The keys of the todo lists, on the Todos page and in a thread's tab.",
+    component: KeyboardSettings,
   });
   app.slots.experimental_threadContextSegment({
     id: "todos",

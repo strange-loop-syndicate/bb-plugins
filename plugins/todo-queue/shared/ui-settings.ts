@@ -30,6 +30,11 @@ export const UI_SWITCHES = {
     label: "Where todos show · Count on thread rows",
     description: "The open count next to a thread in the sidebar and thread lists.",
   },
+  replyLinks: {
+    label: "Where todos show · Links on agents' reply lines",
+    description:
+      "An agent ends its reply to a todo with a line naming the todo. On: the todo's number opens it in the thread's Todos tab. Off: the line is plain text.",
+  },
   todoFromMessage: {
     label: "Chat menus · Create a todo from a message",
     description: "The Create a todo row in a chat message's menu.",
@@ -55,7 +60,7 @@ export const UI_SWITCHES = {
   hotkeys: {
     label: "Keyboard · Shortcuts",
     description:
-      "Arrow keys, Enter and Alt+A in the todo lists. Off: keys keep their usual job, and Enter in a note field starts a new line.",
+      "The keys of the todo lists; change them under Keyboard shortcuts below. Off: keys keep their usual job, and Enter in a note field starts a new line.",
   },
   hotkeyLegend: {
     label: "Keyboard · List the shortcuts under the list",

@@ -148,7 +148,7 @@ Carry on with work that does not depend on the answer. The answer arrives as:
 [Todo #12 answered] decide: "Pick the queue backend"
 Choice: option 2, "BullMQ" (not your recommendation; you recommended option 1, "pg-boss")
 Note: We already pay for Redis.
-End your reply in chat with the line [Reply to todo #12] so that it is saved to this todo.
+End your reply in chat with the line ::todo-reply{id="12"}, alone on its line after a blank line, so that it is saved to this todo.
 ```
 
 With several questions, each one is answered in turn:
@@ -168,21 +168,23 @@ stop waiting and do not ask again unless something changed.
 ### Name the todo in your chat reply
 
 End your chat reply to an answer or a note with the marker line the message
-asks for, alone on its own line:
+asks for, alone on its own line after a blank line:
 
 ```
 The queue runs on BullMQ now, on the shared Redis.
 
-[Reply to todo #12]
+::todo-reply{id="12"}
 ```
 
 - **Why:** the plugin saves that reply to the todo's history, and the marker
   says which todo it is for. Several answers can wait behind one running turn;
   without the marker a reply can land on the wrong todo.
-- **Several todos in one reply:** `[Reply to todo #12, #14]`.
+- **Several todos in one reply:** `::todo-reply{id="12,14"}`.
 - **Only on a reply** to something the user sent from a todo. Not on progress
   reports, and not when you file or update a todo.
-- The user sees the line in chat. The todo's history leaves it out.
+- The user sees the line in chat as a link that opens the todo. The todo's
+  history leaves it out.
+- The older form `[Reply to todo #12]` still counts, but shows as plain text.
 
 ### A note that keeps the todo open
 
