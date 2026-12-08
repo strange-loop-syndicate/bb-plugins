@@ -1,6 +1,14 @@
 // A filterable, sortable list of todos. The Todos page renders it for every
 // thread; a thread's Todos tab renders it for that one thread.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   experimental_usePluginId,
   experimental_useSidebarThreads,
@@ -25,6 +33,7 @@ import {
   type QueueView as View,
   type ViewStatus,
 } from "@/lib/queue";
+import { HOTKEY_LEGEND, ownsKeys } from "@/lib/keys";
 import { parseLinkRules } from "@/lib/references";
 import { isUnseen, type Todo } from "../shared/model";
 import { QueueToolbar, type FilterChoice } from "./queue-toolbar";
@@ -33,6 +42,18 @@ import { TodoCard, type Freshness, type TodoCardActions } from "./todo-card";
 
 /** How long a todo is on screen before it counts as seen. */
 const SEEN_AFTER_MS = 1500;
+
+/**
+ * How long Enter is ignored on a todo that became the selected one because
+ * the todo before it was just sent: long enough to swallow a double press.
+ */
+const HOLD_ENTER_MS = 600;
+
+const CARD = "article[data-todo-id]";
+
+function idOf(card: Element): number {
+  return Number(card.getAttribute("data-todo-id"));
+}
 
 function loadView(storageKey: string): View {
   try {
@@ -310,6 +331,105 @@ export function QueueView({
     [rpc, refetch, navigate],
   );
 
+  // The todo the hotkeys act on. Up and Down move it through the cards on
+  // screen; the card itself handles the other keys.
+  const root = useRef<HTMLDivElement>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [held, setHeld] = useState({ id: 0, untilMs: 0 });
+  const selection = useRef({ id: selectedId, index: -1 });
+  selection.current.id = selectedId;
+  const cardOf = (id: number | null) =>
+    id === null
+      ? null
+      : (root.current?.querySelector<HTMLElement>(`${CARD}[data-todo-id="${id}"]`) ??
+        null);
+  const moveSelection = useCallback((step: 1 | -1): boolean => {
+    const cards = Array.from(root.current?.querySelectorAll<HTMLElement>(CARD) ?? []);
+    if (cards.length === 0) return false;
+    const at = cards.findIndex((card) => idOf(card) === selection.current.id);
+    const next =
+      at === -1
+        ? step === 1
+          ? 0
+          : cards.length - 1
+        : Math.min(Math.max(at + step, 0), cards.length - 1);
+    const card = cards[next];
+    if (card === undefined) return false;
+    setSelectedId(idOf(card));
+    card.focus({ preventScroll: true });
+    // Not there in every environment this renders in.
+    card.scrollIntoView?.({ block: "nearest" });
+    return true;
+  }, []);
+  // When the selected todo leaves the list (sent, deferred, filtered out),
+  // the one that took its place is next.
+  useEffect(() => {
+    const ids = onScreenKey === "" ? [] : onScreenKey.split(",").map(Number);
+    if (selectedId === null) return;
+    const at = ids.indexOf(selectedId);
+    if (at !== -1) {
+      selection.current.index = at;
+      return;
+    }
+    const nextId = ids[Math.min(Math.max(selection.current.index, 0), ids.length - 1)];
+    if (nextId === undefined) {
+      setSelectedId(null);
+      return;
+    }
+    setSelectedId(nextId);
+    setHeld({ id: nextId, untilMs: Date.now() + HOLD_ENTER_MS });
+    // Focus went with the card that left; elsewhere it is not ours to move.
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body) {
+      cardOf(nextId)?.focus({ preventScroll: true });
+    }
+  }, [onScreenKey, selectedId]);
+  const onListKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const list = root.current;
+    if (list === null || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (ownsKeys(event.target, list)) return;
+    if (moveSelection(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault();
+  };
+  // On the page the hotkeys also work while nothing holds focus. A thread's
+  // tab sits beside the chat, so there a key counts only inside the list.
+  useEffect(() => {
+    if (compact || !visible) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.target !== document.body || event.metaKey || event.ctrlKey) return;
+      const arrowAlong = event.key === "ArrowDown" || event.key === "ArrowUp";
+      if (arrowAlong && !event.shiftKey && !event.altKey) {
+        if (moveSelection(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault();
+        return;
+      }
+      const isHotkey =
+        arrowAlong ||
+        event.key === "ArrowRight" ||
+        event.key === "ArrowLeft" ||
+        (event.key === "Enter" && !event.repeat) ||
+        (event.altKey && event.code === "KeyA");
+      const card = cardOf(selection.current.id);
+      if (!isHotkey || card === null) return;
+      // Hand the key to the selected card, as if it had been pressed there.
+      card.focus({ preventScroll: true });
+      const handled = !card.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: event.key,
+          code: event.code,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      if (handled) event.preventDefault();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [compact, visible, moveSelection]);
+
   const filtersActive = countActiveFilters(effectiveView) > 0;
   let body: ReactNode;
   if (todos === null) {
@@ -416,6 +536,9 @@ export function QueueView({
                       nowMs={nowMs}
                       actions={actions}
                       links={links}
+                      selected={selectedId === todo.id}
+                      onSelect={() => setSelectedId(todo.id)}
+                      holdEnterUntilMs={held.id === todo.id ? held.untilMs : 0}
                     />
                   ))}
             </section>
@@ -426,7 +549,7 @@ export function QueueView({
   }
 
   return (
-    <div className="space-y-3">
+    <div ref={root} className="space-y-3" onKeyDown={onListKey}>
       <QueueToolbar
         view={effectiveView}
         onChange={changeView}
@@ -446,6 +569,18 @@ export function QueueView({
           Showing the first 500 todos. Narrow the status to see the rest.
         </p>
       ) : null}
+      {selectedId === null ? null : (
+        <p
+          aria-label="Keyboard shortcuts"
+          className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground"
+        >
+          {HOTKEY_LEGEND.map(([keys, does]) => (
+            <span key={keys}>
+              <kbd className="font-sans font-medium text-foreground">{keys}</kbd> {does}
+            </span>
+          ))}
+        </p>
+      )}
       {body}
     </div>
   );

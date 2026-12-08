@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ReactElement } from "react";
-import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { resetQueueSummaryForTests } from "../hooks/use-todos";
 import { fileHref } from "../lib/references";
@@ -45,6 +45,8 @@ interface Backend {
   deferred: { id: number; untilMs: number | null }[];
   listInputs: { threadId?: string; status: string }[];
   seen: number[][];
+  /** Set to have an answered todo leave the open list, as on the server. */
+  closeAnswered: boolean;
 }
 
 function renderWith(
@@ -64,6 +66,7 @@ function renderWith(
     deferred: [],
     listInputs: [],
     seen: [],
+    closeAnswered: false,
   };
   const slot = renderSlot(registration, props as never, {
     pluginId: "todo-queue",
@@ -87,6 +90,11 @@ function renderWith(
       summary: (): QueueSummaryDto => summarise(backend.todos),
       answer: (input: { id: number }) => {
         backend.answered.push(input);
+        if (backend.closeAnswered) {
+          backend.todos = backend.todos.map((todo) =>
+            todo.id === input.id ? { ...todo, status: "answered" } : todo,
+          );
+        }
         return { ...makeTodo({ id: input.id }), status: "answered", delivery: "sent" };
       },
       note: (input: { id: number }) => {
@@ -1096,6 +1104,312 @@ describe("references in a todo", () => {
     other.dispatchEvent(plain);
     expect(plain.defaultPrevented).toBe(false);
     expect(slot.inspection.navigateCalls).toHaveLength(1);
+  });
+});
+
+describe("hotkeys", () => {
+  interface Modifiers {
+    shiftKey?: boolean;
+    altKey?: boolean;
+    code?: string;
+  }
+  const press = (target: Element, key: string, modifiers: Modifiers = {}) =>
+    fireEvent.keyDown(target, { key, ...modifiers });
+  const focus = (element: HTMLElement) => act(() => element.focus());
+  const focused = () => document.activeElement as HTMLElement;
+  const selectedTitle = (container: HTMLElement) =>
+    container.querySelector("article[aria-current='true'] h3")?.textContent ?? null;
+  const picks = (card: HTMLElement) =>
+    within(card)
+      .getAllByRole("radio")
+      .map((option) => option.getAttribute("aria-checked") === "true");
+  const notice = (id: number, title: string) =>
+    makeTodo({
+      id,
+      title,
+      type: "fyi",
+      questions: titleQuestion(["Acknowledge"]),
+      createdAtMs: id * 1_000,
+    });
+
+  it("moves through the todos with Up and Down, and shows the keys", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+    expect(selectedTitle(slot.container)).toBeNull();
+    expect(slot.queryByLabelText("Keyboard shortcuts")).toBeNull();
+
+    // Nothing holds focus yet: on the page the keys work all the same.
+    press(document.body, "ArrowDown");
+    expect(selectedTitle(slot.container)).toBe("Approve the production deploy");
+    expect(focused().getAttribute("data-todo-id")).toBe("2");
+    press(focused(), "ArrowDown");
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+    expect(focused().getAttribute("data-todo-id")).toBe("1");
+    // The last todo is the end of the list.
+    press(focused(), "ArrowDown");
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+    press(focused(), "ArrowUp");
+    expect(selectedTitle(slot.container)).toBe("Approve the production deploy");
+    expect(slot.getByLabelText("Keyboard shortcuts").textContent).toContain(
+      "Shift+Enter send only",
+    );
+  });
+
+  it("switches the option with Shift and the arrows, from the recommended one", async () => {
+    const { slot } = renderPage([
+      makeTodo({ questions: titleQuestion(["Postgres", "Redis", "SQS"], 2) }),
+    ]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([false, true, false]);
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([false, false, true]);
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([true, false, false]);
+    press(card, "ArrowUp", { shiftKey: true });
+    expect(picks(card)).toEqual([false, false, true]);
+  });
+
+  it("sends and dismisses with Enter, and says what is missing", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    press(card, "Enter");
+    expect(within(card).getByRole("status").textContent).toBe(
+      "Pick an option or type an answer first.",
+    );
+    expect(backend.answered).toEqual([]);
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(within(card).queryByRole("status")).toBeNull();
+    press(card, "Enter");
+
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: 1, text: null }] },
+      ]);
+    });
+    expect(backend.noted).toEqual([]);
+  });
+
+  it("sends without closing with Shift+Enter", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    press(card, "Enter", { shiftKey: true });
+    expect(within(card).getByRole("status").textContent).toBe(
+      "Pick an option or type a note to send.",
+    );
+    press(card, "ArrowUp", { shiftKey: true });
+    press(card, "Enter", { shiftKey: true });
+
+    await waitFor(() => {
+      expect(backend.noted).toEqual([
+        { id: 1, revision: 1, answers: [{ option: 1, text: null }] },
+      ]);
+    });
+    expect(backend.answered).toEqual([]);
+  });
+
+  it("opens the details with Right and closes them with Left", async () => {
+    const { slot } = renderPage([makeTodo({ details: "Benchmark table goes here" })]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    press(card, "ArrowRight");
+    expect(card.textContent).toContain("Benchmark table goes here");
+    expect(
+      within(card).getByRole("button", { name: "Details" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    press(card, "ArrowLeft");
+    expect(card.textContent).not.toContain("Benchmark table goes here");
+  });
+
+  it("adds a note with Alt+A and sends from the note field", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    focus(card);
+
+    // On a Mac the Option key turns the letter into another character.
+    press(card, "å", { altKey: true, code: "KeyA" });
+    const note = within(card).getByRole<HTMLTextAreaElement>("textbox", { name: "Note" });
+    await waitFor(() => expect(focused()).toBe(note));
+    fireEvent.change(note, { target: { value: "Use SQS" } });
+
+    // Alt+Enter breaks the line and sends nothing.
+    note.setSelectionRange(3, 3);
+    press(note, "Enter", { altKey: true });
+    expect(note.value).toBe("Use\n SQS");
+    expect(note.selectionStart).toBe(4);
+    expect(backend.answered).toEqual([]);
+
+    // Escape goes back to the card, where the other keys work.
+    press(note, "Escape");
+    expect(focused()).toBe(card);
+
+    focus(note);
+    press(note, "Enter");
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: null, text: "Use\n SQS" }] },
+      ]);
+    });
+  });
+
+  it("moves between questions with Shift+Left and Right", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({
+        title: "Pricing page launch",
+        questions: [
+          {
+            ask: "Which plan goes live first?",
+            options: [
+              { label: "Pro", detail: null },
+              { label: "Basic", detail: null },
+            ],
+            recommended: 1,
+          },
+          { ask: "Who announces it?", options: [], recommended: null },
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    const first = within(card).getByRole("group", { name: /^Question 1/u });
+    const second = within(card).getByRole("group", { name: /^Question 2/u });
+    focus(card);
+    expect(first.getAttribute("aria-current")).toBe("true");
+
+    press(card, "ArrowRight", { shiftKey: true });
+    expect(second.getAttribute("aria-current")).toBe("true");
+    expect(first.getAttribute("aria-current")).toBeNull();
+    // The note key goes to the selected question.
+    press(card, "a", { altKey: true, code: "KeyA" });
+    const answer = within(second).getByRole("textbox", {
+      name: "Your answer for question 2",
+    });
+    await waitFor(() => expect(focused()).toBe(answer));
+    fireEvent.change(answer, { target: { value: "Marketing" } });
+
+    // Enter cannot send yet: it points at the question still to answer.
+    press(answer, "Enter");
+    expect(within(card).getByRole("status").textContent).toBe("Answer question 1 first.");
+    expect(first.getAttribute("aria-current")).toBe("true");
+    expect(backend.answered).toEqual([]);
+
+    press(answer, "Escape");
+    press(card, "ArrowDown", { shiftKey: true });
+    press(card, "Enter");
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        {
+          id: 1,
+          revision: 1,
+          answers: [
+            { option: 1, text: null },
+            { option: null, text: "Marketing" },
+          ],
+        },
+      ]);
+    });
+  });
+
+  it("leaves keys to the search box and to buttons", async () => {
+    const { slot, backend } = renderPage([notice(1, "Deploy finished")]);
+    const card = await slot.findByRole("article");
+
+    const search = slot.getByRole("searchbox");
+    press(search, "ArrowDown");
+    press(search, "Enter");
+    expect(selectedTitle(slot.container)).toBeNull();
+
+    // Enter on a button presses that button; it does not send the todo.
+    const defer = within(card).getByRole("button", { name: "Defer" });
+    focus(defer);
+    press(defer, "Enter");
+    expect(backend.answered).toEqual([]);
+
+    // On the card itself Enter closes a single-option todo with its option.
+    focus(card);
+    press(card, "Enter");
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: 1, text: null }] },
+      ]);
+    });
+  });
+
+  it("puts focus on the card after a click on an option, so Enter sends it", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    fireEvent.click(within(card).getByRole("radio", { name: /BullMQ/u }), { detail: 1 });
+    expect(focused()).toBe(card);
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+    press(card, "Enter");
+    await waitFor(() => {
+      expect(backend.answered).toEqual([
+        { id: 1, revision: 1, answers: [{ option: 2, text: null }] },
+      ]);
+    });
+  });
+
+  it("selects the next todo after one is sent, and holds Enter for a moment", async () => {
+    const { slot, backend } = renderPage([
+      notice(1, "First notice"),
+      notice(2, "Second notice"),
+    ]);
+    backend.closeAnswered = true;
+    await slot.findByText("Second notice");
+
+    press(document.body, "ArrowDown");
+    expect(selectedTitle(slot.container)).toBe("First notice");
+    press(focused(), "Enter");
+    await waitFor(() => {
+      expect(selectedTitle(slot.container)).toBe("Second notice");
+    });
+    expect(focused().getAttribute("data-todo-id")).toBe("2");
+
+    // A double press must not close the todo that moved up unread.
+    press(focused(), "Enter");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(backend.answered).toHaveLength(1);
+    expect(selectedTitle(slot.container)).toBe("Second notice");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    press(focused(), "Enter");
+    await waitFor(() => expect(backend.answered).toHaveLength(2));
+  });
+
+  it("hands a key pressed with no focus to the selected todo", async () => {
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    focus(card);
+    act(() => card.blur());
+    expect(focused()).toBe(document.body);
+
+    press(document.body, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([true, false]);
+    expect(focused()).toBe(card);
+  });
+
+  it("takes keys only inside the list in a thread's tab", async () => {
+    const { slot } = renderWith(
+      threadTab as never,
+      { threadId: "thr_a", environment: null },
+      [makeTodo()],
+    );
+    const card = await slot.findByRole("article");
+
+    // The tab sits beside the chat: a key pressed elsewhere is not ours.
+    press(document.body, "ArrowDown");
+    expect(selectedTitle(slot.container)).toBeNull();
+
+    focus(card);
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+    press(card, "ArrowDown", { shiftKey: true });
+    expect(picks(card)).toEqual([true, false]);
   });
 });
 

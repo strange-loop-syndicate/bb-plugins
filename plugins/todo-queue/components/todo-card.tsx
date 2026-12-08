@@ -1,10 +1,19 @@
 // One todo as a card: the ask, the recommendation pyramid, its questions with
 // their options, and the controls to answer them. Finished todos show their
 // outcome instead.
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MutableRefObject,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
+import { isActivatedByEnter, ownsKeys } from "@/lib/keys";
 import {
   deferChoices,
   formatWhen,
@@ -128,8 +137,11 @@ function OptionRow({
   /** The option the user answered with, on a finished todo. */
   chosen: boolean;
   selected: boolean;
-  /** Absent on a finished todo, where options are a record, not a control. */
-  onSelect?: () => void;
+  /**
+   * Absent on a finished todo, where options are a record, not a control.
+   * Told whether a pointer made the pick, as opposed to a key on the button.
+   */
+  onSelect?: (byPointer: boolean) => void;
 }) {
   const body = (
     <>
@@ -179,7 +191,7 @@ function OptionRow({
         type="button"
         role="radio"
         aria-checked={selected}
-        onClick={onSelect}
+        onClick={(event) => onSelect(event.detail > 0)}
         className={cn(
           frame,
           "cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
@@ -274,19 +286,29 @@ function Outcome({
 
 function Disclosure({
   label,
+  open: controlled,
+  onOpenChange,
   children,
 }: {
   label: string;
+  /** Set, with `onOpenChange`, when the card opens and closes it by key too. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   /** Rendered only while open, so a folded card mounts nothing heavy. */
   children: () => ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [own, setOwn] = useState(false);
+  const open = controlled ?? own;
+  const toggle = () => {
+    if (onOpenChange === undefined) setOwn(!open);
+    else onOpenChange(!open);
+  };
   return (
     <div>
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggle}
         className="flex cursor-pointer items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         <Icon
@@ -312,6 +334,9 @@ interface AnswerDraft {
   text: string;
   noteOpen: boolean;
 }
+
+/** A key pressed on the card, offered to its form; true when the form used it. */
+type FormKeyHandler = (event: KeyboardEvent<HTMLElement>) => boolean;
 
 function QuestionHeading({ position, ask }: { position: number; ask: ReactNode }) {
   return (
@@ -407,6 +432,10 @@ function AnswerForm({
   run,
   actions,
   render,
+  selected,
+  holdEnterUntilMs,
+  keys,
+  focusCard,
 }: {
   todo: Todo;
   busy: boolean;
@@ -414,6 +443,14 @@ function AnswerForm({
   run(work: () => Promise<void>): void;
   actions: TodoCardActions;
   render(text: string): ReactNode;
+  /** The card is the one the hotkeys act on. */
+  selected: boolean;
+  /** Enter is ignored until this time: see `TodoCard`. */
+  holdEnterUntilMs: number;
+  /** Where the form leaves its key handler for the card to call. */
+  keys: MutableRefObject<FormKeyHandler | null>;
+  /** Puts focus on the card itself, where the hotkeys work. */
+  focusCard(): void;
 }) {
   const { questions } = todo;
   const several = questions.length > 1;
@@ -430,6 +467,14 @@ function AnswerForm({
   const [drafts, setDrafts] = useState<AnswerDraft[]>(() => questions.map(blank));
   const [confirmingDismiss, setConfirmingDismiss] = useState(false);
   const [deferring, setDeferring] = useState(false);
+  // The question the option and note hotkeys act on.
+  const [activeIndex, setActiveIndex] = useState(0);
+  const active = Math.min(activeIndex, questions.length - 1);
+  // Why a hotkey did nothing, said next to the buttons.
+  const [hint, setHint] = useState<string | null>(null);
+  const fields = useRef<(HTMLTextAreaElement | null)[]>([]);
+  const [focusField, setFocusField] = useState<number | null>(null);
+  const caret = useRef<{ index: number; at: number } | null>(null);
 
   // An update can reorder or replace questions and options. A pick made
   // against the old list must not carry over to whatever now sits at that
@@ -458,9 +503,28 @@ function AnswerForm({
   }, [questionsKey]);
 
   const edit = (index: number, change: Partial<AnswerDraft>) => {
+    setHint(null);
     setDrafts((previous) =>
       previous.map((draft, at) => (at === index ? { ...draft, ...change } : draft)),
     );
+  };
+  // A note field opened by key or button is ready to type in.
+  useEffect(() => {
+    if (focusField === null) return;
+    fields.current[focusField]?.focus();
+    setFocusField(null);
+  }, [focusField]);
+  // A line break added by key leaves the caret after it.
+  useLayoutEffect(() => {
+    const place = caret.current;
+    if (place === null) return;
+    caret.current = null;
+    fields.current[place.index]?.setSelectionRange(place.at, place.at);
+  }, [drafts]);
+  const openNote = (index: number) => {
+    edit(index, { noteOpen: true });
+    setActiveIndex(index);
+    setFocusField(index);
   };
   const answers = questions.map((question, index) => {
     const draft = drafts[index] ?? blank(question);
@@ -490,7 +554,89 @@ function AnswerForm({
       await actions.note(todo, entered);
       // What was sent now lives in the history; the form starts over.
       setDrafts(questions.map(blank));
+      // A note field that held focus is gone: keep the hotkeys working.
+      focusCard();
     });
+  };
+
+  // The hotkeys. Enter does what the black button does and Shift+Enter what
+  // the bordered one does; when they cannot, a hint says what is missing.
+  const sendByKey = (only: boolean, repeat: boolean) => {
+    if (busy || repeat || Date.now() < holdEnterUntilMs) return;
+    if (only) {
+      if (canSendOnly) sendOnly();
+      else setHint("Pick an option or type a note to send.");
+      return;
+    }
+    if (canSend) {
+      send();
+      return;
+    }
+    const missing = answers.findIndex(
+      (answer) => answer.option === null && answer.text === null,
+    );
+    if (missing !== -1) setActiveIndex(missing);
+    setHint(
+      several
+        ? `Answer question ${missing + 1} first.`
+        : "Pick an option or type an answer first.",
+    );
+  };
+  // The first press picks the recommended option; later ones move from it.
+  const stepOption = (step: 1 | -1) => {
+    const question = questions[active];
+    const count = question?.options.length ?? 0;
+    if (question === undefined || singleOption || count === 0) return;
+    const current = drafts[active]?.option ?? null;
+    const next =
+      current === null
+        ? (question.recommended ?? (step === 1 ? 1 : count))
+        : ((current - 1 + step + count) % count) + 1;
+    edit(active, { option: next });
+  };
+  keys.current = (event) => {
+    if (event.altKey) {
+      if (event.shiftKey || event.code !== "KeyA") return false;
+      openNote(active);
+      return true;
+    }
+    if (event.key === "Enter") {
+      sendByKey(event.shiftKey, event.repeat);
+      return true;
+    }
+    if (!event.shiftKey) return false;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      stepOption(event.key === "ArrowDown" ? 1 : -1);
+      return true;
+    }
+    if (several && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      setActiveIndex(Math.min(Math.max(active + step, 0), questions.length - 1));
+      return true;
+    }
+    return false;
+  };
+  // In a text field Enter and Shift+Enter send as they do on the card, so
+  // Alt+Enter is the line break. Escape goes back to the card.
+  const onFieldKey = (index: number) => (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      focusCard();
+      return;
+    }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (!event.altKey) {
+      sendByKey(event.shiftKey, event.repeat);
+      return;
+    }
+    const field = event.currentTarget;
+    const start = field.selectionStart;
+    const next = `${field.value.slice(0, start)}\n${field.value.slice(field.selectionEnd)}`;
+    if (next.length > MAX_ANSWER_TEXT) return;
+    caret.current = { index, at: start + 1 };
+    edit(index, { text: next });
   };
   const first = answers[0];
   // One option alone is the answer, so the button that closes carries it.
@@ -515,7 +661,15 @@ function AnswerForm({
             key={`${position}:${ask}`}
             role={several ? "group" : undefined}
             aria-label={several ? `Question ${position}: ${ask}` : undefined}
-            className="space-y-1.5"
+            aria-current={several && selected && index === active ? "true" : undefined}
+            className={cn(
+              "space-y-1.5",
+              // The bar marks the question the option and note keys act on.
+              several ? "border-l-2 pl-2" : "",
+              several && selected && index === active
+                ? "border-primary/60"
+                : "border-transparent",
+            )}
           >
             {several ? (
               <QuestionHeading position={position} ask={render(ask)} />
@@ -536,11 +690,15 @@ function AnswerForm({
                       recommended={pick === question.recommended}
                       chosen={false}
                       selected={draft.option === pick}
-                      onSelect={() =>
+                      onSelect={(byPointer) => {
+                        setActiveIndex(index);
                         edit(index, {
                           option: draft.option === pick ? null : pick,
-                        })
-                      }
+                        });
+                        // After a click the card holds focus, so Enter sends
+                        // the pick instead of pressing the option again.
+                        if (byPointer) focusCard();
+                      }}
                     />
                   );
                 })}
@@ -548,8 +706,13 @@ function AnswerForm({
             ) : null}
             {draft.noteOpen ? (
               <textarea
+                ref={(node) => {
+                  fields.current[index] = node;
+                }}
                 value={draft.text}
                 onChange={(event) => edit(index, { text: event.target.value })}
+                onFocus={() => setActiveIndex(index)}
+                onKeyDown={onFieldKey(index)}
                 maxLength={MAX_ANSWER_TEXT}
                 rows={hasOptions ? 2 : 3}
                 disabled={busy}
@@ -567,7 +730,7 @@ function AnswerForm({
             ) : several ? (
               <button
                 type="button"
-                onClick={() => edit(index, { noteOpen: true })}
+                onClick={() => openNote(index)}
                 aria-label={`Add note for question ${position}`}
                 className="flex cursor-pointer items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
@@ -598,12 +761,17 @@ function AnswerForm({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => edit(0, { noteOpen: true })}
+            onClick={() => openNote(0)}
           >
             <Icon name="Edit" aria-hidden />
             Add note
           </Button>
         ) : null}
+        {hint === null ? null : (
+          <span role="status" className="text-xs text-muted-foreground">
+            {hint}
+          </span>
+        )}
         {several && !canSend ? (
           <span className="text-xs text-muted-foreground">
             {answeredCount} of {questions.length} answered
@@ -816,6 +984,9 @@ export function TodoCard({
   nowMs,
   actions,
   links,
+  selected = false,
+  onSelect,
+  holdEnterUntilMs = 0,
 }: {
   todo: Todo;
   freshness: Freshness | null;
@@ -826,6 +997,16 @@ export function TodoCard({
   nowMs: number;
   actions: TodoCardActions;
   links: LinkContext;
+  /** The todo the hotkeys act on. */
+  selected?: boolean;
+  /** Called when the card takes focus, by click or by Tab. */
+  onSelect?: () => void;
+  /**
+   * Enter is ignored until this time. Set when the card became the selected
+   * one because the todo before it was just sent, so a second press of Enter
+   * does not answer a todo the user has not read.
+   */
+  holdEnterUntilMs?: number;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -846,16 +1027,45 @@ export function TodoCard({
     <RichText text={text} todo={todo} links={links} />
   );
 
+  const article = useRef<HTMLElement>(null);
+  const formKeys = useRef<FormKeyHandler | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const focusCard = () => article.current?.focus({ preventScroll: true });
+  // Hotkeys on the card itself. Up and Down are left to the list, and a key
+  // pressed in a field or widget stays with that field.
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const card = article.current;
+    if (card === null || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (event.metaKey || event.ctrlKey || ownsKeys(event.target, card)) return;
+    const arrowAcross = event.key === "ArrowRight" || event.key === "ArrowLeft";
+    if (arrowAcross && !event.shiftKey && !event.altKey) {
+      if (todo.details === null) return;
+      event.preventDefault();
+      setDetailsOpen(event.key === "ArrowRight");
+      return;
+    }
+    // Enter on a button or link presses it, as everywhere else.
+    if (event.key === "Enter" && isActivatedByEnter(event.target, card)) return;
+    if (open && formKeys.current?.(event) === true) event.preventDefault();
+  };
+
   return (
     <article
+      ref={article}
+      // Focusable by script and by click, so the card can take the hotkeys.
+      tabIndex={-1}
       aria-label={`Todo ${todo.id}: ${todo.title}`}
+      aria-current={selected ? "true" : undefined}
       data-todo-id={todo.id}
+      onFocus={onSelect}
+      onKeyDown={onKeyDown}
       className={cn(
-        "space-y-2.5 rounded-lg border bg-card p-3",
+        "space-y-2.5 rounded-lg border bg-card p-3 outline-none",
         open && todo.priority === "urgent"
           ? "border-destructive/50"
           : "border-border",
         open ? "" : "opacity-90",
+        selected ? "ring-2 ring-primary/60" : "",
       )}
     >
       <header className="flex flex-wrap items-center gap-1.5">
@@ -943,6 +1153,10 @@ export function TodoCard({
             run={run}
             actions={actions}
             render={render}
+            selected={selected}
+            holdEnterUntilMs={holdEnterUntilMs}
+            keys={formKeys}
+            focusCard={focusCard}
           />
           {todo.delivery === "failed" ? (
             <p className="flex flex-wrap items-center gap-2 text-xs text-destructive">
@@ -983,7 +1197,11 @@ export function TodoCard({
       {todo.details === null && todo.history.length === 0 ? null : (
         <div className="flex flex-col gap-2 border-t border-border pt-2">
           {todo.details === null ? null : (
-            <Disclosure label="Details">
+            <Disclosure
+              label="Details"
+              open={detailsOpen}
+              onOpenChange={setDetailsOpen}
+            >
               {() => (
                 <RichMarkdown
                   content={todo.details ?? ""}

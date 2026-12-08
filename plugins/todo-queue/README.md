@@ -25,6 +25,26 @@
 - **Send again** appears when a thread could not be reached. The answer is kept.
 - **Dismiss** closes a todo without an answer and tells the thread to stop waiting.
 
+## Hotkeys
+
+Click a todo or press Down to select it. The keys then act on that todo.
+
+| Key | What it does |
+|---|---|
+| Up / Down | Select the previous or next todo |
+| Shift+Up / Shift+Down | Switch the option. The first press picks the recommended one |
+| Shift+Left / Shift+Right | Switch the question, in a todo with several |
+| Enter | Send and dismiss |
+| Shift+Enter | Send only |
+| Right / Left | Open or close the details |
+| Alt+A | Add a note to the selected question |
+
+- **In a note field** Enter and Shift+Enter send the same way, Alt+Enter starts a new line, and Escape goes back to the todo.
+- **Enter that cannot send** says what is missing and points at the question still to answer.
+- **After you send a todo** the next one is selected, and Enter is ignored for a moment so a double press does not answer it unread.
+- **Where they work:** on the Todos page, also while nothing holds focus. In a thread's tab, only after you click into the list, so they stay out of the chat's way.
+- **Keys keep their usual job** in the search box, in pickers, and on a focused button or link.
+
 ## References
 
 - **Links you can check.** A web page, a thread id and a file's absolute path in a todo become links. A file opens in BB's preview, from the machine the thread runs on.
@@ -119,6 +139,7 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `app.tsx`, `components/`, `hooks/`, `lib/` | Page, tab, chip, row marker, cards, filters and sorting |
 | `skills/todo-queue/` | The agent skill |
 | `lib/references.ts` | Finds the references in a todo and writes them as links |
+| `lib/keys.ts` | Which control a key press belongs to, and the hotkey legend |
 | `tests/` | Model, server, queue, reference and UI tests |
 
 Run `npm run typecheck` and `npm test`. The tests use BB's plugin SDK test host and a rendered app. For a live smoke test, run `bb todo add --spec '<json>'` in a thread, answer the todo on the Todos page, and confirm the answer message arrives in that thread.

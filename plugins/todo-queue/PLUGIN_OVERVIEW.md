@@ -39,6 +39,12 @@ the todo open: the agent acts on it and updates the same todo, and you get a
 push notification when it does. The todo's history shows the whole exchange:
 the agent's updates, what you sent, and what the agent answered in chat.
 
+## Keyboard
+
+Up and Down move through the todos. Shift with Up or Down switches the option,
+Enter sends and dismisses, Shift+Enter sends only, Right and Left open and
+close the details, and Alt+A adds a note.
+
 ## References you can check
 
 A web page, a thread and a file's absolute path in a todo are links. A file
