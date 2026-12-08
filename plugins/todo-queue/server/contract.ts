@@ -2,6 +2,7 @@
 // its type, so nothing here reaches the browser bundle.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { todoRequestInput } from "../shared/request";
 import {
   MAX_ANSWER_TEXT,
   MAX_QUESTIONS,
@@ -97,6 +98,11 @@ export const rpcContract = defineRpcContract({
     input: z.object({ ids: z.array(todoId).max(500) }).strict(),
     output: z.object({ updated: z.number().int().nonnegative() }),
   },
+  /**
+   * Keep a request to file a todo about a chat message, so that its pill in
+   * the composer can be turned into context for the agent when it is sent.
+   */
+  requestSave: { input: todoRequestInput, output: z.object({ id: z.string() }) },
 });
 
 export type QueueSummaryDto = z.infer<typeof summarySchema>;

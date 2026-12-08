@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { resetQueueSummaryForTests } from "../hooks/use-todos";
+import { requestStore } from "../lib/request-store";
 import { fileHref } from "../lib/references";
 import type { QueueSummaryDto } from "../server/contract";
 import { isDeferred, type Todo } from "../shared/model";
@@ -158,6 +159,7 @@ function cardTitles(container: HTMLElement): string[] {
 beforeEach(() => {
   window.localStorage.clear();
   resetQueueSummaryForTests();
+  requestStore.close();
 });
 afterEach(cleanup);
 
@@ -1410,6 +1412,191 @@ describe("hotkeys", () => {
     expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
     press(card, "ArrowDown", { shiftKey: true });
     expect(picks(card)).toEqual([true, false]);
+  });
+});
+
+describe("creating a todo from a chat message", () => {
+  const action = app.messageActions.find((entry) => entry.id === "create-todo")!;
+  const overlay = app.appOverlays[0]!;
+  const message = {
+    id: "msg_1",
+    threadId: "thr_a",
+    role: "assistant",
+    text: "  The invoice is ready and the total is $6,420.\nThe PDF is in Drive.  ",
+    sourceSeqEnd: 412,
+    experimental_messageSeq: 410,
+    experimental_settled: true,
+    experimental_attachments: [],
+    experimental_imageUrls: [],
+  };
+  interface SavedRequest {
+    id: string;
+    note: string;
+  }
+
+  function fakeComposer(text = "") {
+    const inserted: unknown[] = [];
+    const focus = vi.fn();
+    const composer = {
+      draft: { text, mentions: [], attachments: [] },
+      insert: (parts: unknown, options: unknown) => inserted.push({ parts, options }),
+      focus,
+    };
+    return { composer, inserted, focus };
+  }
+  const itemFor = (overrides: object, composer: unknown) =>
+    action.experimental_item?.({
+      message: { ...message, ...overrides },
+      composer,
+      requestEdit: null,
+      data: undefined,
+    } as never) ?? null;
+
+  function renderOverlay(save?: (input: SavedRequest) => unknown) {
+    const saved: SavedRequest[] = [];
+    const slot = renderSlot(overlay as never, {} as never, {
+      pluginId: "todo-queue",
+      rpc: {
+        requestSave: (input: SavedRequest) => {
+          saved.push(input);
+          return save === undefined ? { id: input.id } : save(input);
+        },
+      } as never,
+    });
+    return { slot, saved };
+  }
+  async function openCard(composer: unknown) {
+    const item = itemFor({}, composer);
+    await act(async () => {
+      await item?.run({ invokedFrom: "menu", confirm() {} });
+    });
+  }
+
+  it("sits in the message menu, beside Add to chat", () => {
+    expect(action.title).toBe("Create a todo");
+    expect(action.experimental_placement).toBe("menu");
+    expect(action.experimental_group).toBe("3_compose");
+    const { composer } = fakeComposer();
+    expect(itemFor({}, composer)?.label).toBe("Create a todo");
+    // Nowhere to put the chip, nothing to quote, or a message still changing.
+    expect(itemFor({}, null)).toBeNull();
+    expect(itemFor({ text: "  " }, composer)).toBeNull();
+    expect(itemFor({ experimental_settled: false }, composer)).toBeNull();
+  });
+
+  it("opens a note card and puts a chip with the request in the composer", async () => {
+    const { slot, saved } = renderOverlay();
+    expect(slot.queryByRole("dialog")).toBeNull();
+    const { composer, inserted, focus } = fakeComposer("Please check");
+
+    await openCard(composer);
+    const card = slot.getByRole("dialog", { name: "Create a todo" });
+    expect(card.textContent).toContain("The invoice is ready and the total is $6,420.");
+    fireEvent.change(within(card).getByRole("textbox", { name: "Note for the todo" }), {
+      target: { value: "  Send it on Friday  " },
+    });
+    fireEvent.click(within(card).getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    expect(saved).toEqual([
+      {
+        id: expect.any(String),
+        threadId: "thr_a",
+        messageSeq: 410,
+        role: "assistant",
+        quote: "The invoice is ready and the total is $6,420.\nThe PDF is in Drive.",
+        note: "Send it on Friday",
+      },
+    ]);
+    // The chip follows the text already in the draft, set off by spaces.
+    expect(inserted).toEqual([
+      {
+        parts: [
+          " ",
+          { provider: "todo-request", id: saved[0]?.id, label: "Todo: Send it on Friday" },
+          " ",
+        ],
+        options: { at: "end" },
+      },
+    ]);
+    expect(focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds the request on Enter without a note, named after the message", async () => {
+    const { slot, saved } = renderOverlay();
+    const { composer, inserted } = fakeComposer();
+
+    await openCard(composer);
+    const note = slot.getByRole("textbox", { name: "Note for the todo" });
+    // Shift+Enter is a line break, as in any message field.
+    fireEvent.keyDown(note, { key: "Enter", shiftKey: true });
+    expect(saved).toEqual([]);
+    fireEvent.keyDown(note, { key: "Enter" });
+
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+    expect(saved[0]?.note).toBe("");
+    expect(inserted).toEqual([
+      {
+        parts: [
+          {
+            provider: "todo-request",
+            id: saved[0]?.id,
+            label: "Todo: The invoice is ready and the…",
+          },
+          " ",
+        ],
+        options: { at: "end" },
+      },
+    ]);
+  });
+
+  it("closes on Escape, on Cancel and on a click elsewhere, leaving the draft alone", async () => {
+    const { slot, saved } = renderOverlay();
+    const { composer, inserted } = fakeComposer();
+
+    await openCard(composer);
+    fireEvent.keyDown(slot.getByRole("textbox", { name: "Note for the todo" }), {
+      key: "Escape",
+    });
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    await openCard(composer);
+    fireEvent.click(slot.getByRole("button", { name: "Cancel" }));
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    await openCard(composer);
+    fireEvent.pointerDown(document.body);
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    // A click elsewhere must not throw away a note already typed.
+    await openCard(composer);
+    fireEvent.change(slot.getByRole("textbox", { name: "Note for the todo" }), {
+      target: { value: "Half a thought" },
+    });
+    fireEvent.pointerDown(document.body);
+    expect(slot.getByRole("dialog")).toBeTruthy();
+
+    expect(saved).toEqual([]);
+    expect(inserted).toEqual([]);
+  });
+
+  it("keeps the card and the note when the request cannot be saved", async () => {
+    const { slot } = renderOverlay(() => {
+      throw new Error("storage is full");
+    });
+    const { composer, inserted } = fakeComposer();
+
+    await openCard(composer);
+    const note = slot.getByRole("textbox", {
+      name: "Note for the todo",
+    }) as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: "Send it on Friday" } });
+    fireEvent.click(slot.getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(note.disabled).toBe(false));
+    expect(slot.getByRole("dialog")).toBeTruthy();
+    expect(note.value).toBe("Send it on Friday");
+    expect(inserted).toEqual([]);
   });
 });
 

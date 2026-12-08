@@ -5,6 +5,7 @@ import {
 } from "@get-bb/plugin-sdk/testing";
 import Database from "better-sqlite3";
 import plugin from "../server";
+import { REQUEST_MAX_AGE_MS, RequestStore } from "../server/requests";
 import { MIGRATIONS, TodoStore } from "../server/store";
 import { TODOS_CHANGED, todoSchema, type Todo } from "../shared/model";
 
@@ -1283,5 +1284,99 @@ describe("bb todo", () => {
       signal: new AbortController().signal,
     });
     expect(result.exitCode).not.toBe(0);
+  });
+});
+
+describe("a todo the user asks for from a chat message", () => {
+  const request = {
+    id: "req_1",
+    threadId: "thr_a",
+    messageSeq: 412,
+    role: "assistant",
+    quote: "The invoice cells add up to $6,420.\nThe PDF in Drive is the same size.",
+    note: "Remind me to send it on Friday",
+  };
+  const RULES =
+    "The user asks you to file a todo for them in the Todo Queue about a message in this thread. File it with user_todo_add and follow the todo rules: the title is the ask, your recommendation, and options where they help.";
+
+  async function setupRequests() {
+    const context = await setup();
+    const provider = context.harness.inspection.registrations.mentionProviders.find(
+      (candidate) => candidate.id === "todo-request",
+    );
+    if (provider === undefined) throw new Error("no todo-request mention provider");
+    return { ...context, provider };
+  }
+
+  it("turns the request's pill into the ask the agent reads", async () => {
+    const { rpc, provider } = await setupRequests();
+    expect(await rpc("requestSave", request)).toEqual({ id: "req_1" });
+
+    expect(provider.label).toBe("Todo requests");
+    // The pill comes from a message's menu; it is never picked from a list.
+    expect(await provider.search({ query: "inv" } as never)).toEqual([]);
+    expect(await provider.resolve("req_1")).toEqual({
+      context: [
+        RULES,
+        "The message (written by you, message 412 of this thread):",
+        "> The invoice cells add up to $6,420.\n> The PDF in Drive is the same size.",
+        "Their note on what the todo is for: Remind me to send it on Friday",
+      ].join("\n\n"),
+    });
+  });
+
+  it("says so when the user left no note, and whose message it is", async () => {
+    const { rpc, provider } = await setupRequests();
+    await rpc("requestSave", { ...request, role: "user", note: "  " });
+
+    const { context } = await provider.resolve("req_1");
+    expect(context).toContain("The message (written by the user, message 412 of this thread):");
+    expect(context).toContain(
+      "They left no note: take what the todo is for from the message and from the text they sent with this request.",
+    );
+    expect(context).not.toContain("Their note");
+  });
+
+  it("cuts a long message, which the agent has in its thread anyway", async () => {
+    const { rpc, provider } = await setupRequests();
+    await rpc("requestSave", { ...request, quote: "word ".repeat(3_000) });
+
+    const { context } = await provider.resolve("req_1");
+    expect(context).toContain("> […] (cut here; the whole message is in this thread)");
+    expect(context.length).toBeLessThan(4_600);
+  });
+
+  it("blocks the send when the request behind a pill is gone", async () => {
+    const { provider } = await setupRequests();
+    await expect(provider.resolve("req_missing")).rejects.toThrow(
+      "This todo request no longer exists.",
+    );
+  });
+
+  it("refuses a request without a message", async () => {
+    const { rpc } = await setupRequests();
+    await expect(rpc("requestSave", { ...request, quote: "   " })).rejects.toThrow();
+    await expect(rpc("requestSave", { ...request, id: "no spaces" })).rejects.toThrow();
+  });
+
+  it("drops requests too old to be waiting in a draft", async () => {
+    const data = new Map<string, unknown>();
+    const store = new RequestStore({
+      get: async <T>(key: string) => data.get(key) as T | undefined,
+      set: async (key, value) => {
+        data.set(key, value);
+      },
+      delete: async (key) => data.delete(key),
+      list: async (prefix) => [...data.keys()].filter((key) => key.startsWith(prefix)),
+    });
+    const input = { ...request, role: "assistant" as const };
+    await store.save({ ...input, id: "old" }, 0);
+    await store.save({ ...input, id: "new" }, 1_000);
+    data.set("todo-request:broken", { nonsense: true });
+    data.set("deferrals-checked-ms", 5);
+
+    expect(await store.collectGarbage(REQUEST_MAX_AGE_MS + 1)).toBe(2);
+    expect([...data.keys()].sort()).toEqual(["deferrals-checked-ms", "todo-request:new"]);
+    expect((await store.read("new"))?.quote).toBe(request.quote);
   });
 });

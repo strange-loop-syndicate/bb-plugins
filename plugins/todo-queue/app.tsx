@@ -5,6 +5,7 @@
 // runs inside BB.
 import {
   definePluginApp,
+  experimental_MESSAGE_ACTION_GROUPS as MESSAGE_ACTION_GROUPS,
   experimental_THREAD_CONTEXT_SEGMENT_GROUPS as SEGMENT_GROUPS,
   experimental_useAppPanel,
   experimental_useTabVisible,
@@ -18,9 +19,12 @@ import type {
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
 import { QueueView } from "@/components/queue-view";
+import { TodoRequestOverlay } from "@/components/todo-request-card";
 import { useQueueSummary } from "@/hooks/use-todos";
+import { requestStore } from "@/lib/request-store";
 import { cn } from "@/lib/utils";
 import type { QueueSummaryDto } from "./server/contract";
+import { MAX_REQUEST_QUOTE } from "./shared/request";
 
 const THREAD_TAB = {
   id: "todos",
@@ -157,5 +161,38 @@ export default definePluginApp((app) => {
     order: 20,
     useData: useQueueSummary,
     component: ThreadRowTodos,
+  });
+
+  // "Create a todo" in a chat message's menu, next to bb's Add to chat. It
+  // opens a note card; the request then rides in the user's next message.
+  app.slots.experimental_appOverlay({
+    id: "todo-request",
+    component: TodoRequestOverlay,
+  });
+  app.slots.messageAction({
+    id: "create-todo",
+    title: "Create a todo",
+    icon: "ListTodo",
+    experimental_placement: "menu",
+    experimental_group: MESSAGE_ACTION_GROUPS.compose,
+    experimental_order: 20,
+    experimental_item: ({ message, composer }) => {
+      const quote = message.text.trim();
+      // A message still being written can change under the request.
+      if (composer === null || quote === "" || !message.experimental_settled) {
+        return null;
+      }
+      return {
+        label: "Create a todo",
+        run: () =>
+          requestStore.open({
+            threadId: message.threadId,
+            messageSeq: message.experimental_messageSeq,
+            role: message.role,
+            quote: quote.slice(0, MAX_REQUEST_QUOTE),
+            composer,
+          }),
+      };
+    },
   });
 });

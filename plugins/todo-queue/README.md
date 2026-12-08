@@ -25,6 +25,14 @@
 - **Send again** appears when a thread could not be reached. The answer is kept.
 - **Dismiss** closes a todo without an answer and tells the thread to stop waiting.
 
+## A todo from a chat message
+
+- **Create a todo** is in every chat message's menu, next to Add to chat.
+- **A note card opens.** Say what the todo is for, or leave it empty, and press Enter or Add.
+- **A chip joins your draft.** Add more text or more chips, then send as usual.
+- **The agent files the todo** when the message is sent: it reads the quoted message and your note in place of the chip.
+- **Deleting the chip** from the draft drops the request.
+
 ## Hotkeys
 
 Click a todo or press Down to select it. The keys then act on that todo.
@@ -140,6 +148,8 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `skills/todo-queue/` | The agent skill |
 | `lib/references.ts` | Finds the references in a todo and writes them as links |
 | `lib/keys.ts` | Which control a key press belongs to, and the hotkey legend |
+| `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message, and the text the agent reads for it |
+| `components/todo-request-card.tsx` | The note card behind Create a todo |
 | `tests/` | Model, server, queue, reference and UI tests |
 
 Run `npm run typecheck` and `npm test`. The tests use BB's plugin SDK test host and a rendered app. For a live smoke test, run `bb todo add --spec '<json>'` in a thread, answer the todo on the Todos page, and confirm the answer message arrives in that thread.

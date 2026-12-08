@@ -194,6 +194,20 @@ The user can set a todo aside until a later time. `user_todo_list` then shows
 and do not raise its priority to get it seen. Update it only when the facts
 change.
 
+## When the user asks for a todo from a message
+
+The user can pick **Create a todo** on any chat message. Their next message
+then carries a request that reads "The user asks you to file a todo for them
+in the Todo Queue about a message in this thread", with the quoted message and
+their note.
+
+- File one todo for it with `user_todo_add`, in this thread.
+- Take the ask from their note. With no note, take it from the message and
+  the text they sent with the request.
+- Pick the type from what they need: `do` for something they must do, `review`
+  for something to look at, `decide` when a choice is open.
+- Cite the message's files and links in `details`, so they can check them.
+
 ## Without the tools
 
 A session started before the plugin was installed has no `user_todo_*` tools.

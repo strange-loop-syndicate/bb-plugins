@@ -23,7 +23,9 @@ import {
   type CallerThread,
   type ServicePolicy,
 } from "./server/service";
+import { RequestStore, formatTodoRequest } from "./server/requests";
 import { MIGRATIONS, TodoStore } from "./server/store";
+import { TODO_REQUEST_PROVIDER } from "./shared/request";
 import {
   BREVITY_LEVELS,
   BREVITY_PRESETS,
@@ -180,6 +182,10 @@ export default async function plugin(bb: BbPluginApi) {
     };
   }
 
+  const requests = new RequestStore(bb.storage.kv);
+  void requests
+    .collectGarbage(Date.now())
+    .catch((cause: unknown) => bb.log.warn(`todo request cleanup failed: ${String(cause)}`));
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
   const store = new TodoStore(db);
@@ -430,6 +436,30 @@ export default async function plugin(bb: BbPluginApi) {
     redeliver: ({ id }) => runRpc(() => service.redeliver(id)),
     markSeen: ({ ids }) =>
       runRpc(() => ({ updated: service.markSeen(ids) })),
+    requestSave: async (input) => {
+      const saved = await requests.save(input, Date.now());
+      return { id: saved.id };
+    },
+  });
+
+  // "Create a todo" on a chat message ------------------------------------------
+  // The app stores the request and puts a pill in the composer. When the
+  // message is sent, the pill becomes the ask the agent reads.
+
+  bb.ui.registerMentionProvider({
+    id: TODO_REQUEST_PROVIDER,
+    label: "Todo requests",
+    // Pills come from a message's menu; they are never picked from a list.
+    search: () => [],
+    async resolve(itemId) {
+      const request = await requests.read(itemId);
+      if (request === null) {
+        throw new Error(
+          "This todo request no longer exists. Remove its pill and add it again from the message's menu.",
+        );
+      }
+      return { context: formatTodoRequest(request) };
+    },
   });
 
   // CLI ------------------------------------------------------------------------

@@ -39,6 +39,12 @@ the todo open: the agent acts on it and updates the same todo, and you get a
 push notification when it does. The todo's history shows the whole exchange:
 the agent's updates, what you sent, and what the agent answered in chat.
 
+## A todo from any message
+
+Every chat message has **Create a todo** in its menu. Add a note, and the
+request joins your next message as a chip. The agent files the todo when you
+send it.
+
 ## Keyboard
 
 Up and Down move through the todos. Shift with Up or Down switches the option,
