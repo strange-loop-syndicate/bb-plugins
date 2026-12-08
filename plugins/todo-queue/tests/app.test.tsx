@@ -564,17 +564,74 @@ describe("the Todos page", () => {
     const { slot } = renderPage([makeTodo(), urgentApprove]);
     await slot.findByText("Approve the production deploy");
 
-    fireEvent.click(slot.getByRole("button", { name: "Collapse all" }));
+    fireEvent.click(slot.getByRole("button", { name: "Collapse groups" }));
     expect(cardTitles(slot.container)).toEqual([]);
     expect(slot.getAllByRole("heading", { level: 2 })).toHaveLength(2);
 
-    fireEvent.click(slot.getByRole("button", { name: "Expand all" }));
+    fireEvent.click(slot.getByRole("button", { name: "Expand groups" }));
     expect(cardTitles(slot.container)).toHaveLength(2);
     // Folding belongs to grouped lists only.
     fireEvent.change(slot.getByRole("combobox", { name: "Group" }), {
       target: { value: "none" },
     });
-    expect(slot.queryByRole("button", { name: "Collapse all" })).toBeNull();
+    expect(slot.queryByRole("button", { name: "Collapse groups" })).toBeNull();
+  });
+
+  it("folds every todo to its top lines, and opens one at a time", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+    const sendButtons = () => slot.queryAllByRole("button", { name: "Send and dismiss" });
+    expect(sendButtons()).toHaveLength(2);
+
+    fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
+    // The titles stay; what is under them goes.
+    expect(cardTitles(slot.container)).toHaveLength(2);
+    expect(sendButtons()).toHaveLength(0);
+    expect(slot.getByRole("button", { name: "Expand todos" })).not.toBeNull();
+
+    fireEvent.click(slot.getByRole("button", { name: "Expand todo 2" }));
+    expect(sendButtons()).toHaveLength(1);
+    expect(
+      slot.getByRole("button", { name: "Collapse todo 2" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    // One open card means not all are folded.
+    expect(slot.getByRole("button", { name: "Collapse todos" })).not.toBeNull();
+
+    // A folded card also opens from its title.
+    fireEvent.click(slot.getByText("Pick the queue backend"));
+    expect(sendButtons()).toHaveLength(2);
+    expect(slot.getByRole("button", { name: "Collapse todos" })).not.toBeNull();
+
+    fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
+    fireEvent.click(slot.getByRole("button", { name: "Expand todos" }));
+    expect(sendButtons()).toHaveLength(2);
+  });
+
+  it("keeps a half-made answer while its todo is folded", async () => {
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("radio", { name: /BullMQ/u }));
+
+    fireEvent.click(within(card).getByRole("button", { name: "Collapse todo 1" }));
+    expect(within(card).queryByRole("radio", { name: /BullMQ/u })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Expand todo 1" }));
+    expect(
+      within(card).getByRole("radio", { name: /BullMQ/u }).getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+
+  it("remembers folded todos across visits", async () => {
+    const first = renderPage([makeTodo(), urgentApprove]);
+    await first.slot.findByText("Approve the production deploy");
+    fireEvent.click(first.slot.getByRole("button", { name: "Collapse todos" }));
+    fireEvent.click(first.slot.getByRole("button", { name: "Expand todo 1" }));
+    cleanup();
+    resetUiPrefsForTests();
+
+    const second = renderPage([makeTodo(), urgentApprove]);
+    await second.slot.findByText("Approve the production deploy");
+    expect(second.slot.getByRole("button", { name: "Collapse todo 1" })).not.toBeNull();
+    expect(second.slot.getByRole("button", { name: "Expand todo 2" })).not.toBeNull();
   });
 
   it("opens the thread from a thread group's name, not from its fold", async () => {
@@ -587,8 +644,8 @@ describe("the Todos page", () => {
       { method: "toThread", threadId: "thr_a" },
     ]);
     expect(cardTitles(slot.container)).toHaveLength(1);
-    // One group needs no "Collapse all".
-    expect(slot.queryByRole("button", { name: "Collapse all" })).toBeNull();
+    // One group needs no "Collapse groups".
+    expect(slot.queryByRole("button", { name: "Collapse groups" })).toBeNull();
   });
 
   it("keeps a folded group's todo unseen and flags it as new", async () => {
@@ -1508,6 +1565,25 @@ describe("hotkeys", () => {
       within(card).getByRole("button", { name: "Details" }).getAttribute("aria-expanded"),
     ).toBe("true");
     press(card, "ArrowLeft");
+    expect(card.textContent).not.toContain("Benchmark table goes here");
+  });
+
+  it("folds a card with Left once its details are shut, and opens it with Right", async () => {
+    const { slot } = renderPage([makeTodo({ details: "Benchmark table goes here" })]);
+    const card = await slot.findByRole("article");
+    focus(card);
+    const sends = () => within(card).queryAllByRole("button", { name: "Send and dismiss" });
+
+    press(card, "ArrowRight");
+    press(card, "ArrowLeft");
+    // The first Left shut the details; the card is still open.
+    expect(sends()).toHaveLength(1);
+    press(card, "ArrowLeft");
+    expect(sends()).toHaveLength(0);
+    // A folded card takes no answer keys.
+    press(card, "Enter");
+    press(card, "ArrowRight");
+    expect(sends()).toHaveLength(1);
     expect(card.textContent).not.toContain("Benchmark table goes here");
   });
 

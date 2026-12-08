@@ -6,8 +6,8 @@ click.
 
 - A **Todos** page in the sidebar with every open todo from every thread. Filter
   by type, priority, project or thread, search, sort and group by project,
-  thread, type or priority. Every list and filter shows its count. A folded
-  group still flags urgent and new todos. The sidebar badge counts open todos and turns red when one is urgent.
+  thread, type or priority. Every list and filter shows its count. Groups and
+  todos fold to their titles. The sidebar badge turns red when a todo is urgent.
 - A **Todos** tab in each thread's side panel, plus a chip above the composer
   and a count on the thread's row.
 - Six types: ask, decide, review, approve, do and FYI. Three priorities:

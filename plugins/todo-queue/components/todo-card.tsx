@@ -1228,6 +1228,8 @@ export function TodoCard({
   selected = false,
   onSelect,
   holdEnterUntilMs = 0,
+  folded = false,
+  onFoldChange,
 }: {
   todo: Todo;
   freshness: Freshness | null;
@@ -1248,6 +1250,10 @@ export function TodoCard({
    * does not answer a todo the user has not read.
    */
   holdEnterUntilMs?: number;
+  /** Shows only the top lines: kind, title and when it comes back. */
+  folded?: boolean;
+  /** Folds the card or opens it. Left out where the card cannot fold. */
+  onFoldChange?: (folded: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1283,6 +1289,21 @@ export function TodoCard({
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.metaKey || event.ctrlKey || ownsKeys(event.target, card)) return;
     const fold = actionOf(keymap, event);
+    // Like a tree: the open key first opens a folded card, the close key
+    // folds the card once its details are shut.
+    if (folded) {
+      if (fold === "detailsOpen" && onFoldChange !== undefined) {
+        event.preventDefault();
+        onFoldChange(false);
+      }
+      return;
+    }
+    if (fold === "detailsClose" && (todo.details === null || !detailsOpen)) {
+      if (onFoldChange === undefined) return;
+      event.preventDefault();
+      onFoldChange(true);
+      return;
+    }
     if (fold === "detailsOpen" || fold === "detailsClose") {
       if (todo.details === null) return;
       event.preventDefault();
@@ -1311,7 +1332,8 @@ export function TodoCard({
       onFocus={onSelect}
       onKeyDown={onKeyDown}
       className={cn(
-        "space-y-2.5 rounded-lg border bg-card p-3 outline-none",
+        // A gap, not margins, so the parts a folded card hides leave no space.
+        "flex flex-col gap-2.5 rounded-lg border bg-card p-3 outline-none",
         // The selected card is told by its border alone, one line thick.
         selected
           ? "border-primary"
@@ -1322,6 +1344,22 @@ export function TodoCard({
       )}
     >
       <header className="flex flex-wrap items-center gap-1.5">
+        {onFoldChange === undefined ? null : (
+          <button
+            type="button"
+            aria-expanded={!folded}
+            aria-label={`${folded ? "Expand" : "Collapse"} todo ${todo.id}`}
+            title={folded ? "Show all of it" : "Show only the title"}
+            onClick={() => onFoldChange(!folded)}
+            className="-ml-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <Icon
+              name={folded ? "ChevronRight" : "ChevronDown"}
+              className="size-3.5"
+              aria-hidden
+            />
+          </button>
+        )}
         <Pill className="border-border text-foreground">
           <Icon name={type.icon} fallback="ListTodo" className="size-3" aria-hidden />
           {type.label}
@@ -1368,7 +1406,18 @@ export function TodoCard({
         </span>
       </header>
 
-      <h3 className="text-sm font-semibold leading-snug text-foreground">
+      <h3
+        className={cn(
+          "text-sm font-semibold leading-snug text-foreground",
+          folded ? "cursor-pointer" : "",
+        )}
+        // A folded card opens from its title too; a link in it still works.
+        onClick={(event) => {
+          if (!folded || onFoldChange === undefined) return;
+          if ((event.target as Element).closest("a, button") !== null) return;
+          onFoldChange(false);
+        }}
+      >
         {render(todo.title)}
       </h3>
 
@@ -1387,61 +1436,64 @@ export function TodoCard({
         </p>
       ) : null}
 
-      {prefs.showLatest ? (
-        <LatestActivity todo={todo} nowMs={nowMs} links={links} render={render} />
-      ) : null}
+      {/* Hidden, not removed, when folded: an answer in progress stays. */}
+      <div hidden={folded} className={folded ? "hidden" : "contents"}>
+        {prefs.showLatest ? (
+          <LatestActivity todo={todo} nowMs={nowMs} links={links} render={render} />
+        ) : null}
 
-      {todo.recommendation === null ? null : (
-        <Pyramid
-          recommendation={todo.recommendation}
-          points={todo.points}
-          render={render}
-        />
-      )}
-
-      {open ? (
-        <>
-          <AnswerForm
-            todo={todo}
-            busy={busy}
-            nowMs={nowMs}
-            run={run}
-            actions={actions}
+        {todo.recommendation === null ? null : (
+          <Pyramid
+            recommendation={todo.recommendation}
+            points={todo.points}
             render={render}
-            selected={selected}
-            holdEnterUntilMs={holdEnterUntilMs}
-            keys={formKeys}
-            focusCard={focusCard}
           />
-          {todo.delivery === "failed" ? (
-            <p className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-              <span>
-                Your note did not reach the thread
-                {todo.deliveryError === null ? "" : `: ${todo.deliveryError}`}
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-6 px-2"
-                disabled={busy}
-                onClick={() => run(() => actions.redeliver(todo))}
-              >
-                Send again
-              </Button>
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <>
-          <AnsweredQuestions todo={todo} render={render} />
-          <Outcome
-            todo={todo}
-            nowMs={nowMs}
-            busy={busy}
-            onRedeliver={() => run(() => actions.redeliver(todo))}
-          />
-        </>
-      )}
+        )}
+
+        {open ? (
+          <>
+            <AnswerForm
+              todo={todo}
+              busy={busy}
+              nowMs={nowMs}
+              run={run}
+              actions={actions}
+              render={render}
+              selected={selected}
+              holdEnterUntilMs={holdEnterUntilMs}
+              keys={formKeys}
+              focusCard={focusCard}
+            />
+            {todo.delivery === "failed" ? (
+              <p className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                <span>
+                  Your note did not reach the thread
+                  {todo.deliveryError === null ? "" : `: ${todo.deliveryError}`}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2"
+                  disabled={busy}
+                  onClick={() => run(() => actions.redeliver(todo))}
+                >
+                  Send again
+                </Button>
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <AnsweredQuestions todo={todo} render={render} />
+            <Outcome
+              todo={todo}
+              nowMs={nowMs}
+              busy={busy}
+              onRedeliver={() => run(() => actions.redeliver(todo))}
+            />
+          </>
+        )}
+      </div>
 
       {error === null ? null : (
         <p role="alert" className="text-xs text-destructive">
@@ -1449,7 +1501,7 @@ export function TodoCard({
         </p>
       )}
 
-      {todo.details === null && todo.history.length === 0 ? null : (
+      {folded || (todo.details === null && todo.history.length === 0) ? null : (
         <div className="flex flex-col gap-2 border-t border-border pt-2">
           {todo.details === null ? null : (
             <Disclosure

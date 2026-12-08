@@ -25,9 +25,12 @@ import {
   countActiveFilters,
   countFacets,
   filterTodos,
+  foldAllTodos,
+  foldTodo,
   formatWhen,
   groupId,
   groupTodos,
+  isTodoFolded,
   parseView,
   setCollapsed,
   sortTodos,
@@ -54,6 +57,9 @@ const SEEN_AFTER_MS = 1500;
 const HOLD_ENTER_MS = 600;
 
 const CARD = "article[data-todo-id]";
+
+const FOLD_BUTTON =
+  "cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 function idOf(card: Element): number {
   return Number(card.getAttribute("data-todo-id"));
@@ -154,18 +160,23 @@ export function QueueView({
     },
     [storageKey],
   );
-  const foldGroups = useCallback(
-    (ids: readonly string[], folded: boolean) => {
+  const updateView = useCallback(
+    (change: (current: View) => View) => {
       setView((current) => {
-        const next = {
-          ...current,
-          collapsed: setCollapsed(current.collapsed, ids, folded),
-        };
+        const next = change(current);
         saveView(storageKey, next);
         return next;
       });
     },
     [storageKey],
+  );
+  const foldGroups = useCallback(
+    (ids: readonly string[], folded: boolean) =>
+      updateView((current) => ({
+        ...current,
+        collapsed: setCollapsed(current.collapsed, ids, folded),
+      })),
+    [updateView],
   );
   const focused = focusId !== null;
   // A thread's tab already is one thread: thread-wide filters do not apply.
@@ -505,17 +516,36 @@ export function QueueView({
     const grouped = effectiveView.group !== "none";
     const ids = groups.map((group) => groupId(effectiveView.group, group.key));
     const allFolded = groups.every((group) => isFolded(group.key));
+    const foldsGroups = grouped && groups.length > 1;
+    // A link to one todo always shows all of it.
+    const foldsTodos = !focused;
+    const allTodosFolded = groups.every((group) =>
+      group.todos.every((todo) => isTodoFolded(effectiveView, todo.id)),
+    );
     body = (
       <>
-        {grouped && groups.length > 1 ? (
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => foldGroups(ids, !allFolded)}
-              className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {allFolded ? "Expand all" : "Collapse all"}
-            </button>
+        {foldsGroups || foldsTodos ? (
+          <div className="flex justify-end gap-3">
+            {foldsGroups ? (
+              <button
+                type="button"
+                onClick={() => foldGroups(ids, !allFolded)}
+                className={FOLD_BUTTON}
+              >
+                {allFolded ? "Expand groups" : "Collapse groups"}
+              </button>
+            ) : null}
+            {foldsTodos ? (
+              <button
+                type="button"
+                onClick={() =>
+                  updateView((current) => foldAllTodos(current, !allTodosFolded))
+                }
+                className={FOLD_BUTTON}
+              >
+                {allTodosFolded ? "Expand todos" : "Collapse todos"}
+              </button>
+            ) : null}
           </div>
         ) : null}
         {groups.map((group) => {
@@ -592,6 +622,13 @@ export function QueueView({
                       selected={selectedId === todo.id}
                       onSelect={() => setSelectedId(todo.id)}
                       holdEnterUntilMs={held.id === todo.id ? held.untilMs : 0}
+                      folded={foldsTodos && isTodoFolded(effectiveView, todo.id)}
+                      onFoldChange={
+                        foldsTodos
+                          ? (fold) =>
+                              updateView((current) => foldTodo(current, todo.id, fold))
+                          : undefined
+                      }
                     />
                   ))}
             </section>

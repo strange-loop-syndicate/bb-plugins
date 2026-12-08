@@ -12,7 +12,7 @@ Needs BB 0.51 or newer. The [repository README](../../README.md#install) has the
 
 ## Where you see them
 
-- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping by project, thread, type or priority. Each list and each filter shows how many todos it holds. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. The badge counts open todos and turns red when one is urgent.
+- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping by project, thread, type or priority. Each list and each filter shows how many todos it holds. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. **Collapse todos** folds every todo to its top lines: kind, title and when a deferred one comes back. The arrow on a todo, or a click on its title, opens or folds that one alone; an answer you started stays while it is folded. The badge counts open todos and turns red when one is urgent.
 - **Todos tab** in a thread's side panel. That thread's todos. It appears once the thread has one.
 - **Chip above the composer** and a **count on the thread's row**.
 - **Deferred** list. Todos you set aside until later. They leave the open list and the badge until their time comes.
@@ -63,7 +63,7 @@ Click a todo or press Down to select it. The keys then act on that todo. These a
 | Alt+Up / Alt+Down | Switch the question, in a todo with several, leaving its picks as they are |
 | Enter | Send and dismiss |
 | Alt+Enter | Send only |
-| Right / Left | Open or close the details |
+| Right / Left | Open or close the details. Left on a todo with its details shut folds it; Right opens it again |
 | Shift+Right / Shift+Left | Open or close the history |
 | Alt+A | Add a note to the selected question |
 
