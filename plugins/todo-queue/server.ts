@@ -1,6 +1,6 @@
 // Todo Queue — backend entry.
 //
-// Agents file todos for the user with four native tools; the user answers
+// Agents file todos for the user with five native tools; the user answers
 // them in the app. This file only wires BB's surfaces (settings, storage,
 // tools, RPC, CLI, events) to the rules in server/service.ts.
 import {
@@ -34,6 +34,7 @@ import {
   MAX_QUESTIONS,
   STATUS_SCOPES,
   TODOS_CHANGED,
+  singleLine,
   todoDraftSchema,
   todoPatchSchema,
   type Delivery,
@@ -42,11 +43,16 @@ import {
 
 const DELIVERY_MODES = ["auto", "steer-if-active", "queue-if-active"] as const;
 
-const AGENT_INSTRUCTIONS = [
-  "The user's todo queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list) is the only way to ask the user for anything: an answer, a decision, a review, an approval, an action only they can take, or an FYI. The user sees each todo in this thread's Todos tab and on one Todos page for all threads. Their answer arrives in this thread as a message.",
+const agentInstructions = (allowReopen: boolean) => [
+  `The user's todo queue (user_todo_add, user_todo_update, user_todo_close, ${allowReopen ? "user_todo_reopen, " : ""}user_todo_list) is the only way to ask the user for anything: an answer, a decision, a review, an approval, an action only they can take, or an FYI. The user sees each todo in this thread's Todos tab and on one Todos page for all threads. Their answer arrives in this thread as a message.`,
   "- Ask only through a todo. Do not put a question, a choice or a request for approval in chat text, in a question tool such as AskUserQuestion, or in UI controls (forms, buttons, pick lists). Use UI blocks and other plugins only to show things. In chat, say in one line that you filed the todo.",
   `- One todo per topic. Related questions on the same task go in one todo as \`questions\` (up to ${MAX_QUESTIONS}), each with its own options and recommended one; the title then names the topic. Unrelated asks get separate todos.`,
   "- When new information arrives, call user_todo_update on the existing todo. Never add a second todo or send a follow-up message for the same topic. Close a todo you no longer need with user_todo_close. If the user answers in chat instead, act on that and close the todo.",
+  ...(allowReopen
+    ? [
+        "- When a finished todo needs the user again on the same topic (their answer leaves something you cannot act on, or what they reviewed has changed), open it again with user_todo_reopen: a one-line reason and the question you now need answered. Never reopen to thank, confirm or report. A todo the user dismissed stays closed.",
+      ]
+    : []),
   "- Write it as a pyramid: the title is the ask, the recommendation is your answer in one sentence, then up to 3 supporting points. Points and options must not overlap and must leave no gap (MECE).",
   "- Always recommend: mark the option you would pick, for every question.",
   "- Priority: urgent only when work has stopped and cannot wait (it notifies the user), high when it is needed today, normal otherwise.",
@@ -145,7 +151,14 @@ export default async function plugin(bb: BbPluginApi) {
       type: "boolean",
       label: "Notify me about follow-ups",
       description:
-        "Sends a push notification when an agent updates a todo you sent a note on, and when a deferred todo comes back.",
+        "Sends a push notification when an agent updates a todo you sent a note on, when a deferred todo comes back, and when an agent reopens a todo.",
+      default: true,
+    },
+    allowReopen: {
+      type: "boolean",
+      label: "Let agents reopen todos",
+      description:
+        "An agent can open a todo again after you answered it, or after it withdrew it, when it needs you on the same topic once more. Off: it has to add a new todo. A todo you dismissed is never reopened.",
       default: true,
     },
     referenceLinks: {
@@ -179,6 +192,7 @@ export default async function plugin(bb: BbPluginApi) {
       maxOpenPerThread: values.maxOpenPerThread,
       pushUrgent: values.pushUrgent,
       pushFollowUps: values.pushFollowUps,
+      allowReopen: values.allowReopen,
     };
   }
 
@@ -296,12 +310,13 @@ export default async function plugin(bb: BbPluginApi) {
 
   // Agent tools ---------------------------------------------------------------
 
-  const limitsText = describeLimits(await readPolicy());
+  const policyAtLoad = await readPolicy();
+  const limitsText = describeLimits(policyAtLoad);
 
   bb.agents.registerTool({
     name: "user_todo_add",
     description: `Add one todo to the user's queue for this thread: something you need them to answer, decide, review, approve, do, or read. Structured and brief: the ask, your recommended answer, up to ${MAX_POINTS} supporting points, and options with the one you recommend. Several related questions on one topic go in one todo as \`questions\`. If an open todo already covers the topic, call user_todo_update instead. ${limitsText}`,
-    instructions: AGENT_INSTRUCTIONS,
+    instructions: agentInstructions(policyAtLoad.allowReopen),
     presentation: {
       label: {
         pending: "Adding a todo for the user",
@@ -377,6 +392,40 @@ export default async function plugin(bb: BbPluginApi) {
       runTool(async () => {
         const todo = await service.withdraw({ threadId, projectId }, id, reason);
         return `Closed todo ${formatTodoLine(todo)}.`;
+      }),
+  });
+
+  bb.agents.registerTool({
+    name: "user_todo_reopen",
+    description: `Open one of this thread's finished todos again when you need the user on the same topic once more: their answer leaves something you cannot act on, or what they reviewed has changed. Works on a todo the user answered or you withdrew; a todo the user dismissed stays closed. Pass its id, a one-line note on why, and the fields to replace, usually the question and options you now need answered. The earlier answer stays in the todo's history. Do not reopen to thank, confirm or report progress; for another topic add a new todo. The user can turn reopening off in the settings. ${limitsText}`,
+    presentation: {
+      label: {
+        pending: "Reopening a todo for the user",
+        completed: "Reopened a todo for the user",
+      },
+      icon: { glyph: "ListTodo" },
+    },
+    parameters: todoPatchSchema
+      .extend({
+        id: z.number().int().positive().describe("The todo's id."),
+      })
+      .strict(),
+    execute: ({ id, ...patch }, { threadId, projectId }) =>
+      runTool(async () => {
+        const { todo, earlierAnswer } = await service.reopen(
+          { threadId, projectId },
+          id,
+          patch,
+        );
+        return [
+          `Reopened todo ${formatTodoLine(todo)}.`,
+          ...(earlierAnswer === null
+            ? []
+            : [
+                `The user's earlier answer stays in its history: ${singleLine(earlierAnswer)}`,
+              ]),
+          "Their new answer will arrive in this thread as a message.",
+        ].join("\n");
       }),
   });
 
@@ -641,6 +690,30 @@ export default async function plugin(bb: BbPluginApi) {
                 input.options.json,
                 todo,
                 `Updated todo ${formatTodoLine(todo)}`,
+              );
+            } catch (cause) {
+              return cliError(cause);
+            }
+          },
+        }),
+        reopen: cliCommand({
+          summary: "Open a finished todo again when the user is needed on it once more",
+          description:
+            "--spec holds a required one-line `note` on why, plus any fields to replace. Works on an answered or withdrawn todo; a dismissed one stays closed.",
+          positionals: [
+            { name: "id", description: "Todo id", required: true },
+          ],
+          options: { spec: specOption, thread: threadOption, json: jsonOption },
+          async run(input, ctx) {
+            const id = parseId(input.positionals.id);
+            const patch = parseSpec(input.options.spec, todoPatchSchema);
+            const caller = await resolveCaller(input.options.thread, ctx);
+            try {
+              const { todo } = await service.reopen(caller, id, patch);
+              return reply(
+                input.options.json,
+                todo,
+                `Reopened todo ${formatTodoLine(todo)}`,
               );
             } catch (cause) {
               return cliError(cause);

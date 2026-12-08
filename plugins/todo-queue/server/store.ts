@@ -297,6 +297,91 @@ export class TodoStore {
   }
 
   /**
+   * Open a finished todo again with new content. The answer it was closed
+   * with moves into the history, at the time it was given, so nothing the
+   * user said is lost. Null when the todo is not answered or withdrawn.
+   */
+  reopen(input: {
+    id: number;
+    todo: NormalizedTodo;
+    note: string;
+    /** The answer the todo was closed with, as the history shows it. */
+    earlierAnswer: string | null;
+    threadTitle: string | null;
+    hostId: string | null;
+    nowMs: number;
+  }): Todo | null {
+    const apply = this.db.transaction((): Todo | null => {
+      const current = this.get(input.id);
+      if (
+        current === null ||
+        (current.status !== "answered" && current.status !== "withdrawn")
+      ) {
+        return null;
+      }
+      const revision = current.revision + 1;
+      let history = current.history;
+      if (input.earlierAnswer !== null) {
+        const answeredAtMs = current.closedAtMs ?? input.nowMs;
+        // The agent may have replied in chat since: the answer goes before.
+        const after = history.findIndex((entry) => entry.atMs >= answeredAtMs);
+        const answer: TodoHistoryEntry = {
+          atMs: answeredAtMs,
+          by: "user",
+          kind: "answer",
+          text: input.earlierAnswer,
+          revision: null,
+          messageSeq: null,
+        };
+        history =
+          after === -1
+            ? [...history, answer]
+            : [...history.slice(0, after), answer, ...history.slice(after)];
+      }
+      history = appendHistory(history, {
+        atMs: input.nowMs,
+        by: "agent",
+        kind: "reopen",
+        text: input.note,
+        revision,
+        messageSeq: null,
+      });
+      const { todo } = input;
+      this.db
+        .prepare(
+          `UPDATE todos SET
+            status = 'open', type = ?, priority = ?, title = ?,
+            recommendation = ?, points = ?, questions = ?, details = ?,
+            revision = ?, change_note = ?, history = ?, updated_at_ms = ?,
+            closed_at_ms = NULL, close_reason = NULL, answers = NULL,
+            delivery = NULL, delivery_error = NULL, deferred_until_ms = NULL,
+            reply_unseen = 0,
+            thread_title = COALESCE(?, thread_title),
+            host_id = COALESCE(?, host_id)
+           WHERE id = ? AND status IN ('answered', 'withdrawn')`,
+        )
+        .run(
+          todo.type,
+          todo.priority,
+          todo.title,
+          todo.recommendation,
+          JSON.stringify(todo.points),
+          JSON.stringify(todo.questions),
+          todo.details,
+          revision,
+          input.note,
+          JSON.stringify(history),
+          input.nowMs,
+          input.threadTitle,
+          input.hostId,
+          input.id,
+        );
+      return this.require(input.id);
+    });
+    return apply();
+  }
+
+  /**
    * Record something the user sent while keeping the todo open, against the
    * revision they saw. Null when it is not open any more or has been updated
    * since.

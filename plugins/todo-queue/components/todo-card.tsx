@@ -10,9 +10,11 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from "react";
+import { experimental_usePluginId } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
+import { loadDraft, saveDraft } from "@/lib/draft-store";
 import { isActivatedByEnter, ownsKeys } from "@/lib/keys";
 import {
   deferChoices,
@@ -35,7 +37,13 @@ import {
 } from "../shared/model";
 import { RichMarkdown, RichText, type LinkContext } from "./rich-text";
 
-export type Freshness = "new" | "updated";
+export type Freshness = "new" | "updated" | "reopened";
+
+const FRESHNESS_LABEL: Record<Freshness, string> = {
+  new: "New",
+  updated: "Updated",
+  reopened: "Reopened",
+};
 
 /** The user's answer to one question, as the card sends it. */
 export interface AnswerInput {
@@ -339,10 +347,27 @@ interface AnswerDraft {
 /** A key pressed on the card, offered to its form; true when the form used it. */
 type FormKeyHandler = (event: KeyboardEvent<HTMLElement>) => boolean;
 
-function QuestionHeading({ position, ask }: { position: number; ask: ReactNode }) {
+function QuestionHeading({
+  position,
+  ask,
+  active,
+}: {
+  position: number;
+  ask: ReactNode;
+  /** The question the option and note keys act on. */
+  active: boolean;
+}) {
   return (
     <p className="text-sm font-medium leading-snug text-foreground">
-      <span className="text-muted-foreground">{position}.</span> {ask}
+      <span
+        className={cn(
+          "mr-1 inline-flex min-w-5 justify-center rounded px-1",
+          active ? "bg-primary text-primary-foreground" : "text-muted-foreground",
+        )}
+      >
+        {position}.
+      </span>{" "}
+      {ask}
     </p>
   );
 }
@@ -465,7 +490,53 @@ function AnswerForm({
     // With no options the text is the answer, so its field is always shown.
     noteOpen: question.options.length === 0,
   });
-  const [drafts, setDrafts] = useState<AnswerDraft[]>(() => questions.map(blank));
+  // An update can reorder or replace questions and options. A pick made
+  // against the old list must not carry over to whatever now sits at that
+  // position; text typed for a question that is still there is kept.
+  const questionsKey = JSON.stringify(
+    questions.map((question) => [
+      question.ask,
+      question.options.map((entry) => entry.label),
+    ]),
+  );
+  // What was picked and typed outlives the form: a reload of the page or of
+  // the plugin, or a look at another thread, must not lose it.
+  const pluginId = experimental_usePluginId();
+  const [drafts, setDrafts] = useState<AnswerDraft[]>(() => {
+    const kept = loadDraft(pluginId, todo.id, Date.now());
+    return questions.map((question, index) => {
+      const fresh = blank(question);
+      const before = kept?.answers[index];
+      if (before === undefined || before.ask !== question.ask) return fresh;
+      const pickHolds =
+        kept?.key === questionsKey &&
+        before.option !== null &&
+        before.option >= 1 &&
+        before.option <= question.options.length;
+      return {
+        ...fresh,
+        option: pickHolds ? before.option : null,
+        text: before.text.slice(0, MAX_ANSWER_TEXT),
+        noteOpen: fresh.noteOpen || before.noteOpen || before.text !== "",
+      };
+    });
+  });
+  // Once the form's content is sent there is nothing left to keep.
+  const settled = useRef(false);
+  useEffect(() => {
+    if (settled.current) return;
+    const filled = drafts.some((draft) => draft.option !== null || draft.text !== "");
+    saveDraft(
+      pluginId,
+      todo.id,
+      filled ? { key: questionsKey, answers: drafts } : null,
+      Date.now(),
+    );
+  }, [drafts, questionsKey, pluginId, todo.id]);
+  const forget = () => {
+    settled.current = true;
+    saveDraft(pluginId, todo.id, null, Date.now());
+  };
   const [confirmingDismiss, setConfirmingDismiss] = useState(false);
   const [deferring, setDeferring] = useState(false);
   // The question the option and note hotkeys act on.
@@ -477,16 +548,11 @@ function AnswerForm({
   const [focusField, setFocusField] = useState<number | null>(null);
   const caret = useRef<{ index: number; at: number } | null>(null);
 
-  // An update can reorder or replace questions and options. A pick made
-  // against the old list must not carry over to whatever now sits at that
-  // position; text typed for a question that is still there is kept.
-  const questionsKey = JSON.stringify(
-    questions.map((question) => [
-      question.ask,
-      question.options.map((entry) => entry.label),
-    ]),
-  );
+  const draftsKey = useRef(questionsKey);
   useEffect(() => {
+    // Not on the first render: what the browser kept was just put back.
+    if (draftsKey.current === questionsKey) return;
+    draftsKey.current = questionsKey;
     setDrafts((previous) =>
       questions.map((question, index) => {
         const before = previous[index];
@@ -540,7 +606,10 @@ function AnswerForm({
   ).length;
   const canSend = answeredCount === questions.length;
   const send = () => {
-    run(() => actions.answer(todo, answers));
+    run(async () => {
+      await actions.answer(todo, answers);
+      forget();
+    });
   };
   // Sending without closing carries only what the user entered: the one
   // option of a single-option todo is not theirs until they close with it.
@@ -584,11 +653,22 @@ function AnswerForm({
     );
   };
   // The first press picks the recommended option; later ones move from it.
+  // With one question the list wraps around. With several, a press at the
+  // end of a list moves on to the next question, without picking in it.
   const stepOption = (step: 1 | -1) => {
     const question = questions[active];
-    const count = question?.options.length ?? 0;
-    if (question === undefined || singleOption || count === 0) return;
+    if (question === undefined || singleOption) return;
+    const count = question.options.length;
     const current = drafts[active]?.option ?? null;
+    if (several) {
+      const atEnd =
+        count === 0 || (current !== null && current === (step === 1 ? count : 1));
+      if (atEnd) {
+        setActiveIndex(Math.min(Math.max(active + step, 0), questions.length - 1));
+        return;
+      }
+    }
+    if (count === 0) return;
     const next =
       current === null
         ? (question.recommended ?? (step === 1 ? 1 : count))
@@ -665,15 +745,20 @@ function AnswerForm({
             aria-current={several && selected && index === active ? "true" : undefined}
             className={cn(
               "space-y-1.5",
-              // The bar marks the question the option and note keys act on.
-              several ? "border-l-2 pl-2" : "",
+              // The bar and the tint mark the question the option and note
+              // keys act on.
+              several ? "rounded-r-md border-l-2 py-1 pl-2" : "",
               several && selected && index === active
-                ? "border-primary/60"
+                ? "border-primary bg-primary/5"
                 : "border-transparent",
             )}
           >
             {several ? (
-              <QuestionHeading position={position} ask={render(ask)} />
+              <QuestionHeading
+                position={position}
+                ask={render(ask)}
+                active={selected && index === active}
+              />
             ) : null}
             {hasOptions && !singleOption ? (
               <ul
@@ -788,7 +873,12 @@ function AnswerForm({
               size="sm"
               variant="destructive"
               disabled={busy}
-              onClick={() => run(() => actions.dismiss(todo, dismissNote))}
+              onClick={() =>
+                run(async () => {
+                  await actions.dismiss(todo, dismissNote);
+                  forget();
+                })
+              }
             >
               Dismiss todo
             </Button>
@@ -843,12 +933,16 @@ const HISTORY_WHO: Record<TodoHistoryEntry["kind"], string> = {
   update: "Agent updated",
   note: "You sent",
   reply: "Agent replied in chat",
+  answer: "You answered",
+  reopen: "Agent reopened",
 };
 
 const HISTORY_ICON: Record<TodoHistoryEntry["kind"], string> = {
   update: "Edit",
   note: "User",
   reply: "MessageSquare",
+  answer: "User",
+  reopen: "RotateCcw",
 };
 
 /**
@@ -939,7 +1033,7 @@ function History({
               className={cn(
                 "min-w-0 max-w-full text-foreground",
                 mine ? "max-w-[85%] rounded-2xl bg-state-hover px-3 py-1.5" : "",
-                entry.kind === "update"
+                entry.kind === "update" || entry.kind === "reopen"
                   ? "rounded-md border border-border px-3 py-1.5"
                   : "",
               )}
@@ -958,6 +1052,14 @@ function History({
     </ol>
   );
 }
+
+const LATEST_LEAD: Record<TodoHistoryEntry["kind"], string> = {
+  update: "Updated",
+  note: "You sent",
+  reply: "Agent replied",
+  answer: "You answered",
+  reopen: "Reopened",
+};
 
 // A latest message longer than this is cut, where the card cannot measure it.
 const LONG_ACTIVITY_CHARS = 240;
@@ -1007,12 +1109,7 @@ function LatestActivity({
   if (latest === undefined) return null;
 
   const when = relativeTime(latest.atMs, nowMs);
-  const lead =
-    latest.kind === "update"
-      ? `Updated ${when}`
-      : latest.kind === "reply"
-        ? `Agent replied ${when}`
-        : `You sent ${when}`;
+  const lead = `${LATEST_LEAD[latest.kind]} ${when}`;
   const long = overflows ?? looksLong(text);
   return (
     <div className="text-xs text-muted-foreground" data-testid="latest-activity">
@@ -1074,7 +1171,7 @@ function AnsweredQuestions({
         return (
           <div key={`${position}:${ask}`} className="space-y-1.5">
             {titled ? null : (
-              <QuestionHeading position={position} ask={render(ask)} />
+              <QuestionHeading position={position} ask={render(ask)} active={false} />
             )}
             {listed ? (
               <ul
@@ -1194,11 +1291,13 @@ export function TodoCard({
       onKeyDown={onKeyDown}
       className={cn(
         "space-y-2.5 rounded-lg border bg-card p-3 outline-none",
-        open && todo.priority === "urgent"
-          ? "border-destructive/50"
-          : "border-border",
+        // The selected card is told by its border alone, one line thick.
+        selected
+          ? "border-primary"
+          : open && todo.priority === "urgent"
+            ? "border-destructive/50"
+            : "border-border",
         open ? "" : "opacity-90",
-        selected ? "ring-2 ring-primary/60" : "",
       )}
     >
       <header className="flex flex-wrap items-center gap-1.5">
@@ -1213,7 +1312,7 @@ export function TodoCard({
         )}
         {freshness === null ? null : (
           <Pill className="border-primary/40 bg-primary/10 text-primary">
-            {freshness === "new" ? "New" : "Updated"}
+            {FRESHNESS_LABEL[freshness]}
           </Pill>
         )}
         {awaitsAgent(todo) ? (

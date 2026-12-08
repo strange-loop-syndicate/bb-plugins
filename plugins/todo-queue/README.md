@@ -14,6 +14,16 @@
 - **Deferred** list. Todos you set aside until later. They leave the open list and the badge until their time comes.
 - **Done** status on the page and the tab. Every answered, dismissed and withdrawn todo, with the answer you gave.
 
+![The Todos page: todos from every thread, with filters, counts, one todo selected and the hotkeys listed at the bottom](docs/screenshots/todos-page.png)
+
+*The Todos page. The second todo is selected; its keys are listed at the bottom.*
+
+![A thread with its Todos tab open: the todo's options and its history beside the chat](docs/screenshots/thread-tab.png)
+
+*The Todos tab beside a thread's chat, with a todo's history open.*
+
+Both screenshots show made-up projects and todos.
+
 ## Answering
 
 - **Pick an option**, add a note, or type a free-text answer.
@@ -24,6 +34,8 @@
 - **History** under a todo reads like the chat, oldest first: your notes on the right, the agent's updates and chat replies on the left, with their formatting (bold, lists, code, links).
 - **The newest message** also shows under the title. A long one is cut to a few lines, and **More** opens the rest in place.
 - **Send again** appears when a thread could not be reached. The answer is kept.
+- **An answer you have not sent** stays in the form: what you picked and typed is kept in your browser, so a reload or a look at another thread does not lose it. It is dropped once sent, or after 30 days.
+- **Reopened** marks a todo the agent opened again after you answered it, with its reason on top and your earlier answer in the history. You can turn reopening off in the settings. A todo you dismissed is never reopened.
 - **Dismiss** closes a todo without an answer and tells the thread to stop waiting.
 
 ## A todo from a chat message
@@ -41,14 +53,15 @@ Click a todo or press Down to select it. The keys then act on that todo.
 | Key | What it does |
 |---|---|
 | Up / Down | Select the previous or next todo |
-| Shift+Up / Shift+Down | Switch the option. The first press picks the recommended one |
-| Shift+Left / Shift+Right | Switch the question, in a todo with several |
+| Shift+Up / Shift+Down | Switch the option. The first press picks the recommended one. In a todo with several questions, a press at the end of a list moves on to the next question |
+| Shift+Left / Shift+Right | Switch the question, in a todo with several, leaving its picks as they are |
 | Enter | Send and dismiss |
 | Shift+Enter | Send only |
 | Right / Left | Open or close the details |
 | Alt+A | Add a note to the selected question |
 
 - **The keys are listed** under the list while a todo is selected.
+- **The selected question** has its number filled in and a tinted background.
 - **In a note field** Enter and Shift+Enter send the same way, Alt+Enter starts a new line, and Escape goes back to the todo.
 - **Enter that cannot send** says what is missing and points at the question still to answer.
 - **After you send a todo** the next one is selected, and Enter is ignored for a moment so a double press does not answer it unread.
@@ -69,7 +82,8 @@ Click a todo or press Down to select it. The keys then act on that todo.
 | Open todos per thread | 5 | At the cap, an agent must update or close one first |
 | Allow a details section | On | Off rejects extra markdown under a todo |
 | Notify me about urgent todos | On | Push through the Push Notifications plugin |
-| Notify me about follow-ups | On | Push when an agent updates a todo you sent a note on, and when a deferred todo is back |
+| Notify me about follow-ups | On | Push when an agent updates a todo you sent a note on, when a deferred todo is back, and when an agent reopens a todo |
+| Let agents reopen todos | On | An agent may open a todo again after you answered it or after it withdrew it. Off: it has to add a new todo |
 | Reference links | Empty | One rule per line, `PREFIX=URL with {key}`, e.g. `M=https://linear.app/acme/issue/{key}` |
 | Answer delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |
 
@@ -120,6 +134,7 @@ A todo over a limit is rejected with every overage listed.
 | `user_todo_add` | `bb todo add --spec '<json>'` | File a todo for this thread. Refused at the thread's cap. |
 | `user_todo_update` | `bb todo update <id> --spec '<json>'` | Replace fields of an open todo. Needs a one-line `note` on what changed. |
 | `user_todo_close` | `bb todo close <id> --reason '<why>'` | Withdraw a todo that is no longer needed. |
+| `user_todo_reopen` | `bb todo reopen <id> --spec '<json>'` | Open an answered or withdrawn todo again. Needs a one-line `note` on why; other fields replace the stored ones. Refused for a dismissed todo, at the thread's cap, and when the setting is off. |
 | `user_todo_list` | `bb todo list [--status open\|done\|all] [--all]` | List this thread's todos, or every thread's with `--all`. |
 | | `bb todo show <id>` | Print one todo in full. |
 
@@ -131,6 +146,7 @@ A thread changes only its own todos. The bundled `todo-queue` skill explains how
 - **All or nothing:** the user answers every question of a todo in one go.
 - **Note message:** `[Todo #12 note]`, with the same `Choice:` and `Note:` lines for what the user filled in, and a line saying the todo stays open. The agent reports the outcome with `user_todo_update`.
 - **Agent's chat reply:** after an answer or a note reaches the thread, the text of the agent's next finished turn is saved to the todo's history (first 3,000 characters; code blocks and lines that only drive a chat widget are left out). A message queued behind a running turn counts from the moment it is dispatched.
+- **Reopening:** the todo is open again under the same id with the next revision. The answer it was closed with moves into its history, and the agent reads it back in the tool's result. The user gets a follow-up push.
 - **Deferral:** `user_todo_list` shows `deferred by the user until <time>`. No message is sent to the thread.
 - **Dismiss message:** `[Todo #12 dismissed]`, with an instruction to stop waiting.
 - **Stale answer:** an answer names the revision the user saw. The plugin refuses it when the agent has updated the todo since.
@@ -150,8 +166,10 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `skills/todo-queue/` | The agent skill |
 | `lib/references.ts` | Finds the references in a todo and writes them as links |
 | `lib/keys.ts` | Which control a key press belongs to, and the hotkey legend |
+| `lib/draft-store.ts` | Keeps an unsent answer in the browser |
 | `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message, and the text the agent reads for it |
 | `components/todo-request-card.tsx` | The note card behind Create a todo |
 | `tests/` | Model, server, queue, reference and UI tests |
+| `docs/screenshots/` | The example screenshots above |
 
 Run `npm run typecheck` and `npm test`. The tests use BB's plugin SDK test host and a rendered app. For a live smoke test, run `bb todo add --spec '<json>'` in a thread, answer the todo on the Todos page, and confirm the answer message arrives in that thread.

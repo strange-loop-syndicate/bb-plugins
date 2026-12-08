@@ -111,6 +111,7 @@ describe("agent tools", () => {
       "user_todo_add",
       "user_todo_update",
       "user_todo_close",
+      "user_todo_reopen",
       "user_todo_list",
     ]);
     // One block of guidance, attached once so it is not repeated per tool.
@@ -122,6 +123,7 @@ describe("agent tools", () => {
     expect(instructions).toContain("Use UI blocks and other plugins only to show things");
     expect(instructions).toContain("go in one todo as `questions` (up to 4)");
     expect(instructions).toContain("call user_todo_update on the existing todo");
+    expect(instructions).toContain("open it again with user_todo_reopen");
     expect(instructions.length).toBeLessThanOrEqual(4096);
   });
 
@@ -727,6 +729,220 @@ describe("the agent's chat reply", () => {
   });
 });
 
+describe("reopening", () => {
+  const idle = (threadId: string, lastAssistantText: string | null) => ({
+    thread: makeThreadResponse({ id: threadId }),
+    lastAssistantText,
+  });
+  const steps = (todo: Todo) =>
+    todo.history.map((entry) => [entry.by, entry.kind, entry.text]);
+
+  it("opens an answered todo again and keeps the earlier answer in its history", async () => {
+    const { tool, rpc, only, harness, pushes } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("answer", {
+      id: 1,
+      revision: 1,
+      answers: [{ option: 2, text: "Redis is already there" }],
+    });
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", "Noted, moving to BullMQ."),
+    );
+
+    const result = await tool("user_todo_reopen", {
+      id: 1,
+      note: "Which Redis: the shared one or a new one?",
+      options: [{ label: "Shared" }, { label: "New instance" }],
+      recommended: 1,
+    });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).toContain(
+      'Reopened todo #1 [decide · normal] "Pick the queue backend" (rev 2).',
+    );
+    // The agent reads back what the user had said, even if it never arrived.
+    expect(result.text).toContain(
+      "The user's earlier answer stays in its history: BullMQ — Redis is already there",
+    );
+    const todo = await only();
+    expect(todo).toMatchObject({
+      status: "open",
+      revision: 2,
+      // Not seen yet: it shows as reopened until the user looks at it.
+      seenRevision: 1,
+      answers: null,
+      closedAtMs: null,
+      delivery: null,
+      changeNote: "Which Redis: the shared one or a new one?",
+    });
+    expect(todo.questions[0]?.options.map((option) => option.label)).toEqual([
+      "Shared",
+      "New instance",
+    ]);
+    // The answer sits where it was given, before the agent's chat reply.
+    expect(steps(todo)).toEqual([
+      ["user", "answer", "BullMQ — Redis is already there"],
+      ["agent", "reply", "Noted, moving to BullMQ."],
+      ["agent", "reopen", "Which Redis: the shared one or a new one?"],
+    ]);
+    // The user had closed it, so they are told.
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatchObject({
+      method: "notifications.send",
+      input: {
+        title: "Todo reopened: Pick the queue backend",
+        body: "Which Redis: the shared one or a new one?",
+        threadId: "thr_a",
+      },
+    });
+
+    // It is an ordinary open todo again.
+    const again = await rpc<Todo>("answer", {
+      id: 1,
+      revision: 2,
+      answers: [{ option: 1, text: null }],
+    });
+    expect(again).toMatchObject({ status: "answered", delivery: "sent" });
+    expect(again.answers?.[0]).toMatchObject({ optionLabel: "Shared" });
+  });
+
+  it("opens a todo the agent withdrew, with the question as it was", async () => {
+    const { tool, only } = await setup();
+    await tool("user_todo_add", decide);
+    await tool("user_todo_close", { id: 1, reason: "Solved another way" });
+
+    const result = await tool("user_todo_reopen", {
+      id: 1,
+      note: "The other way failed in staging",
+    });
+
+    expect(result.isError).toBe(false);
+    expect(result.text).not.toContain("earlier answer");
+    const todo = await only();
+    expect(todo).toMatchObject({ status: "open", closeReason: null, revision: 2 });
+    expect(todo.questions[0]?.options.map((option) => option.label)).toEqual([
+      "pg-boss",
+      "BullMQ",
+    ]);
+    expect(steps(todo)).toEqual([
+      ["agent", "reopen", "The other way failed in staging"],
+    ]);
+  });
+
+  it("keeps every answer of a todo with several questions", async () => {
+    const { tool, rpc, only } = await setup();
+    const added = await tool("user_todo_add", {
+      type: "ask",
+      title: "Launch plan",
+      recommendation: "Go on Monday with the Pro plan first.",
+      questions: [
+        { ask: "Which day?", options: [{ label: "Monday" }, { label: "Friday" }], recommended: 1 },
+        { ask: "Who announces it?" },
+      ],
+    });
+    expect(added.isError).toBe(false);
+    await rpc("answer", {
+      id: 1,
+      revision: 1,
+      answers: [
+        { option: 1, text: null },
+        { option: null, text: "Marketing" },
+      ],
+    });
+
+    await tool("user_todo_reopen", { id: 1, note: "Monday is a holiday" });
+
+    expect(steps(await only())).toEqual([
+      ["user", "answer", "Q1: Monday\nQ2: Marketing"],
+      ["agent", "reopen", "Monday is a holiday"],
+    ]);
+  });
+
+  it("leaves a todo the user dismissed closed", async () => {
+    const { tool, rpc, only } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("dismiss", { id: 1, note: "Not now" });
+
+    const result = await tool("user_todo_reopen", { id: 1, note: "Still needed" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("was dismissed by the user, so it stays closed");
+    expect((await only()).status).toBe("dismissed");
+  });
+
+  it("refuses an open todo, another thread's todo and a missing reason", async () => {
+    const { tool, rpc, only } = await setup();
+    await tool("user_todo_add", decide);
+
+    const open = await tool("user_todo_reopen", { id: 1, note: "Again" });
+    expect(open.isError).toBe(true);
+    expect(open.text).toContain("is already open. Change it with user_todo_update.");
+
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    const foreign = await tool("user_todo_reopen", { id: 1, note: "Again" }, OTHER_THREAD);
+    expect(foreign.isError).toBe(true);
+    expect(foreign.text).toContain("belongs to another thread");
+
+    const silent = await tool("user_todo_reopen", { id: 1, note: "  " });
+    expect(silent.isError).toBe(true);
+    expect(silent.text).toContain("note is empty: say why you need the user on this again.");
+    expect((await only()).status).toBe("answered");
+  });
+
+  it("counts a reopened todo toward the thread's cap", async () => {
+    const { tool, rpc, list } = await setup({ settings: { maxOpenPerThread: 1 } });
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    await tool("user_todo_add", { ...decide, title: "Pick the cache" });
+
+    const result = await tool("user_todo_reopen", { id: 1, note: "One more thing" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("this thread already has 1 open todos; the limit is 1.");
+    expect(await list({ status: "open" })).toHaveLength(1);
+  });
+
+  it("tells an agent that changes a finished todo how to open it again", async () => {
+    const { tool, rpc } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+
+    const result = await tool("user_todo_update", { id: 1, note: "More", priority: "high" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("is answered, not open, so it cannot change.");
+    expect(result.text).toContain("open it again with user_todo_reopen");
+  });
+
+  it("can be turned off in the settings", async () => {
+    const { tool, rpc, only, harness } = await setup({ settings: { allowReopen: false } });
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+
+    const result = await tool("user_todo_reopen", { id: 1, note: "One more thing" });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("reopening is turned off in the Todo Queue settings");
+    expect((await only()).status).toBe("answered");
+
+    // Nothing points agents at a tool that refuses.
+    const update = await tool("user_todo_update", { id: 1, note: "More", priority: "high" });
+    expect(update.text).toContain("Add a new todo if you still need the user.");
+    expect(update.text).not.toContain("user_todo_reopen");
+    const instructions =
+      harness.inspection.registrations.agentTools[0]?.instructions ?? "";
+    expect(instructions).not.toContain("user_todo_reopen");
+  });
+
+  it("stays quiet when follow-up notifications are off", async () => {
+    const { tool, rpc, pushes } = await setup({ settings: { pushFollowUps: false } });
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    await tool("user_todo_reopen", { id: 1, note: "One more thing" });
+    expect(pushes).toEqual([]);
+  });
+});
+
 describe("deferring", () => {
   const NOW = Date.UTC(2026, 11, 8, 10, 0, 0);
   const HOUR = 3_600_000;
@@ -1249,6 +1465,16 @@ describe("bb todo", () => {
     const closed = await run(["close", "1", "--reason", "No longer needed"]);
     expect(closed.exitCode).toBe(0);
     expect((await run(["list"])).stdout).toBe("No todos.");
+
+    const reopened = await run([
+      "reopen",
+      "1",
+      "--spec",
+      JSON.stringify({ note: "Needed after all" }),
+    ]);
+    expect(reopened.stdout).toBe(
+      'Reopened todo #1 [decide · urgent] "Pick the queue backend" (rev 3)',
+    );
   });
 
   it("explains a bad spec and a missing thread", async () => {

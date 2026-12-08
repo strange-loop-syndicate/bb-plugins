@@ -1,6 +1,6 @@
 ---
 name: todo-queue
-description: File, update and close todos for the user in BB's Todo Queue (user_todo_add, user_todo_update, user_todo_close, user_todo_list, or the `bb todo` CLI). The queue is the only way to ask the user. Use when you need an answer, decision, review, approval or action from the user, when you have several related questions, when a pending ask changed, or when the user's answer arrives as a "[Todo #N answered]" or "[Todo #N note]" message.
+description: File, update, close and reopen todos for the user in BB's Todo Queue (user_todo_add, user_todo_update, user_todo_close, user_todo_reopen, user_todo_list, or the `bb todo` CLI). The queue is the only way to ask the user. Use when you need an answer, decision, review, approval or action from the user, when you have several related questions, when a pending ask changed, or when the user's answer arrives as a "[Todo #N answered]" or "[Todo #N note]" message.
 ---
 
 # Todo Queue
@@ -135,6 +135,7 @@ becomes a link:
   new `questions` list. `questions` replaces every question; `options` turns
   the todo back into one question asked by its title.
 - **No longer needed:** `user_todo_close` with a one-line reason.
+- **Needed again on a finished todo:** `user_todo_reopen`, see below.
 - **Before adding:** call `user_todo_list`. A thread has a cap on open todos;
   at the cap, update or close one first.
 - A thread can change only its own todos.
@@ -189,6 +190,25 @@ So the first lines of that chat reply should say what you did with the answer.
 Update notes and chat replies show with their Markdown (bold, lists, links);
 only the first lines of the newest one show until the user opens it.
 
+### Reopening a finished todo
+
+When a todo is finished and you need the user on the same topic again, open
+it again with `user_todo_reopen` instead of filing a new one. The user keeps
+one todo with the whole exchange.
+
+- **When:** their answer leaves something you cannot act on, or what they
+  reviewed or approved has changed since.
+- **How:** pass the id, a one-line `note` on why, and the fields to replace:
+  usually the question and options you now need answered. Left out, the todo
+  asks what it asked before.
+- **What stays:** the earlier answer moves into the todo's history, and the
+  tool's result repeats it to you.
+- **Not for:** thanks, a confirmation or a progress report. Say those in chat.
+  Another topic gets a new todo.
+- **Refused:** a todo the user dismissed stays closed, a reopened todo counts
+  toward the thread's cap, and the user can turn reopening off. The refusal
+  says which applies; file a new todo only when something new came up.
+
 ### Deferred todos
 
 The user can set a todo aside until a later time. `user_todo_list` then shows
@@ -222,6 +242,7 @@ Use the CLI, which does the same:
 | `bb todo add --spec '<json>'` | Add a todo (the JSON above) |
 | `bb todo update <id> --spec '<json>'` | Changed fields plus `note` |
 | `bb todo close <id> --reason '<why>'` | Withdraw a todo |
+| `bb todo reopen <id> --spec '<json>'` | Open a finished todo again; `note` plus changed fields |
 
 Add `--json` when the output drives code. Quote `--spec` with single quotes.
 Only the user answers or dismisses a todo, in the app.

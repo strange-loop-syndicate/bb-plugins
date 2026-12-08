@@ -52,6 +52,8 @@ export interface ServicePolicy extends TodoPolicy {
    * deferred todo comes back.
    */
   pushFollowUps: boolean;
+  /** Lets an agent open a todo again after the user answered it. */
+  allowReopen: boolean;
 }
 
 /** What one question got from the user, before it is checked. */
@@ -102,7 +104,9 @@ export interface CallerThread {
 
 export const DELETED_THREAD_REASON = "The thread was deleted.";
 
-const AGENT_REOPEN_HINT = " Add a new todo if you still need the user.";
+const NEW_TODO_HINT = " Add a new todo if you still need the user.";
+const REOPEN_HINT =
+  " If you need the user on the same topic again, open it again with user_todo_reopen; for another topic add a new todo.";
 
 export class TodoService {
   constructor(private readonly deps: ServiceDeps) {}
@@ -153,8 +157,8 @@ export class TodoService {
     id: number,
     patch: TodoPatch,
   ): Promise<Todo> {
-    const current = this.ownOpenTodo(caller, id);
     const policy = await this.deps.policy();
+    const current = this.ownOpenTodo(caller, id, policy);
     const problems: string[] = [];
 
     const { note: rawNote, ...fields } = patch;
@@ -189,7 +193,7 @@ export class TodoService {
       hostId: await this.deps.threadHost(caller.threadId),
       nowMs: this.deps.now(),
     });
-    if (updated === null) throw this.notOpen(id, AGENT_REOPEN_HINT);
+    if (updated === null) throw this.notOpen(id, this.closedHint(id, policy));
     this.deps.changed();
     const becameUrgent =
       updated.priority === "urgent" && current.priority !== "urgent";
@@ -211,8 +215,8 @@ export class TodoService {
     id: number,
     reason: string,
   ): Promise<Todo> {
-    this.ownOpenTodo(caller, id);
     const policy = await this.deps.policy();
+    this.ownOpenTodo(caller, id, policy);
     const line = singleLine(reason);
     const problems: string[] = [];
     if (line === "") problems.push("reason is empty: say why it is no longer needed.");
@@ -233,9 +237,104 @@ export class TodoService {
       reason: line,
       nowMs: this.deps.now(),
     });
-    if (closed === null) throw this.notOpen(id, AGENT_REOPEN_HINT);
+    if (closed === null) throw this.notOpen(id, this.closedHint(id, policy));
     this.deps.changed();
     return closed;
+  }
+
+  /**
+   * Open one of the thread's finished todos again, because the agent needs
+   * the user on the same topic once more. Only a todo the user answered or
+   * the agent withdrew: a dismissal is the user saying no.
+   */
+  async reopen(
+    caller: CallerThread,
+    id: number,
+    patch: TodoPatch,
+  ): Promise<{ todo: Todo; earlierAnswer: string | null }> {
+    const policy = await this.deps.policy();
+    if (!policy.allowReopen) {
+      throw new TodoError(
+        "forbidden",
+        `Todo #${id} not reopened: reopening is turned off in the Todo Queue settings.${NEW_TODO_HINT}`,
+      );
+    }
+    const current = this.ownTodo(caller, id);
+    if (current.status === "open") {
+      throw new TodoError(
+        "conflict",
+        `Todo #${id} is already open. Change it with user_todo_update.`,
+      );
+    }
+    if (current.status === "dismissed") {
+      throw new TodoError(
+        "conflict",
+        `Todo #${id} was dismissed by the user, so it stays closed. Add a new todo only if something new came up that they must see.`,
+      );
+    }
+    const { store } = this.deps;
+    const openNow = store.list({ threadId: caller.threadId, status: "open" });
+    if (openNow.todos.length >= policy.maxOpenPerThread) {
+      throw new TodoError(
+        "conflict",
+        [
+          `Todo #${id} not reopened: this thread already has ${openNow.todos.length} open todos; the limit is ${policy.maxOpenPerThread}.`,
+          "Update the one this belongs to, or close one that is no longer needed:",
+          ...openNow.todos.map((todo) => `  ${formatTodoLine(todo)}`),
+        ].join("\n"),
+      );
+    }
+
+    const problems: string[] = [];
+    const note = singleLine(patch.note);
+    if (note === "") {
+      problems.push("note is empty: say why you need the user on this again.");
+    }
+    if (charLength(note) > policy.limits.note) {
+      problems.push(
+        `note is ${charLength(note)} characters; the limit is ${policy.limits.note}.`,
+      );
+    }
+    const normalized = normalizeDraft(applyPatch(current, patch), policy);
+    if (!normalized.ok) problems.push(...normalized.problems);
+    if (problems.length > 0 || !normalized.ok) {
+      throw new TodoError(
+        "invalid",
+        formatProblems(`Todo #${id} not reopened`, problems),
+      );
+    }
+
+    const earlierAnswer =
+      current.status === "answered" && current.answers !== null
+        ? summarizeNote(current, current.answers)
+        : null;
+    const reopened = store.reopen({
+      id,
+      todo: normalized.todo,
+      note,
+      earlierAnswer: earlierAnswer === "" ? null : earlierAnswer,
+      threadTitle: await this.deps.threadTitle(caller.threadId),
+      hostId: await this.deps.threadHost(caller.threadId),
+      nowMs: this.deps.now(),
+    });
+    if (reopened === null) {
+      throw new TodoError(
+        "conflict",
+        `Todo #${id} changed while you were reopening it. Read it with user_todo_list, then try again.`,
+      );
+    }
+    this.deps.changed();
+    if (reopened.priority === "urgent" && policy.pushUrgent) {
+      this.pushUrgent(reopened);
+    } else if (policy.pushFollowUps) {
+      // The user had closed it: they would not look for it on their own.
+      this.push(reopened, {
+        title: `Todo reopened: ${reopened.title}`,
+        body: note,
+        threadId: reopened.threadId,
+      });
+    }
+    return { todo: reopened, earlierAnswer };
   }
 
   list(input: { threadId?: string; status: StatusScope }): {
@@ -575,7 +674,7 @@ export class TodoService {
     });
   }
 
-  private ownOpenTodo(caller: CallerThread, id: number): Todo {
+  private ownTodo(caller: CallerThread, id: number): Todo {
     const todo = this.get(id);
     if (todo.threadId !== caller.threadId) {
       throw new TodoError(
@@ -583,8 +682,25 @@ export class TodoService {
         `Todo #${id} belongs to another thread. A thread can change only its own todos.`,
       );
     }
-    if (todo.status !== "open") throw this.notOpen(id, AGENT_REOPEN_HINT);
     return todo;
+  }
+
+  private ownOpenTodo(
+    caller: CallerThread,
+    id: number,
+    policy: ServicePolicy,
+  ): Todo {
+    const todo = this.ownTodo(caller, id);
+    if (todo.status !== "open") throw this.notOpen(id, this.closedHint(id, policy));
+    return todo;
+  }
+
+  /** What an agent can do about a todo that is closed. */
+  private closedHint(id: number, policy: ServicePolicy): string {
+    const status = this.deps.store.get(id)?.status;
+    return policy.allowReopen && (status === "answered" || status === "withdrawn")
+      ? REOPEN_HINT
+      : NEW_TODO_HINT;
   }
 
   // An option's position can mean something else after an update, so an

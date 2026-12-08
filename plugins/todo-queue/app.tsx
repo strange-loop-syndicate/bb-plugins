@@ -68,8 +68,13 @@ function ThreadTodosTab({ threadId }: ExperimentalThreadTabProps) {
   // BB keeps a closed panel's tab mounted; read only while it is showing.
   const visible = experimental_useTabVisible();
   return (
-    <div className="h-full min-h-0 overflow-y-auto p-3">
-      <QueueView threadId={threadId} visible={visible} />
+    // The space under the list is inside the scrolled content, not padding of
+    // the scroll box: the hotkey legend sticks to the box's content edge and
+    // would otherwise float above a strip of scrolling cards.
+    <div className="h-full min-h-0 overflow-y-auto px-3 pt-3">
+      <div className="pb-3">
+        <QueueView threadId={threadId} visible={visible} />
+      </div>
     </div>
   );
 }

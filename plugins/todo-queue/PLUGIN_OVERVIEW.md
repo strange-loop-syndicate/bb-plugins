@@ -49,9 +49,13 @@ send it.
 
 ## Keyboard
 
-Up and Down move through the todos. Shift with Up or Down switches the option,
-Enter sends and dismisses, Shift+Enter sends only, Right and Left open and
-close the details, and Alt+A adds a note.
+Up and Down move through the todos. Shift with Up or Down switches the option
+and walks on to the next question, Shift with Left or Right switches the
+question, Enter sends and dismisses, Shift+Enter sends only, Right and Left
+open and close the details, and Alt+A adds a note.
+
+What you picked or typed and have not sent yet is kept in your browser, so a
+reload does not lose it.
 
 ## References you can check
 
@@ -69,6 +73,10 @@ buttons to show things, not to collect answers.
 When new information comes up, the agent updates the open todo in place with a
 one-line note on what changed. You see an Updated marker instead of a second
 todo. Each thread has a cap on open todos.
+
+When your answer leaves something open, the agent can reopen the same todo
+with its reason, and your earlier answer stays in the history. A setting turns
+this off, and a todo you dismissed is never reopened.
 
 ## You control the length
 

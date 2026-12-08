@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 import { Icon } from "@/components/ui/icon";
 import { useQueueSummary, useTodoList } from "@/hooks/use-todos";
+import { sweepDrafts } from "@/lib/draft-store";
 import {
   DEFAULT_VIEW,
   countActiveFilters,
@@ -86,7 +87,13 @@ function useNow(intervalMs: number): number {
 /** What the user has not seen yet: the whole todo, or its latest update. */
 function freshnessOf(todo: Todo): Freshness | null {
   if (!isUnseen(todo)) return null;
-  return todo.seenRevision === 0 ? "new" : "updated";
+  if (todo.seenRevision === 0) return "new";
+  // The agent opened it again and has not changed it since.
+  const reopened =
+    todo.seenRevision < todo.revision &&
+    [...todo.history].reverse().find((entry) => entry.revision !== null)?.kind ===
+      "reopen";
+  return reopened ? "reopened" : "updated";
 }
 
 function Notice({ children }: { children: ReactNode }) {
@@ -113,6 +120,8 @@ export function QueueView({
   const pluginId = experimental_usePluginId();
   const storageKey = `${pluginId}:view:${compact ? "thread" : "page"}`;
   const [view, setView] = useState<View>(() => loadView(storageKey));
+  // Unsent answers are kept in the browser; old ones are cleared out here.
+  useEffect(() => sweepDrafts(pluginId, Date.now()), [pluginId]);
   const changeView = useCallback(
     (patch: Partial<View>) => {
       setView((current) => {
@@ -576,7 +585,8 @@ export function QueueView({
       {selectedId === null ? null : (
         <p
           aria-label="Keyboard shortcuts"
-          className="sticky bottom-0 z-10 flex flex-wrap gap-x-3 gap-y-1 border-t border-border bg-background py-1.5 text-[11px] text-muted-foreground"
+          // One pixel past the edge, so no sliver of a card shows under it.
+          className="sticky -bottom-px z-10 flex flex-wrap gap-x-3 gap-y-1 border-t border-border bg-background pb-2 pt-1.5 text-[11px] text-muted-foreground"
         >
           {HOTKEY_LEGEND.map(([keys, does]) => (
             <span key={keys}>

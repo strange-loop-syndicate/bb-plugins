@@ -898,6 +898,66 @@ describe("following up on a todo", () => {
     expect(history.textContent).toContain("Owner-only *link* now");
   });
 
+  it("shows a reopened todo as reopened, with the earlier answer in its history", async () => {
+    const now = Date.now();
+    const { slot } = renderPage([
+      makeTodo({
+        revision: 2,
+        seenRevision: 1,
+        changeNote: "Which Redis: the shared one or a new one?",
+        history: [
+          historyEntry({
+            atMs: now - 30 * 60_000,
+            by: "user",
+            kind: "answer",
+            text: "BullMQ — Redis is already there",
+            revision: null,
+          }),
+          historyEntry({
+            atMs: now - 5 * 60_000,
+            kind: "reopen",
+            text: "Which Redis: the shared one or a new one?",
+            revision: 2,
+          }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+
+    expect(within(card).getByText("Reopened")).toBeTruthy();
+    expect(within(card).queryByText("Updated")).toBeNull();
+    expect(within(card).getByTestId("latest-activity").textContent).toBe(
+      "Reopened 5m agoWhich Redis: the shared one or a new one?",
+    );
+    // It is open again: the form to answer is back.
+    expect(within(card).getAllByRole("radio")).toHaveLength(2);
+
+    fireEvent.click(within(card).getByRole("button", { name: "History (2)" }));
+    const entries = within(within(card).getByRole("list", { name: "History" }))
+      .getAllByRole("listitem")
+      .map((item) => [item.getAttribute("data-kind"), item.textContent]);
+    expect(entries).toEqual([
+      ["answer", "You answered · 30m agoBullMQ — Redis is already there"],
+      ["reopen", "Agent reopened · 5m agoWhich Redis: the shared one or a new one?"],
+    ]);
+  });
+
+  it("calls a reopened todo updated once the agent has changed it again", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        revision: 3,
+        seenRevision: 1,
+        history: [
+          historyEntry({ kind: "reopen", text: "One more thing", revision: 2 }),
+          historyEntry({ atMs: 3_000, text: "Numbers are in", revision: 3 }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    expect(within(card).getByText("Updated")).toBeTruthy();
+    expect(within(card).queryByText("Reopened")).toBeNull();
+  });
+
   it("cuts a long latest message and opens it in place with More", async () => {
     const long = Array.from({ length: 6 }, (_, at) => `Step ${at + 1} is done.`).join("\n\n");
     const { slot } = renderPage([
@@ -1189,6 +1249,95 @@ describe("references in a todo", () => {
   });
 });
 
+describe("an answer not sent yet", () => {
+  const DRAFT_KEY = "todo-queue:draft:1";
+  const picks = (card: HTMLElement) =>
+    within(card)
+      .getAllByRole("radio")
+      .map((option) => option.getAttribute("aria-checked") === "true");
+
+  it("is still there when the list is opened again", async () => {
+    const first = renderPage([makeTodo()]);
+    const card = await first.slot.findByRole("article");
+    fireEvent.click(within(card).getAllByRole("radio")[1] as HTMLElement);
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    fireEvent.change(within(card).getByRole("textbox", { name: "Note" }), {
+      target: { value: "Redis is already there" },
+    });
+
+    // The page or the plugin reloads: every card is built anew.
+    first.slot.unmount();
+    const second = renderPage([makeTodo()]);
+    const again = await second.slot.findByRole("article");
+
+    expect(picks(again)).toEqual([false, true]);
+    const note = within(again).getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement;
+    expect(note.value).toBe("Redis is already there");
+
+    // Sent, it is not kept any longer.
+    fireEvent.click(within(again).getByRole("button", { name: "Send and dismiss" }));
+    await waitFor(() => expect(second.backend.answered).toHaveLength(1));
+    expect(second.backend.answered[0]).toMatchObject({
+      answers: [{ option: 2, text: "Redis is already there" }],
+    });
+    await waitFor(() => expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull());
+  });
+
+  it("is forgotten when it is emptied or sent without closing", async () => {
+    const { slot, backend } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    const option = within(card).getAllByRole("radio")[0] as HTMLElement;
+
+    fireEvent.click(option);
+    await waitFor(() => expect(window.localStorage.getItem(DRAFT_KEY)).not.toBeNull());
+    fireEvent.click(option);
+    await waitFor(() => expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull());
+
+    fireEvent.click(option);
+    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
+    await waitFor(() => expect(backend.noted).toHaveLength(1));
+    await waitFor(() => expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull());
+  });
+
+  it("keeps the text and drops the pick when the options have changed", async () => {
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        key: JSON.stringify([[null, ["pg-boss", "SQS"]]]),
+        answers: [{ ask: null, option: 2, text: "Whichever is cheaper", noteOpen: true }],
+        atMs: Date.now(),
+      }),
+    );
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    // Position 2 is another option now: the pick must not move to it.
+    expect(picks(card)).toEqual([false, false]);
+    const note = within(card).getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement;
+    expect(note.value).toBe("Whichever is cheaper");
+  });
+
+  it("is dropped when it is too old or cannot be read", async () => {
+    window.localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        key: JSON.stringify([[null, ["pg-boss", "BullMQ"]]]),
+        answers: [{ ask: null, option: 1, text: "", noteOpen: false }],
+        atMs: Date.now() - 31 * 24 * 60 * 60 * 1000,
+      }),
+    );
+    window.localStorage.setItem("todo-queue:draft:7", "not json");
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+
+    expect(picks(card)).toEqual([false, false]);
+    await waitFor(() => {
+      expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();
+      expect(window.localStorage.getItem("todo-queue:draft:7")).toBeNull();
+    });
+  });
+});
+
 describe("hotkeys", () => {
   interface Modifiers {
     shiftKey?: boolean;
@@ -1400,6 +1549,78 @@ describe("hotkeys", () => {
         },
       ]);
     });
+  });
+
+  it("walks on into the next question at the end of an option list", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        title: "Launch plan",
+        questions: [
+          {
+            ask: "Which plan goes live first?",
+            options: ["Basic", "Pro", "Team"].map((label) => ({ label, detail: null })),
+            recommended: 2,
+          },
+          {
+            ask: "Which day?",
+            options: ["Monday", "Friday"].map((label) => ({ label, detail: null })),
+            recommended: 1,
+          },
+          { ask: "Who announces it?", options: [], recommended: null },
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    const group = (position: number) =>
+      within(card).getByRole("group", { name: new RegExp(`^Question ${position}`, "u") });
+    const active = () =>
+      [1, 2, 3].find((position) => group(position).getAttribute("aria-current") === "true");
+    const picked = (position: number) =>
+      within(group(position))
+        .queryAllByRole("radio")
+        .map((option) => (option.getAttribute("aria-checked") === "true" ? "x" : "-"))
+        .join("");
+    const down = () => press(card, "ArrowDown", { shiftKey: true });
+    const up = () => press(card, "ArrowUp", { shiftKey: true });
+    focus(card);
+
+    down();
+    down();
+    expect([active(), picked(1), picked(2)]).toEqual([1, "--x", "--"]);
+    // Past the last option: on to the next question, picking nothing in it.
+    down();
+    expect([active(), picked(1), picked(2)]).toEqual([2, "--x", "--"]);
+    down();
+    down();
+    expect([active(), picked(2)]).toEqual([2, "-x"]);
+    // A question with no options is passed through the same way.
+    down();
+    expect(active()).toBe(3);
+    down();
+    expect(active()).toBe(3);
+
+    up();
+    expect([active(), picked(2)]).toEqual([2, "-x"]);
+    up();
+    up();
+    // Back in the first question, its pick is as it was left.
+    expect([active(), picked(1), picked(2)]).toEqual([1, "--x", "x-"]);
+    up();
+    expect([active(), picked(1)]).toEqual([1, "-x-"]);
+  });
+
+  it("marks the selected todo with its border alone", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    const urgent = await slot.findByRole("article", {
+      name: "Todo 2: Approve the production deploy",
+    });
+    expect(urgent.className).toContain("border-destructive/50");
+
+    focus(urgent);
+
+    expect(urgent.className).toContain("border-primary");
+    expect(urgent.className).not.toContain("border-destructive/50");
+    expect(urgent.className).not.toMatch(/\bring-/u);
   });
 
   it("leaves keys to the search box and to buttons", async () => {

@@ -179,20 +179,22 @@ const questionSchema = z.object({
 });
 export type TodoQuestion = z.infer<typeof questionSchema>;
 
-export const HISTORY_KINDS = ["update", "note", "reply"] as const;
+export const HISTORY_KINDS = ["update", "note", "reply", "answer", "reopen"] as const;
 export type TodoHistoryKind = (typeof HISTORY_KINDS)[number];
 
 /**
  * One step in the exchange about a todo: the agent changed it (`update`), the
  * user sent something while keeping it open (`note`), or the agent answered in
- * chat to what the user sent (`reply`).
+ * chat to what the user sent (`reply`). A todo that was reopened also keeps
+ * the answer it was closed with (`answer`) and why the agent opened it again
+ * (`reopen`).
  */
 const historyEntrySchema = z.object({
   atMs: z.number().int().nonnegative(),
   by: z.enum(["agent", "user"]),
   kind: z.enum(HISTORY_KINDS),
   text: z.string(),
-  /** The revision an update produced; null for the other kinds. */
+  /** The revision an update or a reopening produced; null for the others. */
   revision: z.number().int().positive().nullable(),
   /** The thread message that carried a note, to open it there; else null. */
   messageSeq: z.number().int().nonnegative().nullable(),
@@ -728,7 +730,7 @@ export function awaitsAgent(todo: Pick<Todo, "status" | "history">): boolean {
 export function lastUserNote(
   todo: Pick<Todo, "history">,
 ): TodoHistoryEntry | undefined {
-  return [...todo.history].reverse().find((entry) => entry.by === "user");
+  return [...todo.history].reverse().find((entry) => entry.kind === "note");
 }
 
 /**
