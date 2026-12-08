@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { resetQueueSummaryForTests } from "../hooks/use-todos";
 import { resetKeymapForTests } from "../hooks/use-keymap";
+import { resetUiPrefsForTests } from "../hooks/use-ui-prefs";
 import { requestStore } from "../lib/request-store";
 import { fileHref } from "../lib/references";
 import type { QueueSummaryDto } from "../server/contract";
@@ -53,6 +54,8 @@ interface Backend {
   /** The stored keys, as the server keeps them. */
   keymap: Record<string, string>;
   savedKeymaps: Record<string, string>[];
+  /** The stored screen and menu switches. */
+  uiPrefs: Record<string, boolean>;
 }
 
 function renderWith(
@@ -77,6 +80,11 @@ function renderWith(
     closeAnswered: false,
     keymap: options.keymap ?? {},
     savedKeymaps: [],
+    uiPrefs: Object.fromEntries(
+      Object.entries(options.settings ?? {}).filter(
+        (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
+      ),
+    ),
   };
   const slot = renderSlot(registration, props as never, {
     pluginId: "todo-queue",
@@ -131,6 +139,11 @@ function renderWith(
         backend.keymap = input.keymap;
         return { keymap: input.keymap };
       },
+      uiPrefs: () => ({ prefs: readUiPrefs(backend.uiPrefs) }),
+      setUiPrefs: (input: { prefs: Record<string, boolean> }) => {
+        backend.uiPrefs = { ...backend.uiPrefs, ...input.prefs };
+        return { prefs: readUiPrefs(backend.uiPrefs) };
+      },
     } as never,
   });
   return { slot, backend };
@@ -178,6 +191,7 @@ beforeEach(() => {
   window.localStorage.clear();
   resetQueueSummaryForTests();
   resetKeymapForTests();
+  resetUiPrefsForTests();
   requestStore.close();
 });
 afterEach(cleanup);
@@ -2083,6 +2097,44 @@ describe("keys of your own", () => {
   });
 });
 
+describe("switches under headings", () => {
+  it("draws four headed sections, the switches in each, and Keyboard last", () => {
+    expect(app.settingsSections.map((entry) => entry.title)).toEqual([
+      "Where todos show",
+      "Chat menus",
+      "Todo cards",
+      "Keyboard",
+    ]);
+  });
+
+  it("flips a switch, saves it and keeps it for the next visit", async () => {
+    const where = app.settingsSections.find((entry) => entry.id === "where")!;
+    const { slot, backend } = renderWith(where as never, {}, [], {
+      settings: { showComposerChip: false },
+    });
+    const chip = await slot.findByRole("switch", { name: "Count above the composer" });
+    await waitFor(() => expect(chip.getAttribute("aria-checked")).toBe("false"));
+    const badge = slot.getByRole("switch", { name: "Count on the sidebar's Todos icon" });
+    expect(badge.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(badge);
+    await waitFor(() => expect(badge.getAttribute("aria-checked")).toBe("false"));
+    expect(backend.uiPrefs).toMatchObject({ showSidebarBadge: false, showComposerChip: false });
+    // The browser keeps a copy, so the next visit starts from it.
+    expect(JSON.parse(window.localStorage.getItem("todo-queue:ui-prefs") ?? "{}")).toMatchObject({
+      showSidebarBadge: false,
+    });
+  });
+
+  it("puts the shortcut switches above the keys", async () => {
+    const keys = app.settingsSections.find((entry) => entry.id === "keys")!;
+    const { slot } = renderWith(keys as never, {}, []);
+    const shortcuts = await slot.findByRole("switch", { name: "Shortcuts" });
+    const next = slot.getByRole("button", { name: "Next todo: ↓" });
+    expect(shortcuts.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe("links on agents' reply lines", () => {
   const directive = app.messageDirectives.find((entry) => entry.id === "todo-reply")!;
   const message = { id: "msg_1", threadId: "thr_a", turnId: null, projectId: "proj_1" };
@@ -2122,10 +2174,11 @@ describe("links on agents' reply lines", () => {
     ]);
   });
 
-  it("is plain text with the switch off, and its source when it names no todo", () => {
+  it("is plain text with the switch off, and its source when it names no todo", async () => {
     const off = renderLine({ id: "41" }, { settings: { replyLinks: false } });
+    // The switches arrive after the first render.
+    await waitFor(() => expect(off.queryByRole("button")).toBeNull());
     expect(off.container.textContent).toBe("Reply to todo#41");
-    expect(off.queryByRole("button")).toBeNull();
     cleanup();
 
     const empty = renderLine({ id: "N" });
@@ -2286,10 +2339,14 @@ describe("switches in the settings", () => {
     expect(within(shown).queryByRole("button", { name: "History (1)" })).not.toBeNull();
     expect(shown.textContent).toContain("Benchmarks are in");
     on.slot.unmount();
+    // A new backend: the app reads its switches again.
+    resetUiPrefsForTests();
 
     const off = renderPage([todo], { showHistory: false, showLatest: false });
     const card = await off.slot.findByRole("article");
-    expect(within(card).queryByRole("button", { name: "History (1)" })).toBeNull();
+    await waitFor(() =>
+      expect(within(card).queryByRole("button", { name: "History (1)" })).toBeNull(),
+    );
     expect(card.textContent).not.toContain("Benchmarks are in");
   });
 

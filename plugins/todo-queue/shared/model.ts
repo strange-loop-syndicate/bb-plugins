@@ -103,6 +103,9 @@ export const TODOS_CHANGED = "todos-changed";
 /** Realtime channel the server publishes on after the user changes a shortcut. */
 export const KEYMAP_CHANGED = "keymap-changed";
 
+/** Realtime event: the screen and menu switches changed. */
+export const UI_PREFS_CHANGED = "ui-prefs-changed";
+
 export const MAX_POINTS = 3;
 export const MAX_OPTIONS = 5;
 /** Questions one todo may hold; they must belong to the same topic. */

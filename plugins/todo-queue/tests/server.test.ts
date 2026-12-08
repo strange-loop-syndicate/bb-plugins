@@ -1744,7 +1744,7 @@ describe("a todo the user asks for from a chat message", () => {
     expect(context).not.toContain("The invoice cells");
   });
 
-  it("lists the settings in groups, with every screen and menu switch on", async () => {
+  it("lists BB's settings in groups, leaving the switches to their own sections", async () => {
     const { harness } = await setup();
     const declared = harness.inspection.registrations.settingsDescriptors as unknown as Record<
       string,
@@ -1757,15 +1757,9 @@ describe("a todo the user asks for from a chat message", () => {
       "Answers",
       "Notifications",
       "Links",
-      "Where todos show",
-      "Chat menus",
-      "Todo cards",
-      "Keyboard",
     ]);
-    expect(groups.filter((group, index) => group !== groups[index - 1])).toHaveLength(8);
-    for (const key of Object.keys(UI_SWITCHES)) {
-      expect(declared[key]).toMatchObject({ type: "boolean", default: true });
-    }
+    expect(groups.filter((group, index) => group !== groups[index - 1])).toHaveLength(4);
+    for (const key of Object.keys(UI_SWITCHES)) expect(declared[key]).toBeUndefined();
   });
 
   it("blocks the send when the request behind a pill is gone", async () => {
@@ -1824,6 +1818,26 @@ describe("keys of the list shortcuts", () => {
     );
     expect(harness.inspection.realtimeSignals.map((signal) => signal.channel)).toContain(
       "keymap-changed",
+    );
+  });
+});
+
+describe("screen and menu switches", () => {
+  it("starts with every switch on, keeps a change, and tells the app", async () => {
+    const { rpc, harness } = await setup();
+    type Prefs = { prefs: Record<string, boolean> };
+    const initial = await rpc<Prefs>("uiPrefs");
+    expect(Object.keys(initial.prefs).sort()).toEqual(Object.keys(UI_SWITCHES).sort());
+    expect(Object.values(initial.prefs).every(Boolean)).toBe(true);
+
+    await rpc<Prefs>("setUiPrefs", { prefs: { showComposerChip: false } });
+    const saved = await rpc<Prefs>("setUiPrefs", { prefs: { hotkeys: false, bogus: false } });
+    // An earlier change stays; an unknown name is dropped.
+    expect(saved.prefs).toMatchObject({ showComposerChip: false, hotkeys: false, showHistory: true });
+    expect(saved.prefs).not.toHaveProperty("bogus");
+    expect((await rpc<Prefs>("uiPrefs")).prefs).toEqual(saved.prefs);
+    expect(harness.inspection.realtimeSignals.map((signal) => signal.channel)).toContain(
+      "ui-prefs-changed",
     );
   });
 });

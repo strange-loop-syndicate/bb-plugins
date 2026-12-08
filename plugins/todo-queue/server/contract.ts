@@ -13,6 +13,7 @@ import {
 const todoId = z.number().int().positive();
 
 const storedKeymapSchema = z.record(z.string().max(40), z.string().max(40));
+const uiPrefsSchema = z.record(z.string().max(40), z.boolean());
 
 const count = z.number().int().nonnegative();
 
@@ -114,6 +115,16 @@ export const rpcContract = defineRpcContract({
   setKeymap: {
     input: z.object({ keymap: storedKeymapSchema }).strict(),
     output: z.object({ keymap: storedKeymapSchema }),
+  },
+  /** The screen and menu switches, every one listed. */
+  uiPrefs: {
+    input: z.null(),
+    output: z.object({ prefs: uiPrefsSchema }),
+  },
+  /** Change some switches; the ones left out keep their value. */
+  setUiPrefs: {
+    input: z.object({ prefs: uiPrefsSchema }).strict(),
+    output: z.object({ prefs: uiPrefsSchema }),
   },
 });
 

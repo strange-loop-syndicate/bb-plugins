@@ -1,8 +1,10 @@
-// The keys of the list shortcuts, on the plugin's settings page. A key is
-// changed by pressing the new one; it is saved at once.
+// The Keyboard section of the plugin's settings page: the switches for the
+// shortcuts, then their keys. A key is changed by pressing the new one; it is
+// saved at once.
 import { useState, type KeyboardEvent } from "react";
 import { useKeymap, useSaveKeymap } from "@/hooks/use-keymap";
 import { useUiPrefs } from "@/hooks/use-ui-prefs";
+import { SwitchList } from "./switch-settings";
 import { cn } from "@/lib/utils";
 import {
   KEY_ACTIONS,
@@ -15,13 +17,14 @@ import {
   type KeyAction,
   type Keymap,
 } from "../shared/keymap";
+import type { UiSwitchKey } from "../shared/ui-settings";
 
 const MODIFIER_KEYS = new Set(["Shift", "Alt", "Control", "Meta", "AltGraph", "CapsLock"]);
 
 const CONTROL =
   "cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50";
 
-export function KeyboardSettings() {
+export function KeyboardSettings({ switches }: { switches: readonly UiSwitchKey[] }) {
   const keymap = useKeymap();
   const save = useSaveKeymap();
   const { hotkeys } = useUiPrefs();
@@ -77,10 +80,11 @@ export function KeyboardSettings() {
 
   return (
     <div className="space-y-3">
+      <SwitchList switches={switches} />
       <p className="text-sm text-muted-foreground">
         {hotkeys
-          ? "Click a key, then press the new one. Escape cancels."
-          : 'Shortcuts are off. Turn on "Keyboard · Shortcuts" to use these keys.'}
+          ? "To change a key, click it, then press the new one. Escape cancels."
+          : 'Shortcuts are off. Turn on "Shortcuts" above to use these keys.'}
       </p>
       <ul className="divide-y divide-border rounded-lg border border-border">
         {KEY_ACTION_IDS.map((action) => {

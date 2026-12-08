@@ -26,11 +26,12 @@ import {
 import { RequestStore, formatTodoRequest } from "./server/requests";
 import { MIGRATIONS, TodoStore } from "./server/store";
 import { TODO_REQUEST_PROVIDER } from "./shared/request";
-import { uiSettingDescriptors } from "./shared/ui-settings";
+import { readUiPrefs, type StoredUiPrefs } from "./shared/ui-settings";
 import { readKeymap, storeKeymap, type StoredKeymap } from "./shared/keymap";
 
 /** Where the user's keys for the list shortcuts are kept. */
 const KEYMAP_KEY = "keymap";
+const UI_PREFS_KEY = "uiPrefs";
 import {
   BREVITY_LEVELS,
   BREVITY_PRESETS,
@@ -40,6 +41,7 @@ import {
   STATUS_SCOPES,
   TODOS_CHANGED,
   KEYMAP_CHANGED,
+  UI_PREFS_CHANGED,
   singleLine,
   todoDraftSchema,
   todoPatchSchema,
@@ -123,7 +125,8 @@ function describeLimits(policy: ServicePolicy): string {
 export default async function plugin(bb: BbPluginApi) {
   // BB lists plugin settings in this order and without headings, so each
   // label starts with its group: what agents may write, how answers travel,
-  // notifications, links, then the switches for screens and menus.
+  // notifications, then links. The switches for screens and menus are kept
+  // apart, under headed sections the app draws.
   const settings = bb.settings.define({
     brevity: {
       type: "select",
@@ -195,7 +198,6 @@ export default async function plugin(bb: BbPluginApi) {
       experimental_multiline: true,
       default: "",
     },
-    ...uiSettingDescriptors(),
   });
 
   async function readPolicy(): Promise<ServicePolicy> {
@@ -517,6 +519,17 @@ export default async function plugin(bb: BbPluginApi) {
       await bb.storage.kv.set(KEYMAP_KEY, stored);
       bb.realtime.publish(KEYMAP_CHANGED, {});
       return { keymap: stored };
+    },
+    uiPrefs: async () => ({
+      prefs: readUiPrefs(await bb.storage.kv.get<StoredUiPrefs>(UI_PREFS_KEY)),
+    }),
+    setUiPrefs: async ({ prefs }) => {
+      const current = readUiPrefs(await bb.storage.kv.get<StoredUiPrefs>(UI_PREFS_KEY));
+      // Unknown names are dropped, so only the real switches are stored.
+      const next = readUiPrefs({ ...current, ...prefs });
+      await bb.storage.kv.set(UI_PREFS_KEY, next);
+      bb.realtime.publish(UI_PREFS_CHANGED, {});
+      return { prefs: next };
     },
   });
 

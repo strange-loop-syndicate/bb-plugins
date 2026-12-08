@@ -24,6 +24,7 @@ import type {
 } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
 import { KeyboardSettings } from "@/components/keyboard-settings";
+import { SwitchList } from "@/components/switch-settings";
 import { QueueView } from "@/components/queue-view";
 import { TodoRequestOverlay } from "@/components/todo-request-card";
 import { useQueueSummary } from "@/hooks/use-todos";
@@ -33,7 +34,7 @@ import { cn } from "@/lib/utils";
 import type { QueueSummaryDto } from "./server/contract";
 import { REPLY_DIRECTIVE, parseReplyIds } from "./shared/model";
 import { MAX_REQUEST_QUOTE } from "./shared/request";
-import type { UiPrefs } from "./shared/ui-settings";
+import { UI_SECTIONS, type UiPrefs } from "./shared/ui-settings";
 
 /** Where a link to one todo points the thread's Todos tab. */
 interface TodoTarget {
@@ -250,12 +251,19 @@ export default definePluginApp((app) => {
     useVisible: useThreadHasTodos,
   });
   app.slots.messageDirective({ id: REPLY_DIRECTIVE, component: ReplyLink });
-  app.slots.settingsSection({
-    id: "keys",
-    title: "Keyboard shortcuts",
-    description: "The keys of the todo lists, on the Todos page and in a thread's tab.",
-    component: KeyboardSettings,
-  });
+  // The switches sit under headings of their own; BB's own settings list,
+  // shown above these sections, has none.
+  for (const section of UI_SECTIONS) {
+    app.slots.settingsSection({
+      id: section.id,
+      title: section.title,
+      description: section.description,
+      component:
+        section.id === "keys"
+          ? () => <KeyboardSettings switches={section.switches} />
+          : () => <SwitchList switches={section.switches} />,
+    });
+  }
   app.slots.experimental_threadContextSegment({
     id: "todos",
     title: "Todos",

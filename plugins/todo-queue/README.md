@@ -67,7 +67,7 @@ Click a todo or press Down to select it. The keys then act on that todo. These a
 | Alt+A | Add a note to the selected question |
 
 - **The keys are listed** under the list while a todo is selected, with your own keys if you changed them.
-- **Change a key** under **Keyboard shortcuts** on the plugin's settings page: click the key, then press the new one. Alt and Shift can be part of it; Control and Command stay BB's. **No key** turns one off, and **Default** puts it back. A key can do only one thing, and a key that also works in a note field (the send keys and the new line) needs Enter or Alt.
+- **Change a key** under **Keyboard** on the plugin's settings page: click the key, then press the new one. Alt and Shift can be part of it; Control and Command stay BB's. **No key** turns one off, and **Default** puts it back. A key can do only one thing, and a key that also works in a note field (the send keys and the new line) needs Enter or Alt.
 - **The selected question** has its number filled in and a tinted background.
 - **In a note field** Enter and Shift+Enter send the same way, Alt+Enter starts a new line, and Escape goes back to the todo.
 - **Enter that cannot send** says what is missing and points at the question still to answer.
@@ -83,7 +83,7 @@ Click a todo or press Down to select it. The keys then act on that todo. These a
 
 ## Settings
 
-BB lists the settings without headings, so each name starts with its group.
+BB lists these settings first, without headings, so each name starts with its group. They can also be set with `bb plugin config todo-queue`.
 
 | Group | Setting | Default | Effect |
 |---|---|---|---|
@@ -96,9 +96,9 @@ BB lists the settings without headings, so each name starts with its group.
 | Notifications | Follow-ups | On | Push when an agent updates a todo you sent a note on, when a deferred todo is back, and when an agent reopens a todo |
 | Links | Reference links | Empty | One rule per line, `PREFIX=URL with {key}`, e.g. `M=https://linear.app/acme/issue/{key}` |
 
-**Switches for screens and menus.** All are on. Turn off what you do not use.
+**Switches for screens and menus.** All are on. Turn off what you do not use. They sit below BB's list, under four headings of their own, and are saved as soon as you flip one. The plugin keeps them itself, so `bb plugin config` does not list them.
 
-| Group | Switch | Off means |
+| Heading | Switch | Off means |
 |---|---|---|
 | Where todos show | Count on the sidebar's Todos icon | No number next to Todos. The page stays |
 | Where todos show | Todos tab in a thread | No tab in the thread's side panel |
@@ -113,7 +113,7 @@ BB lists the settings without headings, so each name starts with its group.
 | Keyboard | Shortcuts | Keys keep their usual job. Enter in a note starts a new line |
 | Keyboard | List the shortcuts under the list | The keys work, unlisted |
 
-**Keyboard shortcuts** is a section of its own below the settings, with a heading. It holds the key for each shortcut.
+The **Keyboard** section also holds the key for each shortcut, under its two switches.
 
 ## Limits
 
@@ -199,7 +199,7 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `shared/keymap.ts`, `hooks/use-keymap.ts`, `components/keyboard-settings.tsx` | The keys of the shortcuts: defaults, matching, the line under the list, and the settings section that changes them |
 | `lib/draft-store.ts` | Keeps an unsent answer in the browser |
 | `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message or a selected passage, and the text the agent reads for it |
-| `shared/ui-settings.ts`, `hooks/use-ui-prefs.ts` | The switches for screens and menus, declared on the server and read in the app |
+| `shared/ui-settings.ts`, `hooks/use-ui-prefs.ts`, `components/switch-settings.tsx` | The switches for screens and menus: their sections on the settings page, their storage on the server, and how the app reads them |
 | `components/todo-request-card.tsx` | The note card behind Create a todo |
 | `tests/` | Model, server, queue, reference and UI tests |
 | `docs/screenshots/` | The example screenshots above |
