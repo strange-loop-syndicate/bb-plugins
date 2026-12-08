@@ -113,7 +113,10 @@ function describeLimits(policy: ServicePolicy): string {
   return [
     `Limits (characters): title ${limits.title}, recommendation ${limits.recommendation}, each point ${limits.point} (max ${MAX_POINTS} points), option label ${limits.optionLabel}, option detail ${limits.optionDetail} (max ${MAX_OPTIONS} options), each question ${limits.title} (max ${MAX_QUESTIONS} questions)`,
     policy.allowDetails ? `, details ${limits.details}` : ", details off",
-    `, update note ${limits.note}. At most ${policy.maxOpenPerThread} open todos per thread.`,
+    `, update note ${limits.note}.`,
+    policy.maxOpenPerThread > 0
+      ? ` At most ${policy.maxOpenPerThread} open todos per thread.`
+      : "",
   ].join("");
 }
 
@@ -139,8 +142,8 @@ export default async function plugin(bb: BbPluginApi) {
       type: "number",
       label: "Agents · Open todos per thread",
       description:
-        "At this many open todos a thread must update or close one before it can add another.",
-      experimental_schema: z.number().int().min(1).max(20),
+        "At this many open todos a thread must update or close one before it can add another. 0: no limit.",
+      experimental_schema: z.number().int().min(0),
       default: 5,
     },
     allowDetails: {
@@ -353,7 +356,9 @@ export default async function plugin(bb: BbPluginApi) {
           ...(others.length === 0
             ? []
             : [
-                `Other open todos in this thread (${open.length} of ${maxOpen} allowed):`,
+                maxOpen > 0
+                  ? `Other open todos in this thread (${open.length} of ${maxOpen} allowed):`
+                  : `Other open todos in this thread (${open.length} open):`,
                 ...others.map((other) => `  ${formatTodoLine(other)}`),
               ]),
         ].join("\n");

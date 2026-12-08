@@ -244,6 +244,17 @@ describe("agent tools", () => {
     expect(other.isError).toBe(false);
   });
 
+  it("puts no cap on a thread when the setting is 0", async () => {
+    const { tool, list } = await setup({ settings: { maxOpenPerThread: 0 } });
+    for (const title of ["One", "Two", "Three", "Four", "Five", "Six"]) {
+      const result = await tool("user_todo_add", { ...decide, title });
+      expect(result.isError).toBe(false);
+    }
+    const last = await tool("user_todo_add", { ...decide, title: "Seven" });
+    expect(last.text).toContain("Other open todos in this thread (7 open):");
+    expect(await list({ status: "all" })).toHaveLength(7);
+  });
+
   it("lets a thread change only its own todos", async () => {
     const { tool, only } = await setup();
     await tool("user_todo_add", decide);

@@ -88,7 +88,7 @@ BB lists the settings without headings, so each name starts with its group.
 | Group | Setting | Default | Effect |
 |---|---|---|---|
 | Agents | Brevity | Standard | Character limits for every field: tight, standard or roomy |
-| Agents | Open todos per thread | 5 | At the cap, an agent must update or close one first |
+| Agents | Open todos per thread | 5 | At the cap, an agent must update or close one first. 0: no cap |
 | Agents | Allow a details section | On | Off rejects extra markdown under a todo |
 | Agents | Let agents reopen todos | On | An agent may open a todo again after you answered it or after it withdrew it. Off: it has to add a new todo |
 | Answers | Delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |

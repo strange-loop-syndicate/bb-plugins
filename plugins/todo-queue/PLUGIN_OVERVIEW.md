@@ -71,7 +71,7 @@ buttons to show things, not to collect answers.
 ## One todo per topic
 
 When something changes, the agent updates the open todo in place. You see an
-Updated marker instead of a second todo. Each thread has a cap on open todos.
+Updated marker instead of a second todo. Each thread can have a cap on open todos.
 
 When your answer leaves something open, the agent can reopen the same todo
 with its reason, and your earlier answer stays in the history. A setting turns
