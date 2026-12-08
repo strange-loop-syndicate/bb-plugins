@@ -2,9 +2,13 @@ import {
   BREVITY_PRESETS,
   applyPatch,
   charLength,
+  deliveredTodoId,
   excerptReply,
   normalizeDraft,
+  replyMarker,
+  replyTargets,
   stripDirectives,
+  stripReplyMarkers,
   type Todo,
   type TodoDraft,
   type TodoPolicy,
@@ -445,5 +449,35 @@ describe("excerptReply", () => {
     const reply = "word ".repeat(500).trim();
     expect(excerptReply(reply)).toBe(reply);
     expect(excerptReply("word ".repeat(700)).endsWith("…")).toBe(true);
+  });
+});
+
+describe("reply markers", () => {
+  it("reads the todos a reply names on a line of its own", () => {
+    expect(replyTargets(`Done.\n\n${replyMarker(13)}`)).toEqual([13]);
+    expect(replyTargets("Done.\n[Reply to todo #3, #5]\n")).toEqual([3, 5]);
+    expect(replyTargets("Done.\n  **[reply to todos 3 and 5]**  ")).toEqual([3, 5]);
+    expect(replyTargets("Done.\n`[Reply to todo #3]`\n[Reply to todo #3]")).toEqual([3]);
+  });
+
+  it("takes no marker from a sentence, a code block or a template", () => {
+    expect(replyTargets("End it with [Reply to todo #3] please.")).toEqual([]);
+    expect(replyTargets("```\n[Reply to todo #3]\n```")).toEqual([]);
+    expect(replyTargets("[Reply to todo #N]")).toEqual([]);
+    expect(replyTargets("[Todo #3 answered]")).toEqual([]);
+  });
+
+  it("leaves the marker lines out of the saved reply", () => {
+    expect(stripReplyMarkers("Done.\n\n[Reply to todo #3]")).toBe("Done.");
+    expect(excerptReply("Done.\n\n[Reply to todo #3, #5]\n\nMore.")).toBe("Done.\n\nMore.");
+    // A reply that is nothing but its marker says nothing.
+    expect(excerptReply("[Reply to todo #3]")).toBe("");
+  });
+
+  it("reads which todo a delivered answer or note is about", () => {
+    expect(deliveredTodoId('[Todo #12 answered] decide: "Pick"\nChoice: option 1')).toBe(12);
+    expect(deliveredTodoId('[Todo #7 note] ask: "Cost?"')).toBe(7);
+    expect(deliveredTodoId('[Todo #7 dismissed] ask: "Cost?"')).toBeNull();
+    expect(deliveredTodoId("Please look at [Todo #7 note]")).toBeNull();
   });
 });

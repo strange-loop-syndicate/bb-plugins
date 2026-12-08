@@ -744,10 +744,59 @@ export function stripDirectives(text: string): string {
     .trim();
 }
 
+// A marker counts only on a line of its own, so a sentence that mentions the
+// wording is not taken for one. Emphasis or code marks around it are fine.
+const REPLY_MARKER_LINE =
+  /^[ \t]*[*_`]*\[[ \t]*repl(?:y|ies)[ \t]+to[ \t]+todos?[ \t]+(#?\d+(?:[ \t]*(?:,|&|and)[ \t]*#?\d+)*)[ \t]*\][*_`]*[ \t]*$/gimu;
+
+const CODE_BLOCK = /```[\s\S]*?(```|$)/gu;
+
+/**
+ * The line an agent ends a chat reply with to say which todo the reply is
+ * for. Without it the reply can only be matched by its timing, which goes
+ * wrong when several answers wait behind one running turn.
+ */
+export function replyMarker(id: number): string {
+  return `[Reply to todo #${id}]`;
+}
+
+/** The todos a chat reply names with a marker line: in order, each once. */
+export function replyTargets(text: string): number[] {
+  const ids: number[] = [];
+  for (const match of text.replace(CODE_BLOCK, "").matchAll(REPLY_MARKER_LINE)) {
+    for (const digits of (match[1] ?? "").match(/\d+/gu) ?? []) {
+      const id = Number(digits);
+      if (Number.isSafeInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
+    }
+  }
+  return ids;
+}
+
+/** The text without its marker lines: they are for the plugin, not the reader. */
+export function stripReplyMarkers(text: string): string {
+  return text
+    .replace(REPLY_MARKER_LINE, "")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+}
+
+const DELIVERED_TAG = /^\[Todo #(\d+) (?:answered|note)\]/u;
+
+/**
+ * The todo a message from this plugin to a thread is about, when the message
+ * is one the agent is expected to reply to: an answer or a note.
+ */
+export function deliveredTodoId(message: string): number | null {
+  const digits = DELIVERED_TAG.exec(message.trimStart())?.[1];
+  if (digits === undefined) return null;
+  const id = Number(digits);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 /** A chat reply cut down to what the history keeps: no code blocks, capped. */
 export function excerptReply(text: string): string {
-  const plain = stripDirectives(text)
-    .replace(/```[\s\S]*?(```|$)/gu, "[block]")
+  const plain = stripReplyMarkers(stripDirectives(text))
+    .replace(CODE_BLOCK, "[block]")
     .replace(/[ \t]+\n/gu, "\n")
     .replace(/\n{3,}/gu, "\n\n")
     .trim();

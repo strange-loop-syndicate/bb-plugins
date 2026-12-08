@@ -84,6 +84,15 @@ export const MIGRATIONS: string[] = [
   WHERE history <> '[]';`,
 ];
 
+/** Whether the user has answered a todo or sent a note on it. */
+function hasUserInput(row: TodoRow): boolean {
+  return (
+    row.status === "answered" ||
+    row.reply_pending !== null ||
+    toTodo(row).history.some((entry) => entry.by === "user")
+  );
+}
+
 /** Where a todo stands in getting the agent's chat reply into its history. */
 export type ReplyPending =
   /** The user's message waits behind a running turn. */
@@ -109,6 +118,7 @@ interface TodoRow {
   revision: number;
   seen_revision: number;
   reply_unseen: number;
+  reply_pending: ReplyPending | null;
   deferred_until_ms: number | null;
   change_note: string | null;
   history: string;
@@ -468,36 +478,57 @@ export class TodoStore {
       .run(state, id);
   }
 
-  /** A queued message of this thread went out: its reply is the next one. */
-  armQueuedReplies(threadId: string): number {
+  /**
+   * This todo's queued message went out: the reply to it is the next one.
+   * Only that todo is armed. Other answers still waiting in the thread's
+   * queue get their own turn, and with it their own reply.
+   */
+  armQueuedReply(threadId: string, id: number): boolean {
     const result = this.db
       .prepare(
         `UPDATE todos SET reply_pending = 'armed'
-         WHERE thread_id = ? AND reply_pending = 'queued'`,
+         WHERE id = ? AND thread_id = ? AND reply_pending = 'queued'`,
       )
-      .run(threadId);
-    return result.changes;
+      .run(id, threadId);
+    return result.changes > 0;
   }
 
   /**
-   * The thread's agent finished a turn: record what it said on every todo
-   * that waits for a reply. An empty text only stops the wait. Returns how
-   * many todos got the reply.
+   * The thread's agent finished a turn. Record what it said on the todos the
+   * reply is for, and return how many got it.
+   *
+   * `named` holds the todos the reply names itself. When it names any that
+   * this thread owns and the user has sent something on, the reply goes to
+   * those and to no other. A reply that names none goes to every todo that
+   * waits for one, matched by timing alone. An empty text only stops the wait.
    */
-  recordAgentReply(threadId: string, text: string | null, nowMs: number): number {
+  recordAgentReply(
+    threadId: string,
+    text: string | null,
+    named: readonly number[],
+    nowMs: number,
+  ): number {
     const apply = this.db.transaction((): number => {
       const rows = this.db
-        .prepare(
-          "SELECT * FROM todos WHERE thread_id = ? AND reply_pending = 'armed'",
-        )
+        .prepare("SELECT * FROM todos WHERE thread_id = ?")
         .all(threadId) as TodoRow[];
+      const armed = rows.filter((row) => row.reply_pending === "armed");
+      const targets =
+        text === null
+          ? []
+          : rows.filter(
+              (row) => named.includes(row.id) && hasUserInput(row),
+            );
+      const receivers = text === null ? [] : targets.length > 0 ? targets : armed;
       let recorded = 0;
-      for (const row of rows) {
-        if (text === null) {
-          this.setReplyPending(row.id, null);
-          continue;
-        }
-        const history = appendHistory(toTodo(row).history, {
+      for (const row of receivers) {
+        const { history } = toTodo(row);
+        const last = history.at(-1);
+        // The same turn reported twice must not show up twice.
+        const repeated =
+          last !== undefined && last.kind === "reply" && last.text === text;
+        if (repeated || text === null) continue;
+        const next = appendHistory(history, {
           atMs: nowMs,
           by: "agent",
           kind: "reply",
@@ -509,13 +540,16 @@ export class TodoStore {
         this.db
           .prepare(
             `UPDATE todos SET
-              history = ?, reply_pending = NULL,
+              history = ?,
               reply_unseen = CASE WHEN status = 'open' THEN 1 ELSE 0 END
              WHERE id = ?`,
           )
-          .run(JSON.stringify(history), row.id);
+          .run(JSON.stringify(next), row.id);
         recorded += 1;
       }
+      // The turn that carried these messages is over, with or without a
+      // reply for each. A message still in the queue keeps waiting.
+      for (const row of armed) this.setReplyPending(row.id, null);
       return recorded;
     });
     return apply();

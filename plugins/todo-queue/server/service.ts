@@ -7,7 +7,9 @@ import {
   applyPatch,
   awaitsAgent,
   charLength,
+  deliveredTodoId,
   excerptReply,
+  replyTargets,
   lastUserNote,
   normalizeDraft,
   singleLine,
@@ -485,20 +487,26 @@ export class TodoService {
     return due.length;
   }
 
-  /** A message of this plugin left the thread's queue and reached the agent. */
-  messageDispatched(threadId: string): void {
-    this.deps.store.armQueuedReplies(threadId);
+  /**
+   * A message of this plugin left the thread's queue and reached the agent.
+   * The text says which todo it carries.
+   */
+  messageDispatched(threadId: string, text: string): void {
+    const id = deliveredTodoId(text);
+    if (id !== null) this.deps.store.armQueuedReply(threadId, id);
   }
 
   /**
-   * The thread's agent finished a turn. If it follows something the user
-   * sent from a todo, what the agent said goes into that todo's history.
+   * The thread's agent finished a turn. What it said goes into the history
+   * of the todos it names with a reply marker. Without a marker it goes to
+   * the todos whose answer or note the turn carried.
    */
   agentReplied(threadId: string, text: string | null): void {
     const reply = text === null ? "" : excerptReply(text);
     const recorded = this.deps.store.recordAgentReply(
       threadId,
       reply === "" ? null : reply,
+      text === null ? [] : replyTargets(text),
       this.deps.now(),
     );
     if (recorded > 0) this.deps.changed();

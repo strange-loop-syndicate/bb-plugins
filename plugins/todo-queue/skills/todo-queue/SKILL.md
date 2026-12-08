@@ -148,6 +148,7 @@ Carry on with work that does not depend on the answer. The answer arrives as:
 [Todo #12 answered] decide: "Pick the queue backend"
 Choice: option 2, "BullMQ" (not your recommendation; you recommended option 1, "pg-boss")
 Note: We already pay for Redis.
+End your reply in chat with the line [Reply to todo #12] so that it is saved to this todo.
 ```
 
 With several questions, each one is answered in turn:
@@ -163,6 +164,25 @@ Q2. When do we ship?
 
 Act on it. `[Todo #12 dismissed]` means the user closed it without answering:
 stop waiting and do not ask again unless something changed.
+
+### Name the todo in your chat reply
+
+End your chat reply to an answer or a note with the marker line the message
+asks for, alone on its own line:
+
+```
+The queue runs on BullMQ now, on the shared Redis.
+
+[Reply to todo #12]
+```
+
+- **Why:** the plugin saves that reply to the todo's history, and the marker
+  says which todo it is for. Several answers can wait behind one running turn;
+  without the marker a reply can land on the wrong todo.
+- **Several todos in one reply:** `[Reply to todo #12, #14]`.
+- **Only on a reply** to something the user sent from a todo. Not on progress
+  reports, and not when you file or update a todo.
+- The user sees the line in chat. The todo's history leaves it out.
 
 ### A note that keeps the todo open
 
@@ -185,8 +205,9 @@ The todo stays open: the user wants to follow this in the todo. …
 ### What the todo remembers
 
 A todo keeps a history the user can read: each update you made, each note
-they sent, and what you said in chat right after they answered or sent a note.
-So the first lines of that chat reply should say what you did with the answer.
+they sent, and the chat reply you marked for it after they answered or sent a
+note. So the first lines of that chat reply should say what you did with the
+answer.
 Update notes and chat replies show with their Markdown (bold, lists, links);
 only the first lines of the newest one show until the user opens it.
 

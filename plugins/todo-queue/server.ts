@@ -58,7 +58,8 @@ const agentInstructions = (allowReopen: boolean) => [
   "- Priority: urgent only when work has stopped and cannot wait (it notifies the user), high when it is needed today, normal otherwise.",
   "- Keep it short. Every field has a hard length limit, and an over-long todo is rejected with the exact overages. Use `details` only when the user needs a diagram, table, UI card or references to answer.",
   "- Make every reference checkable, in `details`: an issue, PR, doc or dashboard as a Markdown link; a file as its absolute path (it becomes a link; cite a file, not a folder); another thread by its id.",
-  "- `[Todo #N note]` means the user sent a pick or a note and kept the todo open: act on it, then put the outcome into the same todo with user_todo_update. What you answer in chat right after is saved to the todo's history.",
+  "- `[Todo #N note]` means the user sent a pick or a note and kept the todo open: act on it, then put the outcome into the same todo with user_todo_update.",
+  "- When you reply in chat to a `[Todo #N answered]` or `[Todo #N note]` message, end that reply with the line `[Reply to todo #N]`, alone on its line (for several todos: `[Reply to todo #3, #5]`). The reply is then saved to that todo's history. Use the line only on a reply to something the user sent from a todo.",
   "- Never ask for a password, key or token in a todo: an answer is stored and sent to the thread as plain text. Request secrets with the secrets plugin.",
   "- After filing a todo, carry on with any work that does not depend on the answer.",
 ].join("\n");
@@ -286,12 +287,15 @@ export default async function plugin(bb: BbPluginApi) {
   bb.events.on("thread.deleted", ({ thread }) => {
     service.threadDeleted(thread.id);
   });
-  // After the user sends an answer or a note from a todo, the agent's next
-  // finished turn is its reply; that text goes into the todo's history.
+  // After the user sends an answer or a note from a todo, the agent's reply
+  // goes into the todo's history: the turn that names the todo with a reply
+  // marker, or else the next turn to finish after the message went out.
   bb.events.on("message.dispatched", ({ entry }) => {
-    if (entry.originPluginId === bb.pluginId) {
-      service.messageDispatched(entry.threadId);
-    }
+    if (entry.originPluginId !== bb.pluginId) return;
+    const text = entry.content
+      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+      .join("\n");
+    service.messageDispatched(entry.threadId, text);
   });
   bb.events.on("thread.idle", ({ thread, lastAssistantText }) => {
     service.agentReplied(thread.id, lastAssistantText);

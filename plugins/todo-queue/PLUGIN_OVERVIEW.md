@@ -41,6 +41,10 @@ the agent's updates, what you sent, and what the agent answered, with their
 formatting. The newest message also shows under the title, with **More** to
 read a long one in place.
 
+The agent ends its chat reply to you with a line such as
+`[Reply to todo #12]`. That line tells the plugin which todo the reply belongs
+to, also when several of your answers wait behind one running turn.
+
 ## A todo from any message
 
 Every chat message has **Create a todo** in its menu. Add a note, and the

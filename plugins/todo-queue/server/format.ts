@@ -4,6 +4,7 @@ import {
   asksInTitle,
   awaitsAgent,
   isDeferred,
+  replyMarker,
   singleLine,
   type Todo,
   type TodoAnswer,
@@ -128,6 +129,15 @@ export function summarizeNote(
     .join("\n");
 }
 
+/**
+ * Asks the agent to name the todo in its chat reply. It rides on the message
+ * itself, so it also reaches a session that started before the plugin's
+ * instructions said so.
+ */
+export function replyMarkerAsk(todo: Pick<Todo, "id">): string {
+  return `End your reply in chat with the line ${replyMarker(todo.id)} so that it is saved to this todo.`;
+}
+
 export const NOTE_FOLLOW_UP =
   "The todo stays open: the user wants to follow this in the todo. Put the outcome into it with user_todo_update (they are notified), or close it with user_todo_close when nothing more is needed from them.";
 
@@ -145,7 +155,7 @@ export function formatNoteMessage(
     if (!titled) lines.push(`Q${index + 1}. ${question.ask ?? todo.title}`);
     lines.push(...formatChoice(question, answer, indent));
   });
-  lines.push(NOTE_FOLLOW_UP);
+  lines.push(NOTE_FOLLOW_UP, replyMarkerAsk(todo));
   return lines.join("\n");
 }
 
@@ -155,6 +165,7 @@ export function formatNoteMessageFromHistory(todo: Todo, text: string): string {
     `[Todo #${todo.id} note] ${todo.type}: ${quote(todo.title)}`,
     text,
     NOTE_FOLLOW_UP,
+    replyMarkerAsk(todo),
   ].join("\n");
 }
 
@@ -200,6 +211,7 @@ export function formatAnswerMessage(todo: Todo): string {
     }
     lines.push(...formatChoice(question, answer, indent));
   });
+  lines.push(replyMarkerAsk(todo));
   return lines.join("\n");
 }
 

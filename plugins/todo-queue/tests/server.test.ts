@@ -24,6 +24,10 @@ const decide = {
   recommended: 1,
 };
 
+// The last line of an answer or a note the thread receives.
+const MARKER_ASK =
+  "End your reply in chat with the line [Reply to todo #1] so that it is saved to this todo.";
+
 interface SendCall {
   threadId: string;
   mode: string;
@@ -124,6 +128,7 @@ describe("agent tools", () => {
     expect(instructions).toContain("go in one todo as `questions` (up to 4)");
     expect(instructions).toContain("call user_todo_update on the existing todo");
     expect(instructions).toContain("open it again with user_todo_reopen");
+    expect(instructions).toContain("end that reply with the line `[Reply to todo #N]`");
     expect(instructions.length).toBeLessThanOrEqual(4096);
   });
 
@@ -327,6 +332,7 @@ describe("answering", () => {
         '[Todo #1 answered] decide: "Pick the queue backend"',
         'Choice: option 2, "BullMQ" (not your recommendation; you recommended option 1, "pg-boss")',
         "Note: Use the shared Redis cluster",
+        MARKER_ASK,
       ].join("\n"),
     );
     // Finished todos stay readable.
@@ -354,7 +360,7 @@ describe("answering", () => {
       { option: null, optionLabel: null, text: "stage.example.com" },
     ]);
     expect(sent[0]?.input[0]?.text).toBe(
-      '[Todo #1 answered] ask: "Name the staging domain"\nAnswer: stage.example.com',
+      `[Todo #1 answered] ask: "Name the staging domain"\nAnswer: stage.example.com\n${MARKER_ASK}`,
     );
   });
 
@@ -516,6 +522,7 @@ describe("sending without closing", () => {
         'Choice: option 1, "pg-boss" (your recommendation)',
         "Note: Go ahead, and tell me when it is live",
         "The todo stays open: the user wants to follow this in the todo. Put the outcome into it with user_todo_update (they are notified), or close it with user_todo_close when nothing more is needed from them.",
+        MARKER_ASK,
       ].join("\n"),
     );
     expect((await only()).status).toBe("open");
@@ -645,6 +652,14 @@ describe("the agent's chat reply", () => {
     thread: makeThreadResponse({ id: threadId }),
     lastAssistantText,
   });
+  // The queue entry of a message this plugin sent, as it leaves the queue.
+  const dispatched = (call: SendCall | undefined) => ({
+    entry: makeQueueEntry({
+      threadId: call?.threadId ?? "",
+      originPluginId: "todo-queue",
+      content: [{ type: "text", text: call?.input[0]?.text ?? "", mentions: [] }],
+    }),
+  });
 
   it("goes into the history of the todo the user just answered", async () => {
     const { tool, rpc, harness, only } = await setup();
@@ -690,7 +705,7 @@ describe("the agent's chat reply", () => {
   });
 
   it("waits for a queued message to reach the agent before taking a reply", async () => {
-    const { tool, rpc, harness, only } = await setup({
+    const { tool, rpc, harness, only, sent } = await setup({
       send: async () => ({ ok: true, delivery: "queued", queuedMessage: {} }),
     });
     await tool("user_todo_add", decide);
@@ -707,11 +722,134 @@ describe("the agent's chat reply", () => {
     await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Still not it"));
     expect((await only()).history).toEqual([]);
 
-    await harness.behavior.emitThreadEvent("message.dispatched", {
-      entry: makeQueueEntry({ threadId: "thr_a", originPluginId: "todo-queue" }),
-    });
+    await harness.behavior.emitThreadEvent("message.dispatched", dispatched(sent[0]));
     await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Wired in."));
     expect((await only()).history.map((entry) => entry.text)).toEqual(["Wired in."]);
+  });
+
+  it("gives each answer queued behind one turn its own reply", async () => {
+    const { tool, rpc, harness, list, sent } = await setup({
+      send: async () => ({ ok: true, delivery: "queued", queuedMessage: {} }),
+    });
+    await tool("user_todo_add", decide);
+    await tool("user_todo_add", { ...decide, title: "Pick the cache" });
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    await rpc("answer", { id: 2, revision: 1, answers: [{ option: 2, text: null }] });
+    const replies = async () =>
+      (await list({ status: "all" }))
+        .sort((a, b) => a.id - b.id)
+        .map((todo) => todo.history.map((entry) => entry.text));
+
+    // The first answer goes out; the second still waits in the queue.
+    await harness.behavior.emitThreadEvent("message.dispatched", dispatched(sent[0]));
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Queue is on pg-boss."));
+    expect(await replies()).toEqual([["Queue is on pg-boss."], []]);
+
+    await harness.behavior.emitThreadEvent("message.dispatched", dispatched(sent[1]));
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Cache is on Redis."));
+    expect(await replies()).toEqual([["Queue is on pg-boss."], ["Cache is on Redis."]]);
+  });
+
+  it("saves a reply to the todo it names, without the marker line", async () => {
+    const { tool, rpc, harness, list } = await setup();
+    await tool("user_todo_add", decide);
+    await tool("user_todo_add", { ...decide, title: "Pick the cache" });
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    await rpc("answer", { id: 2, revision: 1, answers: [{ option: 2, text: null }] });
+    const replies = async () =>
+      (await list({ status: "all" }))
+        .sort((a, b) => a.id - b.id)
+        .map((todo) => todo.history.map((entry) => entry.text));
+
+    // Both answers reached the agent, and its turn ends on the second one.
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", "Cache is on Redis.\n\n[Reply to todo #2]"),
+    );
+    expect(await replies()).toEqual([[], ["Cache is on Redis."]]);
+
+    // The turn the first answer rode on is over: an unmarked turn later on
+    // is not its reply.
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Unrelated work"));
+    expect(await replies()).toEqual([[], ["Cache is on Redis."]]);
+
+    // A marked reply still finds its todo, whenever it comes.
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", "Queue is on pg-boss.\n*[reply to todo 1]*"),
+    );
+    expect(await replies()).toEqual([["Queue is on pg-boss."], ["Cache is on Redis."]]);
+  });
+
+  it("saves one reply to every todo it names", async () => {
+    const { tool, rpc, harness, list } = await setup();
+    await tool("user_todo_add", decide);
+    await tool("user_todo_add", { ...decide, title: "Pick the cache" });
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    await rpc("note", { id: 2, revision: 1, answers: [{ option: null, text: "Cost?" }] });
+
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", "Both are set up.\n[Reply to todo #1, #2]"),
+    );
+
+    const todos = await list({ status: "all" });
+    expect(todos.map((todo) => todo.history.at(-1)?.text)).toEqual([
+      "Both are set up.",
+      "Both are set up.",
+    ]);
+    // The open one is flagged until the user reads the reply.
+    expect(todos.find((todo) => todo.id === 2)?.replyUnseen).toBe(true);
+  });
+
+  it("ignores a marker for a todo the user sent nothing on, or of another thread", async () => {
+    const { tool, rpc, harness, list } = await setup();
+    await tool("user_todo_add", decide);
+    await tool("user_todo_add", { ...decide, title: "Other" }, OTHER_THREAD);
+    await tool("user_todo_add", { ...decide, title: "Pick the cache" });
+    await rpc("answer", { id: 2, revision: 1, answers: [{ option: 1, text: null }] });
+    await rpc("answer", { id: 3, revision: 1, answers: [{ option: 1, text: null }] });
+
+    // #1 is still unanswered and #2 belongs to another thread, so the reply
+    // falls back to the todo whose answer the turn carried.
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", "Redis it is.\n[Reply to todo #1, #2]"),
+    );
+
+    const todos = (await list({ status: "all" })).sort((a, b) => a.id - b.id);
+    expect(todos.map((todo) => todo.history.map((entry) => entry.text))).toEqual([
+      [],
+      [],
+      ["Redis it is."],
+    ]);
+  });
+
+  it("does not save the same turn twice", async () => {
+    const { tool, rpc, harness, only } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    const turn = idle("thr_a", "Wired in.\n[Reply to todo #1]");
+
+    await harness.behavior.emitThreadEvent("thread.idle", turn);
+    await harness.behavior.emitThreadEvent("thread.idle", turn);
+
+    expect((await only()).history.map((entry) => entry.text)).toEqual(["Wired in."]);
+  });
+
+  it("asks for the marker in an answer and a note, not in a dismissal", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", decide);
+    await tool("user_todo_add", { ...decide, title: "Pick the cache" });
+    await tool("user_todo_add", { ...decide, title: "Pick the region" });
+    await rpc("note", { id: 1, revision: 1, answers: [{ option: null, text: "Cost?" }] });
+    await rpc("answer", { id: 2, revision: 1, answers: [{ option: 1, text: null }] });
+    await rpc("dismiss", { id: 3, note: null });
+
+    const lastLines = sent.map((call) => call.input[0]?.text.split("\n").at(-1));
+    expect(lastLines[0]).toContain("[Reply to todo #1]");
+    expect(lastLines[1]).toContain("[Reply to todo #2]");
+    expect(sent[2]?.input[0]?.text).not.toContain("Reply to todo");
   });
 
   it("leaves other threads and a dismissed todo alone", async () => {
@@ -1104,6 +1242,7 @@ describe("several questions in one todo", () => {
         "Q2. When do we ship?",
         '  Choice: option 1, "Tuesday" (not your recommendation; you recommended option 2, "After the audit")',
         "  Note: The audit can follow",
+        MARKER_ASK,
       ].join("\n"),
     );
     expect((await tool("user_todo_list", { status: "done" })).text).toBe(
@@ -1143,6 +1282,7 @@ describe("several questions in one todo", () => {
         "  Answer: stage.example.com",
         "Q2. Which region?",
         '  Choice: option 2, "us-east-1" (not your recommendation; you recommended option 1, "eu-west-1")',
+        MARKER_ASK,
       ].join("\n"),
     );
   });
