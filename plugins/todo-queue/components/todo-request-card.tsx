@@ -1,4 +1,5 @@
-// The note card behind "Create a todo" in a chat message's menu. The user
+// The note card behind "Create a todo" in a chat message's menu or in the
+// menu for selected text. The user
 // says what the todo is for; the request then joins their next message as a
 // pill in the composer, and the agent files the todo when it is sent.
 import {
@@ -120,6 +121,7 @@ function RequestCard({ request }: { request: PendingRequest }) {
         threadId: request.threadId,
         messageSeq: request.messageSeq,
         role: request.role,
+        part: request.part,
         quote: request.quote,
         note: trimmed,
       })
@@ -156,7 +158,9 @@ function RequestCard({ request }: { request: PendingRequest }) {
     >
       <p className="flex items-center gap-1.5 px-3 pt-2.5 text-xs font-medium text-foreground">
         <Icon name="ListTodo" className="size-3.5" aria-hidden />
-        Create a todo for this message
+        {request.part === "selection"
+          ? "Create a todo for the selected text"
+          : "Create a todo for this message"}
       </p>
       <p className="mx-3 mt-1.5 line-clamp-2 break-words border-l-2 border-border pl-2 text-xs leading-5 text-muted-foreground">
         {request.quote}
@@ -216,6 +220,11 @@ function RequestCard({ request }: { request: PendingRequest }) {
 export function TodoRequestOverlay(_props: ExperimentalAppOverlayProps) {
   const request = useSyncExternalStore(requestStore.subscribe, requestStore.getSnapshot);
   if (request === null) return null;
-  // A new message starts a new card, with an empty note.
-  return <RequestCard key={`${request.threadId}:${request.messageSeq}`} request={request} />;
+  // A new message or passage starts a new card, with an empty note.
+  return (
+    <RequestCard
+      key={`${request.threadId}:${request.messageSeq}:${request.part}:${request.quote}`}
+      request={request}
+    />
+  );
 }

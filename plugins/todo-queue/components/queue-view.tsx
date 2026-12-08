@@ -18,15 +18,19 @@ import {
 import { toast } from "sonner";
 import { Icon } from "@/components/ui/icon";
 import { useQueueSummary, useTodoList } from "@/hooks/use-todos";
-import { sweepDrafts } from "@/lib/draft-store";
+import { clearDrafts, sweepDrafts } from "@/lib/draft-store";
+import { useUiPrefs } from "@/hooks/use-ui-prefs";
 import {
   DEFAULT_VIEW,
   countActiveFilters,
   countFacets,
   filterTodos,
+  foldAllTodos,
+  foldTodo,
   formatWhen,
   groupId,
   groupTodos,
+  isTodoFolded,
   parseView,
   setCollapsed,
   sortTodos,
@@ -34,7 +38,9 @@ import {
   type QueueView as View,
   type ViewStatus,
 } from "@/lib/queue";
-import { HOTKEY_LEGEND, ownsKeys } from "@/lib/keys";
+import { ownsKeys } from "@/lib/keys";
+import { useKeymap } from "@/hooks/use-keymap";
+import { actionOf, keyLegend } from "../shared/keymap";
 import { parseLinkRules } from "@/lib/references";
 import { isUnseen, type Todo } from "../shared/model";
 import { QueueToolbar, type FilterChoice } from "./queue-toolbar";
@@ -51,6 +57,9 @@ const SEEN_AFTER_MS = 1500;
 const HOLD_ENTER_MS = 600;
 
 const CARD = "article[data-todo-id]";
+
+const FOLD_BUTTON =
+  "cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
 function idOf(card: Element): number {
   return Number(card.getAttribute("data-todo-id"));
@@ -110,18 +119,37 @@ function Notice({ children }: { children: ReactNode }) {
 export function QueueView({
   threadId,
   visible,
+  focusId = null,
+  focusKey = 0,
+  onShowAll,
 }: {
   /** Set in a thread's tab; left out on the page that lists every thread. */
   threadId?: string;
   /** False while the surface is mounted but hidden: pauses reads. */
   visible: boolean;
+  /**
+   * Show this one todo, whatever its status and the filters, for a link that
+   * points at it. Null shows the list.
+   */
+  focusId?: number | null;
+  /** Changes on each new visit to the same todo, so it is scrolled to again. */
+  focusKey?: number;
+  /** Leaves the one todo for the whole list. */
+  onShowAll?: () => void;
 }) {
   const compact = threadId !== undefined;
   const pluginId = experimental_usePluginId();
   const storageKey = `${pluginId}:view:${compact ? "thread" : "page"}`;
   const [view, setView] = useState<View>(() => loadView(storageKey));
-  // Unsent answers are kept in the browser; old ones are cleared out here.
-  useEffect(() => sweepDrafts(pluginId, Date.now()), [pluginId]);
+  const prefs = useUiPrefs();
+  const { hotkeys } = prefs;
+  const keymap = useKeymap();
+  // Unsent answers are kept in the browser; old ones are cleared out here,
+  // and all of them once the user turns keeping them off.
+  useEffect(() => {
+    if (prefs.keepDrafts) sweepDrafts(pluginId, Date.now());
+    else clearDrafts(pluginId);
+  }, [pluginId, prefs.keepDrafts]);
   const changeView = useCallback(
     (patch: Partial<View>) => {
       setView((current) => {
@@ -132,23 +160,32 @@ export function QueueView({
     },
     [storageKey],
   );
-  const foldGroups = useCallback(
-    (ids: readonly string[], folded: boolean) => {
+  const updateView = useCallback(
+    (change: (current: View) => View) => {
       setView((current) => {
-        const next = {
-          ...current,
-          collapsed: setCollapsed(current.collapsed, ids, folded),
-        };
+        const next = change(current);
         saveView(storageKey, next);
         return next;
       });
     },
     [storageKey],
   );
+  const foldGroups = useCallback(
+    (ids: readonly string[], folded: boolean) =>
+      updateView((current) => ({
+        ...current,
+        collapsed: setCollapsed(current.collapsed, ids, folded),
+      })),
+    [updateView],
+  );
+  const focused = focusId !== null;
   // A thread's tab already is one thread: thread-wide filters do not apply.
+  // A link to one todo looks in every status, with no filters.
   const effectiveView = useMemo<View>(
     () =>
-      compact
+      focused
+        ? { ...DEFAULT_VIEW, status: "all", sort: view.sort === "thread" ? "priority" : view.sort, collapsed: [] }
+        : compact
         ? {
             ...view,
             projectId: null,
@@ -157,7 +194,7 @@ export function QueueView({
             sort: view.sort === "thread" ? "priority" : view.sort,
           }
         : view,
-    [compact, view],
+    [compact, focused, view],
   );
 
   const { todos, truncated, error, rpc, refetch } = useTodoList({
@@ -209,7 +246,9 @@ export function QueueView({
 
   const { groups, shownCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
-    const filtered = filterTodos(all, effectiveView, threadLabel, nowMs);
+    const filtered = focused
+      ? all.filter((todo) => todo.id === focusId)
+      : filterTodos(all, effectiveView, threadLabel, nowMs);
     const sorted = sortTodos(filtered, effectiveView.sort, threadLabel);
     const projectChoices = new Map<string, FilterChoice>();
     const threadChoices = new Map<string, FilterChoice>();
@@ -233,7 +272,7 @@ export function QueueView({
       facets:
         todos === null ? null : countFacets(all, effectiveView, threadLabel, nowMs),
     };
-  }, [todos, effectiveView, threadLabel, projectLabel, projectNames, nowMs]);
+  }, [todos, effectiveView, threadLabel, projectLabel, projectNames, nowMs, focused, focusId]);
 
   const folded = useMemo(
     () => new Set(effectiveView.collapsed),
@@ -393,34 +432,42 @@ export function QueueView({
       cardOf(nextId)?.focus({ preventScroll: true });
     }
   }, [onScreenKey, selectedId]);
+  // A link to one todo selects it once it is on screen, and again on the next
+  // visit to the same todo.
+  const focusShown = focused && onScreenKey === String(focusId);
+  useEffect(() => {
+    if (!focusShown || focusId === null) return;
+    setSelectedId(focusId);
+    const card = cardOf(focusId);
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView?.({ block: "nearest" });
+  }, [focusShown, focusId, focusKey]);
   const onListKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const list = root.current;
-    if (list === null || event.defaultPrevented || event.nativeEvent.isComposing) return;
-    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (!hotkeys || list === null) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    const action = actionOf(keymap, event);
+    if (action !== "todoNext" && action !== "todoPrev") return;
     if (ownsKeys(event.target, list)) return;
-    if (moveSelection(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault();
+    if (moveSelection(action === "todoNext" ? 1 : -1)) event.preventDefault();
   };
   // On the page the hotkeys also work while nothing holds focus. A thread's
   // tab sits beside the chat, so there a key counts only inside the list.
   useEffect(() => {
-    if (compact || !visible) return;
+    if (compact || !visible || !hotkeys) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
-      if (event.target !== document.body || event.metaKey || event.ctrlKey) return;
-      const arrowAlong = event.key === "ArrowDown" || event.key === "ArrowUp";
-      if (arrowAlong && !event.shiftKey && !event.altKey) {
-        if (moveSelection(event.key === "ArrowDown" ? 1 : -1)) event.preventDefault();
+      if (event.target !== document.body) return;
+      const action = actionOf(keymap, event);
+      if (action === "todoNext" || action === "todoPrev") {
+        if (moveSelection(action === "todoNext" ? 1 : -1)) event.preventDefault();
         return;
       }
-      const isHotkey =
-        arrowAlong ||
-        event.key === "ArrowRight" ||
-        event.key === "ArrowLeft" ||
-        (event.key === "Enter" && !event.repeat) ||
-        (event.altKey && event.code === "KeyA");
+      // A held send key must not send one todo after another.
+      const sends = action === "send" || action === "sendOnly";
       const card = cardOf(selection.current.id);
-      if (!isHotkey || card === null) return;
+      if (action === null || action === "lineBreak" || (sends && event.repeat)) return;
+      if (card === null) return;
       // Hand the key to the selected card, as if it had been pressed there.
       card.focus({ preventScroll: true });
       const handled = !card.dispatchEvent(
@@ -437,12 +484,20 @@ export function QueueView({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [compact, visible, moveSelection]);
+  }, [compact, visible, hotkeys, keymap, moveSelection]);
 
   const filtersActive = countActiveFilters(effectiveView) > 0;
   let body: ReactNode;
   if (todos === null) {
     body = error === null ? <Notice>Loading todos…</Notice> : null;
+  } else if (focused && shownCount === 0) {
+    body = (
+      <Notice>
+        {compact
+          ? `Todo #${focusId} is not in this thread.`
+          : `Todo #${focusId} does not exist.`}
+      </Notice>
+    );
   } else if (shownCount === 0) {
     body = (
       <Notice>
@@ -461,17 +516,36 @@ export function QueueView({
     const grouped = effectiveView.group !== "none";
     const ids = groups.map((group) => groupId(effectiveView.group, group.key));
     const allFolded = groups.every((group) => isFolded(group.key));
+    const foldsGroups = grouped && groups.length > 1;
+    // A link to one todo always shows all of it.
+    const foldsTodos = !focused;
+    const allTodosFolded = groups.every((group) =>
+      group.todos.every((todo) => isTodoFolded(effectiveView, todo.id)),
+    );
     body = (
       <>
-        {grouped && groups.length > 1 ? (
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => foldGroups(ids, !allFolded)}
-              className="cursor-pointer rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {allFolded ? "Expand all" : "Collapse all"}
-            </button>
+        {foldsGroups || foldsTodos ? (
+          <div className="flex justify-end gap-3">
+            {foldsGroups ? (
+              <button
+                type="button"
+                onClick={() => foldGroups(ids, !allFolded)}
+                className={FOLD_BUTTON}
+              >
+                {allFolded ? "Expand groups" : "Collapse groups"}
+              </button>
+            ) : null}
+            {foldsTodos ? (
+              <button
+                type="button"
+                onClick={() =>
+                  updateView((current) => foldAllTodos(current, !allTodosFolded))
+                }
+                className={FOLD_BUTTON}
+              >
+                {allTodosFolded ? "Expand todos" : "Collapse todos"}
+              </button>
+            ) : null}
           </div>
         ) : null}
         {groups.map((group) => {
@@ -548,6 +622,13 @@ export function QueueView({
                       selected={selectedId === todo.id}
                       onSelect={() => setSelectedId(todo.id)}
                       holdEnterUntilMs={held.id === todo.id ? held.untilMs : 0}
+                      folded={foldsTodos && isTodoFolded(effectiveView, todo.id)}
+                      onFoldChange={
+                        foldsTodos
+                          ? (fold) =>
+                              updateView((current) => foldTodo(current, todo.id, fold))
+                          : undefined
+                      }
                     />
                   ))}
             </section>
@@ -559,15 +640,28 @@ export function QueueView({
 
   return (
     <div ref={root} className="space-y-3" onKeyDown={onListKey}>
-      <QueueToolbar
-        view={effectiveView}
-        onChange={changeView}
-        compact={compact}
-        projects={projects}
-        threads={threads}
-        statusCounts={statusCounts}
-        facets={facets}
-      />
+      {focused ? (
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>Todo #{focusId}</span>
+          <button
+            type="button"
+            onClick={onShowAll}
+            className="cursor-pointer rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            Show all todos
+          </button>
+        </div>
+      ) : (
+        <QueueToolbar
+          view={effectiveView}
+          onChange={changeView}
+          compact={compact}
+          projects={projects}
+          threads={threads}
+          statusCounts={statusCounts}
+          facets={facets}
+        />
+      )}
       {error === null ? null : (
         <p role="alert" className="text-sm text-destructive">
           Could not load todos: {error}
@@ -582,13 +676,13 @@ export function QueueView({
       {/* Below the list and pinned to the bottom edge: a legend that came in
           above the cards would move them under the pointer in the middle of
           the click that selected one, and that click would be lost. */}
-      {selectedId === null ? null : (
+      {selectedId === null || !hotkeys || !prefs.hotkeyLegend ? null : (
         <p
           aria-label="Keyboard shortcuts"
           // One pixel past the edge, so no sliver of a card shows under it.
           className="sticky -bottom-px z-10 flex flex-wrap gap-x-3 gap-y-1 border-t border-border bg-background pb-2 pt-1.5 text-[11px] text-muted-foreground"
         >
-          {HOTKEY_LEGEND.map(([keys, does]) => (
+          {keyLegend(keymap).map(([keys, does]) => (
             <span key={keys}>
               <kbd className="font-sans font-medium text-foreground">{keys}</kbd> {does}
             </span>

@@ -10,6 +10,9 @@ import {
   relativeTime,
   sortTodos,
   type QueueView,
+  foldAllTodos,
+  foldTodo,
+  isTodoFolded,
 } from "../lib/queue";
 import type { Todo } from "../shared/model";
 import { makeTodo } from "./fixtures";
@@ -136,6 +139,8 @@ describe("parseView", () => {
       query: "deploy",
       projectId: "proj_2",
       collapsed: ["thread:thr_a", "type:ask"],
+      foldTodos: true,
+      todoExceptions: [4, 9],
     });
     expect(parseView(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
   });
@@ -150,6 +155,23 @@ describe("parseView", () => {
       "thread:thr_a",
     ]);
     expect(parseView({ collapsed: "thread:thr_a" }).collapsed).toEqual([]);
+    expect(parseView({ foldTodos: "yes", todoExceptions: [3, "4", 1.5] })).toEqual(
+      view({ foldTodos: false, todoExceptions: [3] }),
+    );
+  });
+});
+
+describe("folded todos", () => {
+  it("folds all, then remembers each todo opened or folded by hand", () => {
+    const all = foldAllTodos(view({ todoExceptions: [7] }), true);
+    expect(all.todoExceptions).toEqual([]);
+    expect(isTodoFolded(all, 1)).toBe(true);
+    const one = foldTodo(all, 1, false);
+    expect(isTodoFolded(one, 1)).toBe(false);
+    expect(isTodoFolded(one, 2)).toBe(true);
+    // Folding it again matches the rest, so nothing is left to remember.
+    expect(foldTodo(one, 1, true).todoExceptions).toEqual([]);
+    expect(isTodoFolded(foldAllTodos(one, false), 1)).toBe(false);
   });
 });
 

@@ -110,6 +110,11 @@ const NEW_TODO_HINT = " Add a new todo if you still need the user.";
 const REOPEN_HINT =
   " If you need the user on the same topic again, open it again with user_todo_reopen; for another topic add a new todo.";
 
+/** True when a thread with `open` open todos may not get another; 0 means no cap. */
+function atCap(open: number, policy: ServicePolicy): boolean {
+  return policy.maxOpenPerThread > 0 && open >= policy.maxOpenPerThread;
+}
+
 export class TodoService {
   constructor(private readonly deps: ServiceDeps) {}
 
@@ -120,7 +125,7 @@ export class TodoService {
     const { store } = this.deps;
     const policy = await this.deps.policy();
     const openNow = store.list({ threadId: caller.threadId, status: "open" });
-    if (openNow.todos.length >= policy.maxOpenPerThread) {
+    if (atCap(openNow.todos.length, policy)) {
       throw new TodoError(
         "conflict",
         [
@@ -276,7 +281,7 @@ export class TodoService {
     }
     const { store } = this.deps;
     const openNow = store.list({ threadId: caller.threadId, status: "open" });
-    if (openNow.todos.length >= policy.maxOpenPerThread) {
+    if (atCap(openNow.todos.length, policy)) {
       throw new TodoError(
         "conflict",
         [

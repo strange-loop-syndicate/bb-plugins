@@ -81,6 +81,10 @@ export interface QueueView {
   group: GroupKey;
   /** Groups the user folded shut, as ids from `groupId`. */
   collapsed: string[];
+  /** Todos show only their top lines unless the user opened them. */
+  foldTodos: boolean;
+  /** Todos the user opened or folded one by one, against `foldTodos`. */
+  todoExceptions: number[];
 }
 
 /** Folded groups remembered at most; the oldest are forgotten first. */
@@ -96,6 +100,8 @@ export const DEFAULT_VIEW: QueueView = {
   sort: "priority",
   group: "none",
   collapsed: [],
+  foldTodos: false,
+  todoExceptions: [],
 };
 
 function pick<T extends string>(
@@ -129,7 +135,33 @@ export function parseView(raw: unknown): QueueView {
           .filter((entry): entry is string => typeof entry === "string")
           .slice(-MAX_COLLAPSED)
       : [],
+    foldTodos: stored.foldTodos === true,
+    todoExceptions: Array.isArray(stored.todoExceptions)
+      ? stored.todoExceptions
+          .filter((entry): entry is number => Number.isInteger(entry))
+          .slice(-MAX_COLLAPSED)
+      : [],
   };
+}
+
+/** Whether a todo shows only its top lines. */
+export function isTodoFolded(view: QueueView, id: number): boolean {
+  return view.foldTodos !== view.todoExceptions.includes(id);
+}
+
+/** Fold one todo or open it, leaving the others as they are. */
+export function foldTodo(view: QueueView, id: number, folded: boolean): QueueView {
+  const others = view.todoExceptions.filter((entry) => entry !== id);
+  return {
+    ...view,
+    todoExceptions:
+      folded === view.foldTodos ? others : [...others, id].slice(-MAX_COLLAPSED),
+  };
+}
+
+/** Fold every todo or open every one; one-by-one choices are dropped. */
+export function foldAllTodos(view: QueueView, folded: boolean): QueueView {
+  return { ...view, foldTodos: folded, todoExceptions: [] };
 }
 
 /**

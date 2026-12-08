@@ -8,6 +8,7 @@ import plugin from "../server";
 import { REQUEST_MAX_AGE_MS, RequestStore } from "../server/requests";
 import { MIGRATIONS, TodoStore } from "../server/store";
 import { TODOS_CHANGED, todoSchema, type Todo } from "../shared/model";
+import { UI_SWITCHES } from "../shared/ui-settings";
 
 const THREAD = { threadId: "thr_a", projectId: "proj_1" };
 const OTHER_THREAD = { threadId: "thr_b", projectId: "proj_1" };
@@ -26,7 +27,7 @@ const decide = {
 
 // The last line of an answer or a note the thread receives.
 const MARKER_ASK =
-  "End your reply in chat with the line [Reply to todo #1] so that it is saved to this todo.";
+  'End your reply in chat with the line ::todo-reply{id="1"}, alone on its line after a blank line, so that it is saved to this todo.';
 
 interface SendCall {
   threadId: string;
@@ -128,7 +129,7 @@ describe("agent tools", () => {
     expect(instructions).toContain("go in one todo as `questions` (up to 4)");
     expect(instructions).toContain("call user_todo_update on the existing todo");
     expect(instructions).toContain("open it again with user_todo_reopen");
-    expect(instructions).toContain("end that reply with the line `[Reply to todo #N]`");
+    expect(instructions).toContain('end that reply with the line `::todo-reply{id="N"}`');
     expect(instructions.length).toBeLessThanOrEqual(4096);
   });
 
@@ -241,6 +242,17 @@ describe("agent tools", () => {
     // Another thread has its own allowance.
     const other = await tool("user_todo_add", decide, OTHER_THREAD);
     expect(other.isError).toBe(false);
+  });
+
+  it("puts no cap on a thread when the setting is 0", async () => {
+    const { tool, list } = await setup({ settings: { maxOpenPerThread: 0 } });
+    for (const title of ["One", "Two", "Three", "Four", "Five", "Six"]) {
+      const result = await tool("user_todo_add", { ...decide, title });
+      expect(result.isError).toBe(false);
+    }
+    const last = await tool("user_todo_add", { ...decide, title: "Seven" });
+    expect(last.text).toContain("Other open todos in this thread (7 open):");
+    expect(await list({ status: "all" })).toHaveLength(7);
   });
 
   it("lets a thread change only its own todos", async () => {
@@ -829,7 +841,7 @@ describe("the agent's chat reply", () => {
     const { tool, rpc, harness, only } = await setup();
     await tool("user_todo_add", decide);
     await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
-    const turn = idle("thr_a", "Wired in.\n[Reply to todo #1]");
+    const turn = idle("thr_a", 'Wired in.\n\n::todo-reply{id="1"}');
 
     await harness.behavior.emitThreadEvent("thread.idle", turn);
     await harness.behavior.emitThreadEvent("thread.idle", turn);
@@ -847,9 +859,9 @@ describe("the agent's chat reply", () => {
     await rpc("dismiss", { id: 3, note: null });
 
     const lastLines = sent.map((call) => call.input[0]?.text.split("\n").at(-1));
-    expect(lastLines[0]).toContain("[Reply to todo #1]");
-    expect(lastLines[1]).toContain("[Reply to todo #2]");
-    expect(sent[2]?.input[0]?.text).not.toContain("Reply to todo");
+    expect(lastLines[0]).toContain('::todo-reply{id="1"}');
+    expect(lastLines[1]).toContain('::todo-reply{id="2"}');
+    expect(sent[2]?.input[0]?.text).not.toContain("todo-reply");
   });
 
   it("leaves other threads and a dismissed todo alone", async () => {
@@ -1712,6 +1724,44 @@ describe("a todo the user asks for from a chat message", () => {
     expect(context.length).toBeLessThan(4_600);
   });
 
+  it("asks about the selected passage alone when the user picked one", async () => {
+    const { rpc, provider } = await setupRequests();
+    await rpc("requestSave", {
+      ...request,
+      part: "selection",
+      quote: "The PDF in Drive is the same size.",
+      note: "",
+    });
+
+    const { context } = await provider.resolve("req_1");
+    expect(context).toContain(
+      "about a passage they selected in a message of this thread. The todo is about that passage only, not the rest of the message.",
+    );
+    expect(context).toContain(
+      "The passage (from a message written by you, message 412 of this thread):\n\n> The PDF in Drive is the same size.",
+    );
+    expect(context).toContain("take what the todo is for from the passage");
+    expect(context).not.toContain("The invoice cells");
+  });
+
+  it("lists BB's settings in groups, leaving the switches to their own sections", async () => {
+    const { harness } = await setup();
+    const declared = harness.inspection.registrations.settingsDescriptors as unknown as Record<
+      string,
+      { label: string; default?: unknown }
+    >;
+    const groups = Object.values(declared).map((entry) => entry.label.split(" · ")[0]);
+    // Each group's settings sit together, in this order.
+    expect([...new Set(groups)]).toEqual([
+      "Agents",
+      "Answers",
+      "Notifications",
+      "Links",
+    ]);
+    expect(groups.filter((group, index) => group !== groups[index - 1])).toHaveLength(4);
+    for (const key of Object.keys(UI_SWITCHES)) expect(declared[key]).toBeUndefined();
+  });
+
   it("blocks the send when the request behind a pill is gone", async () => {
     const { provider } = await setupRequests();
     await expect(provider.resolve("req_missing")).rejects.toThrow(
@@ -1744,5 +1794,50 @@ describe("a todo the user asks for from a chat message", () => {
     expect(await store.collectGarbage(REQUEST_MAX_AGE_MS + 1)).toBe(2);
     expect([...data.keys()].sort()).toEqual(["deferrals-checked-ms", "todo-request:new"]);
     expect((await store.read("new"))?.quote).toBe(request.quote);
+  });
+});
+
+describe("keys of the list shortcuts", () => {
+  it("keeps the user's keys, drops a clash, and tells the app", async () => {
+    const { rpc, harness } = await setup();
+    const initial = await rpc<{ keymap: Record<string, string> }>("keymap");
+    expect(initial.keymap).toMatchObject({ todoNext: "ArrowDown", note: "Alt+A" });
+
+    const saved = await rpc<{ keymap: Record<string, string> }>("setKeymap", {
+      keymap: { todoNext: "J", todoPrev: "J", send: "S", note: "" },
+    });
+    // todoPrev clashes with J and keeps Up; a plain S cannot send.
+    expect(saved.keymap).toMatchObject({
+      todoNext: "J",
+      todoPrev: "ArrowUp",
+      send: "Enter",
+      note: "",
+    });
+    expect((await rpc<{ keymap: Record<string, string> }>("keymap")).keymap).toEqual(
+      saved.keymap,
+    );
+    expect(harness.inspection.realtimeSignals.map((signal) => signal.channel)).toContain(
+      "keymap-changed",
+    );
+  });
+});
+
+describe("screen and menu switches", () => {
+  it("starts with every switch on, keeps a change, and tells the app", async () => {
+    const { rpc, harness } = await setup();
+    type Prefs = { prefs: Record<string, boolean> };
+    const initial = await rpc<Prefs>("uiPrefs");
+    expect(Object.keys(initial.prefs).sort()).toEqual(Object.keys(UI_SWITCHES).sort());
+    expect(Object.values(initial.prefs).every(Boolean)).toBe(true);
+
+    await rpc<Prefs>("setUiPrefs", { prefs: { showComposerChip: false } });
+    const saved = await rpc<Prefs>("setUiPrefs", { prefs: { hotkeys: false, bogus: false } });
+    // An earlier change stays; an unknown name is dropped.
+    expect(saved.prefs).toMatchObject({ showComposerChip: false, hotkeys: false, showHistory: true });
+    expect(saved.prefs).not.toHaveProperty("bogus");
+    expect((await rpc<Prefs>("uiPrefs")).prefs).toEqual(saved.prefs);
+    expect(harness.inspection.realtimeSignals.map((signal) => signal.channel)).toContain(
+      "ui-prefs-changed",
+    );
   });
 });

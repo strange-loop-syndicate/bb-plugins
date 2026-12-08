@@ -12,7 +12,7 @@ Needs BB 0.51 or newer. The [repository README](../../README.md#install) has the
 
 ## Where you see them
 
-- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping by project, thread, type or priority. Each list and each filter shows how many todos it holds. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. The badge counts open todos and turns red when one is urgent.
+- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping by project, thread, type or priority. Each list and each filter shows how many todos it holds. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. **Collapse todos** folds every todo to its top lines: kind, title and when a deferred one comes back. The arrow on a todo, or a click on its title, opens or folds that one alone; an answer you started stays while it is folded. The badge counts open todos and turns red when one is urgent.
 - **Todos tab** in a thread's side panel. That thread's todos. It appears once the thread has one.
 - **Chip above the composer** and a **count on the thread's row**.
 - **Deferred** list. Todos you set aside until later. They leave the open list and the badge until their time comes.
@@ -36,7 +36,7 @@ Both screenshots show made-up projects and todos.
 - **Send only** sends what you picked or typed and keeps the todo open. The agent acts on it and updates the same todo, and you get a push notification when it does.
 - **Defer** sets a todo aside for 1 hour, 3 hours, until tomorrow, until next week, or until a time you pick. The thread is not told. You get a push notification when it is back.
 - **History** under a todo reads like the chat, oldest first: your notes on the right, the agent's updates and chat replies on the left, with their formatting (bold, lists, code, links).
-- **Which reply belongs to which todo:** the agent ends its chat reply with a line such as `[Reply to todo #12]`. You see that line in the chat; the todo's history leaves it out.
+- **Which reply belongs to which todo:** the agent ends its chat reply with a line such as `::todo-reply{id="12"}`. In the chat it shows as **Reply to todo #12**, and the number opens that todo in the thread's Todos tab. Where the tab cannot open, the Todos page shows the todo alone. The todo's history leaves the line out.
 - **The newest message** also shows under the title. A long one is cut to a few lines, and **More** opens the rest in place.
 - **Send again** appears when a thread could not be reached. The answer is kept.
 - **An answer you have not sent** stays in the form: what you picked and typed is kept in your browser, so a reload or a look at another thread does not lose it. It is dropped once sent, or after 30 days.
@@ -46,6 +46,7 @@ Both screenshots show made-up projects and todos.
 ## A todo from a chat message
 
 - **Create a todo** is in every chat message's menu, next to Add to chat.
+- **Only part of a message:** select the text in an agent's message and pick **Create a todo** in the menu that appears. The todo is about that passage alone.
 - **A note card opens.** Say what the todo is for, or leave it empty, and press Enter or Add.
 - **A chip joins your draft.** Add more text or more chips, then send as usual.
 - **The agent files the todo** when the message is sent: it reads the quoted message and your note in place of the chip.
@@ -53,21 +54,23 @@ Both screenshots show made-up projects and todos.
 
 ## Hotkeys
 
-Click a todo or press Down to select it. The keys then act on that todo.
+Click a todo or press Down to select it. The keys then act on that todo. These are the default keys; you can change each one in the settings.
 
 | Key | What it does |
 |---|---|
 | Up / Down | Select the previous or next todo |
 | Shift+Up / Shift+Down | Switch the option. The first press picks the recommended one. In a todo with several questions, a press at the end of a list moves on to the next question |
-| Shift+Left / Shift+Right | Switch the question, in a todo with several, leaving its picks as they are |
+| Alt+Up / Alt+Down | Switch the question, in a todo with several, leaving its picks as they are |
 | Enter | Send and dismiss |
-| Shift+Enter | Send only |
-| Right / Left | Open or close the details |
+| Alt+Enter | Send only |
+| Right / Left | Open or close the details. Left on a todo with its details shut folds it; Right opens it again |
+| Shift+Right / Shift+Left | Open or close the history |
 | Alt+A | Add a note to the selected question |
 
-- **The keys are listed** under the list while a todo is selected.
+- **The keys are listed** under the list while a todo is selected, with your own keys if you changed them.
+- **Change a key** under **Keyboard** on the plugin's settings page: click the key, then press the new one. Alt and Shift can be part of it; Control and Command stay BB's. **No key** turns one off, and **Default** puts it back. A key can do only one thing, and a key that also works in a note field (the send keys and the new line) needs Enter or Alt.
 - **The selected question** has its number filled in and a tinted background.
-- **In a note field** Enter and Shift+Enter send the same way, Alt+Enter starts a new line, and Escape goes back to the todo.
+- **In a note field** Enter and Alt+Enter send the same way, Shift+Enter starts a new line, and Escape goes back to the todo.
 - **Enter that cannot send** says what is missing and points at the question still to answer.
 - **After you send a todo** the next one is selected, and Enter is ignored for a moment so a double press does not answer it unread.
 - **Where they work:** on the Todos page, also while nothing holds focus. In a thread's tab, only after you click into the list, so they stay out of the chat's way.
@@ -81,16 +84,37 @@ Click a todo or press Down to select it. The keys then act on that todo.
 
 ## Settings
 
-| Setting | Default | Effect |
+BB lists these settings first, without headings, so each name starts with its group. They can also be set with `bb plugin config todo-queue`.
+
+| Group | Setting | Default | Effect |
+|---|---|---|---|
+| Agents | Brevity | Standard | Character limits for every field: tight, standard or roomy |
+| Agents | Open todos per thread | 5 | At the cap, an agent must update or close one first. 0: no cap |
+| Agents | Allow a details section | On | Off rejects extra markdown under a todo |
+| Agents | Let agents reopen todos | On | An agent may open a todo again after you answered it or after it withdrew it. Off: it has to add a new todo |
+| Answers | Delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |
+| Notifications | Urgent todos | On | Push through the Push Notifications plugin |
+| Notifications | Follow-ups | On | Push when an agent updates a todo you sent a note on, when a deferred todo is back, and when an agent reopens a todo |
+| Links | Reference links | Empty | One rule per line, `PREFIX=URL with {key}`, e.g. `M=https://linear.app/acme/issue/{key}` |
+
+**Switches for screens and menus.** All are on. Turn off what you do not use. They sit below BB's list, under four headings of their own, and are saved as soon as you flip one. The plugin keeps them itself, so `bb plugin config` does not list them.
+
+| Heading | Switch | Off means |
 |---|---|---|
-| Brevity | Standard | Character limits for every field: tight, standard or roomy |
-| Open todos per thread | 5 | At the cap, an agent must update or close one first |
-| Allow a details section | On | Off rejects extra markdown under a todo |
-| Notify me about urgent todos | On | Push through the Push Notifications plugin |
-| Notify me about follow-ups | On | Push when an agent updates a todo you sent a note on, when a deferred todo is back, and when an agent reopens a todo |
-| Let agents reopen todos | On | An agent may open a todo again after you answered it or after it withdrew it. Off: it has to add a new todo |
-| Reference links | Empty | One rule per line, `PREFIX=URL with {key}`, e.g. `M=https://linear.app/acme/issue/{key}` |
-| Answer delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |
+| Where todos show | Count on the sidebar's Todos icon | No number next to Todos. The page stays |
+| Where todos show | Todos tab in a thread | No tab in the thread's side panel |
+| Where todos show | Count above the composer | No chip above the message box |
+| Where todos show | Count on thread rows | No count next to a thread in lists |
+| Where todos show | Links on agents' reply lines | The reply line is plain text |
+| Chat menus | Create a todo from a message | No row in a message's menu |
+| Chat menus | Create a todo from selected text | No entry in the menu for selected text |
+| Todo cards | Newest message under the title | Only the history shows it |
+| Todo cards | History | No history under a todo |
+| Todo cards | Keep unsent answers in this browser | Nothing is kept, and kept answers are deleted |
+| Keyboard | Shortcuts | Keys keep their usual job. Enter in a note starts a new line |
+| Keyboard | List the shortcuts under the list | The keys work, unlisted |
+
+The **Keyboard** section also holds the key for each shortcut, under its two switches.
 
 ## Limits
 
@@ -150,7 +174,7 @@ A thread changes only its own todos. The bundled `todo-queue` skill explains how
 - **Answer message:** `[Todo #12 answered] decide: "<title>"`, then `Choice: option 2, "<label>"` and an optional `Note:`. A free-text answer arrives as `Answer:`. With several questions, each `Q1. <question>` line is followed by its own indented answer. The last line asks for the reply marker.
 - **All or nothing:** the user answers every question of a todo in one go.
 - **Note message:** `[Todo #12 note]`, with the same `Choice:` and `Note:` lines for what the user filled in, and a line saying the todo stays open. The agent reports the outcome with `user_todo_update`.
-- **Agent's chat reply:** the agent ends its chat reply to an answer or a note with the line `[Reply to todo #12]`, or `[Reply to todo #12, #14]` for several. That reply is saved to the history of the todos it names, without the line (first 3,000 characters; code blocks and lines that only drive a chat widget are left out). The answer and note messages ask for the line, so sessions that started before the plugin's instructions said so use it too.
+- **Agent's chat reply:** the agent ends its chat reply to an answer or a note with the line `::todo-reply{id="12"}`, or `::todo-reply{id="12,14"}` for several. The chat shows it as a link to the todo. The older form `[Reply to todo #12]` still counts, as plain text. That reply is saved to the history of the todos it names, without the line (first 3,000 characters; code blocks and lines that only drive a chat widget are left out). The answer and note messages ask for the line, so sessions that started before the plugin's instructions said so use it too.
 - **A reply without the line** goes to the todo whose answer or note that turn carried. A message queued behind a running turn counts from the moment it is dispatched, and arms only its own todo.
 - **A marker is ignored** for another thread's todo and for a todo the user has sent nothing on.
 - **Reopening:** the todo is open again under the same id with the next revision. The answer it was closed with moves into its history, and the agent reads it back in the tool's result. The user gets a follow-up push.
@@ -172,9 +196,11 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `app.tsx`, `components/`, `hooks/`, `lib/` | Page, tab, chip, row marker, cards, filters and sorting |
 | `skills/todo-queue/` | The agent skill |
 | `lib/references.ts` | Finds the references in a todo and writes them as links |
-| `lib/keys.ts` | Which control a key press belongs to, and the hotkey legend |
+| `lib/keys.ts` | Which control a key press belongs to |
+| `shared/keymap.ts`, `hooks/use-keymap.ts`, `components/keyboard-settings.tsx` | The keys of the shortcuts: defaults, matching, the line under the list, and the settings section that changes them |
 | `lib/draft-store.ts` | Keeps an unsent answer in the browser |
-| `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message, and the text the agent reads for it |
+| `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message or a selected passage, and the text the agent reads for it |
+| `shared/ui-settings.ts`, `hooks/use-ui-prefs.ts`, `components/switch-settings.tsx` | The switches for screens and menus: their sections on the settings page, their storage on the server, and how the app reads them |
 | `components/todo-request-card.tsx` | The note card behind Create a todo |
 | `tests/` | Model, server, queue, reference and UI tests |
 | `docs/screenshots/` | The example screenshots above |

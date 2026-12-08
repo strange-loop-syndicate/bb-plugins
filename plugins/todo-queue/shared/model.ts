@@ -100,6 +100,12 @@ export const PRIORITY_INFO: Record<
 /** Realtime channel the server publishes on after every queue change. */
 export const TODOS_CHANGED = "todos-changed";
 
+/** Realtime channel the server publishes on after the user changes a shortcut. */
+export const KEYMAP_CHANGED = "keymap-changed";
+
+/** Realtime event: the screen and menu switches changed. */
+export const UI_PREFS_CHANGED = "ui-prefs-changed";
+
 export const MAX_POINTS = 3;
 export const MAX_OPTIONS = 5;
 /** Questions one todo may hold; they must belong to the same topic. */
@@ -744,9 +750,16 @@ export function stripDirectives(text: string): string {
     .trim();
 }
 
+/** The name of the directive that marks a chat reply to a todo. */
+export const REPLY_DIRECTIVE = "todo-reply";
+
 // A marker counts only on a line of its own, so a sentence that mentions the
-// wording is not taken for one. Emphasis or code marks around it are fine.
-const REPLY_MARKER_LINE =
+// wording is not taken for one. The directive form is what agents are asked
+// to write; the bracket form is the older one and is still read.
+const REPLY_DIRECTIVE_LINE =
+  /^[ \t]*::todo-reply\{[ \t]*ids?[ \t]*=[ \t]*"([^"\n]*)"[ \t]*\}[ \t]*$/gimu;
+// Emphasis or code marks around the bracket form are fine.
+const REPLY_BRACKET_LINE =
   /^[ \t]*[*_`]*\[[ \t]*repl(?:y|ies)[ \t]+to[ \t]+todos?[ \t]+(#?\d+(?:[ \t]*(?:,|&|and)[ \t]*#?\d+)*)[ \t]*\][*_`]*[ \t]*$/gimu;
 
 const CODE_BLOCK = /```[\s\S]*?(```|$)/gu;
@@ -754,28 +767,41 @@ const CODE_BLOCK = /```[\s\S]*?(```|$)/gu;
 /**
  * The line an agent ends a chat reply with to say which todo the reply is
  * for. Without it the reply can only be matched by its timing, which goes
- * wrong when several answers wait behind one running turn.
+ * wrong when several answers wait behind one running turn. In the chat the
+ * line shows as a link that opens the todo.
  */
 export function replyMarker(id: number): string {
-  return `[Reply to todo #${id}]`;
+  return `::${REPLY_DIRECTIVE}{id="${id}"}`;
+}
+
+/** Todo ids in a marker's list ("3, 5", "#3 and #5"): in order, each once. */
+export function parseReplyIds(list: string): number[] {
+  const ids: number[] = [];
+  for (const digits of list.match(/\d+/gu) ?? []) {
+    const id = Number(digits);
+    if (Number.isSafeInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
 }
 
 /** The todos a chat reply names with a marker line: in order, each once. */
 export function replyTargets(text: string): number[] {
-  const ids: number[] = [];
-  for (const match of text.replace(CODE_BLOCK, "").matchAll(REPLY_MARKER_LINE)) {
-    for (const digits of (match[1] ?? "").match(/\d+/gu) ?? []) {
-      const id = Number(digits);
-      if (Number.isSafeInteger(id) && id > 0 && !ids.includes(id)) ids.push(id);
-    }
-  }
-  return ids;
+  const plain = text.replace(CODE_BLOCK, "");
+  const lists = [REPLY_DIRECTIVE_LINE, REPLY_BRACKET_LINE].flatMap((line) =>
+    [...plain.matchAll(line)].map((match) => ({
+      at: match.index,
+      list: match[1] ?? "",
+    })),
+  );
+  lists.sort((a, b) => a.at - b.at);
+  return parseReplyIds(lists.map((entry) => entry.list).join(","));
 }
 
 /** The text without its marker lines: they are for the plugin, not the reader. */
 export function stripReplyMarkers(text: string): string {
   return text
-    .replace(REPLY_MARKER_LINE, "")
+    .replace(REPLY_DIRECTIVE_LINE, "")
+    .replace(REPLY_BRACKET_LINE, "")
     .replace(/\n{3,}/gu, "\n\n")
     .trim();
 }

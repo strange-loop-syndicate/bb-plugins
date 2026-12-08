@@ -15,7 +15,10 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { loadDraft, saveDraft } from "@/lib/draft-store";
+import { useUiPrefs } from "@/hooks/use-ui-prefs";
+import { useKeymapValue } from "@/hooks/use-keymap";
 import { isActivatedByEnter, ownsKeys } from "@/lib/keys";
+import { actionOf, pressed } from "../shared/keymap";
 import {
   deferChoices,
   formatWhen,
@@ -502,8 +505,10 @@ function AnswerForm({
   // What was picked and typed outlives the form: a reload of the page or of
   // the plugin, or a look at another thread, must not lose it.
   const pluginId = experimental_usePluginId();
+  const { keepDrafts, hotkeys } = useUiPrefs();
+  const keymap = useKeymapValue();
   const [drafts, setDrafts] = useState<AnswerDraft[]>(() => {
-    const kept = loadDraft(pluginId, todo.id, Date.now());
+    const kept = keepDrafts ? loadDraft(pluginId, todo.id, Date.now()) : null;
     return questions.map((question, index) => {
       const fresh = blank(question);
       const before = kept?.answers[index];
@@ -524,7 +529,7 @@ function AnswerForm({
   // Once the form's content is sent there is nothing left to keep.
   const settled = useRef(false);
   useEffect(() => {
-    if (settled.current) return;
+    if (settled.current || !keepDrafts) return;
     const filled = drafts.some((draft) => draft.option !== null || draft.text !== "");
     saveDraft(
       pluginId,
@@ -532,7 +537,7 @@ function AnswerForm({
       filled ? { key: questionsKey, answers: drafts } : null,
       Date.now(),
     );
-  }, [drafts, questionsKey, pluginId, todo.id]);
+  }, [drafts, questionsKey, pluginId, todo.id, keepDrafts]);
   const forget = () => {
     settled.current = true;
     saveDraft(pluginId, todo.id, null, Date.now());
@@ -629,8 +634,8 @@ function AnswerForm({
     });
   };
 
-  // The hotkeys. Enter does what the black button does and Shift+Enter what
-  // the bordered one does; when they cannot, a hint says what is missing.
+  // The hotkeys. By default Enter does what the black button does and
+  // Alt+Enter what the bordered one does; when they cannot, a hint says what is missing.
   const sendByKey = (only: boolean, repeat: boolean) => {
     if (busy || repeat || Date.now() < holdEnterUntilMs) return;
     if (only) {
@@ -676,29 +681,31 @@ function AnswerForm({
     edit(active, { option: next });
   };
   keys.current = (event) => {
-    if (event.altKey) {
-      if (event.shiftKey || event.code !== "KeyA") return false;
-      openNote(active);
-      return true;
+    switch (actionOf(keymap, event)) {
+      case "note":
+        openNote(active);
+        return true;
+      case "send":
+      case "sendOnly":
+        sendByKey(pressed(keymap, "sendOnly", event), event.repeat);
+        return true;
+      case "optionNext":
+      case "optionPrev":
+        stepOption(pressed(keymap, "optionNext", event) ? 1 : -1);
+        return true;
+      case "questionNext":
+      case "questionPrev": {
+        if (!several) return false;
+        const step = pressed(keymap, "questionNext", event) ? 1 : -1;
+        setActiveIndex(Math.min(Math.max(active + step, 0), questions.length - 1));
+        return true;
+      }
+      default:
+        return false;
     }
-    if (event.key === "Enter") {
-      sendByKey(event.shiftKey, event.repeat);
-      return true;
-    }
-    if (!event.shiftKey) return false;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      stepOption(event.key === "ArrowDown" ? 1 : -1);
-      return true;
-    }
-    if (several && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
-      const step = event.key === "ArrowRight" ? 1 : -1;
-      setActiveIndex(Math.min(Math.max(active + step, 0), questions.length - 1));
-      return true;
-    }
-    return false;
   };
-  // In a text field Enter and Shift+Enter send as they do on the card, so
-  // Alt+Enter is the line break. Escape goes back to the card.
+  // In a text field the send keys send as they do on the card, and the line
+  // break key starts a new line. Escape goes back to the card.
   const onFieldKey = (index: number) => (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
@@ -706,12 +713,16 @@ function AnswerForm({
       focusCard();
       return;
     }
-    if (event.key !== "Enter") return;
-    event.preventDefault();
-    if (!event.altKey) {
-      sendByKey(event.shiftKey, event.repeat);
+    // Without the shortcuts Enter in a note is an ordinary line break.
+    if (!hotkeys) return;
+    const action = actionOf(keymap, event);
+    if (action === "send" || action === "sendOnly") {
+      event.preventDefault();
+      sendByKey(action === "sendOnly", event.repeat);
       return;
     }
+    if (action !== "lineBreak") return;
+    event.preventDefault();
     const field = event.currentTarget;
     const start = field.selectionStart;
     const next = `${field.value.slice(0, start)}\n${field.value.slice(field.selectionEnd)}`;
@@ -1217,6 +1228,8 @@ export function TodoCard({
   selected = false,
   onSelect,
   holdEnterUntilMs = 0,
+  folded = false,
+  onFoldChange,
 }: {
   todo: Todo;
   freshness: Freshness | null;
@@ -1237,6 +1250,10 @@ export function TodoCard({
    * does not answer a todo the user has not read.
    */
   holdEnterUntilMs?: number;
+  /** Shows only the top lines: kind, title and when it comes back. */
+  folded?: boolean;
+  /** Folds the card or opens it. Left out where the card cannot fold. */
+  onFoldChange?: (folded: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1260,18 +1277,43 @@ export function TodoCard({
   const article = useRef<HTMLElement>(null);
   const formKeys = useRef<FormKeyHandler | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const prefs = useUiPrefs();
+  const keymap = useKeymapValue();
   const focusCard = () => article.current?.focus({ preventScroll: true });
   // Hotkeys on the card itself. Up and Down are left to the list, and a key
   // pressed in a field or widget stays with that field.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const card = article.current;
-    if (card === null || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (!prefs.hotkeys || card === null) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.metaKey || event.ctrlKey || ownsKeys(event.target, card)) return;
-    const arrowAcross = event.key === "ArrowRight" || event.key === "ArrowLeft";
-    if (arrowAcross && !event.shiftKey && !event.altKey) {
+    const fold = actionOf(keymap, event);
+    // Like a tree: the open key first opens a folded card, the close key
+    // folds the card once its details are shut.
+    if (folded) {
+      if (fold === "detailsOpen" && onFoldChange !== undefined) {
+        event.preventDefault();
+        onFoldChange(false);
+      }
+      return;
+    }
+    if (fold === "detailsClose" && (todo.details === null || !detailsOpen)) {
+      if (onFoldChange === undefined) return;
+      event.preventDefault();
+      onFoldChange(true);
+      return;
+    }
+    if (fold === "detailsOpen" || fold === "detailsClose") {
       if (todo.details === null) return;
       event.preventDefault();
-      setDetailsOpen(event.key === "ArrowRight");
+      setDetailsOpen(fold === "detailsOpen");
+      return;
+    }
+    if (fold === "historyOpen" || fold === "historyClose") {
+      if (!prefs.showHistory || todo.history.length === 0) return;
+      event.preventDefault();
+      setHistoryOpen(fold === "historyOpen");
       return;
     }
     // Enter on a button or link presses it, as everywhere else.
@@ -1290,7 +1332,8 @@ export function TodoCard({
       onFocus={onSelect}
       onKeyDown={onKeyDown}
       className={cn(
-        "space-y-2.5 rounded-lg border bg-card p-3 outline-none",
+        // A gap, not margins, so the parts a folded card hides leave no space.
+        "flex flex-col gap-2.5 rounded-lg border bg-card p-3 outline-none",
         // The selected card is told by its border alone, one line thick.
         selected
           ? "border-primary"
@@ -1301,6 +1344,22 @@ export function TodoCard({
       )}
     >
       <header className="flex flex-wrap items-center gap-1.5">
+        {onFoldChange === undefined ? null : (
+          <button
+            type="button"
+            aria-expanded={!folded}
+            aria-label={`${folded ? "Expand" : "Collapse"} todo ${todo.id}`}
+            title={folded ? "Show all of it" : "Show only the title"}
+            onClick={() => onFoldChange(!folded)}
+            className="-ml-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            <Icon
+              name={folded ? "ChevronRight" : "ChevronDown"}
+              className="size-3.5"
+              aria-hidden
+            />
+          </button>
+        )}
         <Pill className="border-border text-foreground">
           <Icon name={type.icon} fallback="ListTodo" className="size-3" aria-hidden />
           {type.label}
@@ -1347,7 +1406,18 @@ export function TodoCard({
         </span>
       </header>
 
-      <h3 className="text-sm font-semibold leading-snug text-foreground">
+      <h3
+        className={cn(
+          "text-sm font-semibold leading-snug text-foreground",
+          folded ? "cursor-pointer" : "",
+        )}
+        // A folded card opens from its title too; a link in it still works.
+        onClick={(event) => {
+          if (!folded || onFoldChange === undefined) return;
+          if ((event.target as Element).closest("a, button") !== null) return;
+          onFoldChange(false);
+        }}
+      >
         {render(todo.title)}
       </h3>
 
@@ -1366,59 +1436,64 @@ export function TodoCard({
         </p>
       ) : null}
 
-      <LatestActivity todo={todo} nowMs={nowMs} links={links} render={render} />
+      {/* Hidden, not removed, when folded: an answer in progress stays. */}
+      <div hidden={folded} className={folded ? "hidden" : "contents"}>
+        {prefs.showLatest ? (
+          <LatestActivity todo={todo} nowMs={nowMs} links={links} render={render} />
+        ) : null}
 
-      {todo.recommendation === null ? null : (
-        <Pyramid
-          recommendation={todo.recommendation}
-          points={todo.points}
-          render={render}
-        />
-      )}
-
-      {open ? (
-        <>
-          <AnswerForm
-            todo={todo}
-            busy={busy}
-            nowMs={nowMs}
-            run={run}
-            actions={actions}
+        {todo.recommendation === null ? null : (
+          <Pyramid
+            recommendation={todo.recommendation}
+            points={todo.points}
             render={render}
-            selected={selected}
-            holdEnterUntilMs={holdEnterUntilMs}
-            keys={formKeys}
-            focusCard={focusCard}
           />
-          {todo.delivery === "failed" ? (
-            <p className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-              <span>
-                Your note did not reach the thread
-                {todo.deliveryError === null ? "" : `: ${todo.deliveryError}`}
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-6 px-2"
-                disabled={busy}
-                onClick={() => run(() => actions.redeliver(todo))}
-              >
-                Send again
-              </Button>
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <>
-          <AnsweredQuestions todo={todo} render={render} />
-          <Outcome
-            todo={todo}
-            nowMs={nowMs}
-            busy={busy}
-            onRedeliver={() => run(() => actions.redeliver(todo))}
-          />
-        </>
-      )}
+        )}
+
+        {open ? (
+          <>
+            <AnswerForm
+              todo={todo}
+              busy={busy}
+              nowMs={nowMs}
+              run={run}
+              actions={actions}
+              render={render}
+              selected={selected}
+              holdEnterUntilMs={holdEnterUntilMs}
+              keys={formKeys}
+              focusCard={focusCard}
+            />
+            {todo.delivery === "failed" ? (
+              <p className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                <span>
+                  Your note did not reach the thread
+                  {todo.deliveryError === null ? "" : `: ${todo.deliveryError}`}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2"
+                  disabled={busy}
+                  onClick={() => run(() => actions.redeliver(todo))}
+                >
+                  Send again
+                </Button>
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <AnsweredQuestions todo={todo} render={render} />
+            <Outcome
+              todo={todo}
+              nowMs={nowMs}
+              busy={busy}
+              onRedeliver={() => run(() => actions.redeliver(todo))}
+            />
+          </>
+        )}
+      </div>
 
       {error === null ? null : (
         <p role="alert" className="text-xs text-destructive">
@@ -1426,7 +1501,7 @@ export function TodoCard({
         </p>
       )}
 
-      {todo.details === null && todo.history.length === 0 ? null : (
+      {folded || (todo.details === null && todo.history.length === 0) ? null : (
         <div className="flex flex-col gap-2 border-t border-border pt-2">
           {todo.details === null ? null : (
             <Disclosure
@@ -1443,8 +1518,12 @@ export function TodoCard({
               )}
             </Disclosure>
           )}
-          {todo.history.length === 0 ? null : (
-            <Disclosure label={`History (${todo.history.length})`}>
+          {!prefs.showHistory || todo.history.length === 0 ? null : (
+            <Disclosure
+              label={`History (${todo.history.length})`}
+              open={historyOpen}
+              onOpenChange={setHistoryOpen}
+            >
               {() => (
                 <History
                   todo={todo}

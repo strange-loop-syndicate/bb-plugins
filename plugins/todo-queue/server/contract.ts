@@ -12,6 +12,9 @@ import {
 
 const todoId = z.number().int().positive();
 
+const storedKeymapSchema = z.record(z.string().max(40), z.string().max(40));
+const uiPrefsSchema = z.record(z.string().max(40), z.boolean());
+
 const count = z.number().int().nonnegative();
 
 const threadCountsSchema = z.object({
@@ -103,6 +106,26 @@ export const rpcContract = defineRpcContract({
    * the composer can be turned into context for the agent when it is sent.
    */
   requestSave: { input: todoRequestInput, output: z.object({ id: z.string() }) },
+  /** The user's keys for the list shortcuts, as stored: "" is no key. */
+  keymap: {
+    input: z.null(),
+    output: z.object({ keymap: storedKeymapSchema }),
+  },
+  /** Replace the stored keys; actions left out go back to their defaults. */
+  setKeymap: {
+    input: z.object({ keymap: storedKeymapSchema }).strict(),
+    output: z.object({ keymap: storedKeymapSchema }),
+  },
+  /** The screen and menu switches, every one listed. */
+  uiPrefs: {
+    input: z.null(),
+    output: z.object({ prefs: uiPrefsSchema }),
+  },
+  /** Change some switches; the ones left out keep their value. */
+  setUiPrefs: {
+    input: z.object({ prefs: uiPrefsSchema }).strict(),
+    output: z.object({ prefs: uiPrefsSchema }),
+  },
 });
 
 export type QueueSummaryDto = z.infer<typeof summarySchema>;

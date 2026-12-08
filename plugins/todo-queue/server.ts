@@ -26,6 +26,12 @@ import {
 import { RequestStore, formatTodoRequest } from "./server/requests";
 import { MIGRATIONS, TodoStore } from "./server/store";
 import { TODO_REQUEST_PROVIDER } from "./shared/request";
+import { readUiPrefs, type StoredUiPrefs } from "./shared/ui-settings";
+import { readKeymap, storeKeymap, type StoredKeymap } from "./shared/keymap";
+
+/** Where the user's keys for the list shortcuts are kept. */
+const KEYMAP_KEY = "keymap";
+const UI_PREFS_KEY = "uiPrefs";
 import {
   BREVITY_LEVELS,
   BREVITY_PRESETS,
@@ -34,6 +40,8 @@ import {
   MAX_QUESTIONS,
   STATUS_SCOPES,
   TODOS_CHANGED,
+  KEYMAP_CHANGED,
+  UI_PREFS_CHANGED,
   singleLine,
   todoDraftSchema,
   todoPatchSchema,
@@ -59,7 +67,7 @@ const agentInstructions = (allowReopen: boolean) => [
   "- Keep it short. Every field has a hard length limit, and an over-long todo is rejected with the exact overages. Use `details` only when the user needs a diagram, table, UI card or references to answer.",
   "- Make every reference checkable, in `details`: an issue, PR, doc or dashboard as a Markdown link; a file as its absolute path (it becomes a link; cite a file, not a folder); another thread by its id.",
   "- `[Todo #N note]` means the user sent a pick or a note and kept the todo open: act on it, then put the outcome into the same todo with user_todo_update.",
-  "- When you reply in chat to a `[Todo #N answered]` or `[Todo #N note]` message, end that reply with the line `[Reply to todo #N]`, alone on its line (for several todos: `[Reply to todo #3, #5]`). The reply is then saved to that todo's history. Use the line only on a reply to something the user sent from a todo.",
+  "- When you reply in chat to a `[Todo #N answered]` or `[Todo #N note]` message, end that reply with the line `::todo-reply{id=\"N\"}`, alone on its line after a blank line (for several todos: `::todo-reply{id=\"3,5\"}`). The reply is then saved to that todo's history, and the line shows the user a link to the todo. Use the line only on a reply to something the user sent from a todo.",
   "- Never ask for a password, key or token in a todo: an answer is stored and sent to the thread as plain text. Request secrets with the secrets plugin.",
   "- After filing a todo, carry on with any work that does not depend on the answer.",
 ].join("\n");
@@ -107,15 +115,22 @@ function describeLimits(policy: ServicePolicy): string {
   return [
     `Limits (characters): title ${limits.title}, recommendation ${limits.recommendation}, each point ${limits.point} (max ${MAX_POINTS} points), option label ${limits.optionLabel}, option detail ${limits.optionDetail} (max ${MAX_OPTIONS} options), each question ${limits.title} (max ${MAX_QUESTIONS} questions)`,
     policy.allowDetails ? `, details ${limits.details}` : ", details off",
-    `, update note ${limits.note}. At most ${policy.maxOpenPerThread} open todos per thread.`,
+    `, update note ${limits.note}.`,
+    policy.maxOpenPerThread > 0
+      ? ` At most ${policy.maxOpenPerThread} open todos per thread.`
+      : "",
   ].join("");
 }
 
 export default async function plugin(bb: BbPluginApi) {
+  // BB lists plugin settings in this order and without headings, so each
+  // label starts with its group: what agents may write, how answers travel,
+  // notifications, then links. The switches for screens and menus are kept
+  // apart, under headed sections the app draws.
   const settings = bb.settings.define({
     brevity: {
       type: "select",
-      label: "Brevity",
+      label: "Agents · Brevity",
       description:
         "How long a todo's fields may be. Agents get a todo rejected when a field runs over.",
       options: [...BREVITY_LEVELS],
@@ -128,51 +143,29 @@ export default async function plugin(bb: BbPluginApi) {
     },
     maxOpenPerThread: {
       type: "number",
-      label: "Open todos per thread",
+      label: "Agents · Open todos per thread",
       description:
-        "At this many open todos a thread must update or close one before it can add another.",
-      experimental_schema: z.number().int().min(1).max(20),
+        "At this many open todos a thread must update or close one before it can add another. 0: no limit.",
+      experimental_schema: z.number().int().min(0),
       default: 5,
     },
     allowDetails: {
       type: "boolean",
-      label: "Allow a details section",
+      label: "Agents · Allow a details section",
       description:
         "Lets a todo carry extra Markdown (diagrams, UI cards) folded under it.",
       default: true,
     },
-    pushUrgent: {
-      type: "boolean",
-      label: "Notify me about urgent todos",
-      description:
-        "Sends a push notification through the Push Notifications plugin when a todo is urgent.",
-      default: true,
-    },
-    pushFollowUps: {
-      type: "boolean",
-      label: "Notify me about follow-ups",
-      description:
-        "Sends a push notification when an agent updates a todo you sent a note on, when a deferred todo comes back, and when an agent reopens a todo.",
-      default: true,
-    },
     allowReopen: {
       type: "boolean",
-      label: "Let agents reopen todos",
+      label: "Agents · Let agents reopen todos",
       description:
         "An agent can open a todo again after you answered it, or after it withdrew it, when it needs you on the same topic once more. Off: it has to add a new todo. A todo you dismissed is never reopened.",
       default: true,
     },
-    referenceLinks: {
-      type: "string",
-      label: "Reference links",
-      description:
-        "Turns issue and task keys in a todo into links. One rule per line: a key prefix, =, and a URL with {key} where the key goes. Example: M=https://linear.app/acme/issue/{key}",
-      experimental_multiline: true,
-      default: "",
-    },
     deliveryMode: {
       type: "select",
-      label: "Answer delivery to a busy thread",
+      label: "Answers · Delivery to a busy thread",
       description:
         "How an answer reaches a thread whose agent is mid-turn. An idle thread always starts a turn.",
       options: [...DELIVERY_MODES],
@@ -182,6 +175,28 @@ export default async function plugin(bb: BbPluginApi) {
         "queue-if-active": "Queue behind the running turn",
       },
       default: "auto",
+    },
+    pushUrgent: {
+      type: "boolean",
+      label: "Notifications · Urgent todos",
+      description:
+        "Sends a push notification through the Push Notifications plugin when a todo is urgent.",
+      default: true,
+    },
+    pushFollowUps: {
+      type: "boolean",
+      label: "Notifications · Follow-ups",
+      description:
+        "Sends a push notification when an agent updates a todo you sent a note on, when a deferred todo comes back, and when an agent reopens a todo.",
+      default: true,
+    },
+    referenceLinks: {
+      type: "string",
+      label: "Links · Reference links",
+      description:
+        "Turns issue and task keys in a todo into links. One rule per line: a key prefix, =, and a URL with {key} where the key goes. Example: M=https://linear.app/acme/issue/{key}",
+      experimental_multiline: true,
+      default: "",
     },
   });
 
@@ -343,7 +358,9 @@ export default async function plugin(bb: BbPluginApi) {
           ...(others.length === 0
             ? []
             : [
-                `Other open todos in this thread (${open.length} of ${maxOpen} allowed):`,
+                maxOpen > 0
+                  ? `Other open todos in this thread (${open.length} of ${maxOpen} allowed):`
+                  : `Other open todos in this thread (${open.length} open):`,
                 ...others.map((other) => `  ${formatTodoLine(other)}`),
               ]),
         ].join("\n");
@@ -492,6 +509,27 @@ export default async function plugin(bb: BbPluginApi) {
     requestSave: async (input) => {
       const saved = await requests.save(input, Date.now());
       return { id: saved.id };
+    },
+    keymap: async () => ({
+      keymap: storeKeymap(readKeymap(await bb.storage.kv.get<StoredKeymap>(KEYMAP_KEY))),
+    }),
+    setKeymap: async ({ keymap }) => {
+      // Stored as read back, so a clash or an unknown key never reaches the app.
+      const stored = storeKeymap(readKeymap(keymap));
+      await bb.storage.kv.set(KEYMAP_KEY, stored);
+      bb.realtime.publish(KEYMAP_CHANGED, {});
+      return { keymap: stored };
+    },
+    uiPrefs: async () => ({
+      prefs: readUiPrefs(await bb.storage.kv.get<StoredUiPrefs>(UI_PREFS_KEY)),
+    }),
+    setUiPrefs: async ({ prefs }) => {
+      const current = readUiPrefs(await bb.storage.kv.get<StoredUiPrefs>(UI_PREFS_KEY));
+      // Unknown names are dropped, so only the real switches are stored.
+      const next = readUiPrefs({ ...current, ...prefs });
+      await bb.storage.kv.set(UI_PREFS_KEY, next);
+      bb.realtime.publish(UI_PREFS_CHANGED, {});
+      return { prefs: next };
     },
   });
 

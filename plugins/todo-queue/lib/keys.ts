@@ -35,14 +35,3 @@ export function ownsKeys(target: EventTarget | null, within: Element): boolean {
 export function isActivatedByEnter(target: EventTarget | null, within: Element): boolean {
   return hit(target, within, ACTIVATED);
 }
-
-/** The queue's hotkeys, as shown to the user. */
-export const HOTKEY_LEGEND: readonly (readonly [string, string])[] = [
-  ["↑ ↓", "todo"],
-  ["Shift+↑ ↓", "option"],
-  ["Shift+← →", "question"],
-  ["Enter", "send and dismiss"],
-  ["Shift+Enter", "send only"],
-  ["→ ←", "details"],
-  ["Alt+A", "note"],
-];

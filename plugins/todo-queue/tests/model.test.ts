@@ -460,6 +460,21 @@ describe("reply markers", () => {
     expect(replyTargets("Done.\n`[Reply to todo #3]`\n[Reply to todo #3]")).toEqual([3]);
   });
 
+  it("reads the directive form, alone and mixed with the bracket form", () => {
+    expect(replyMarker(13)).toBe('::todo-reply{id="13"}');
+    expect(replyTargets('Done.\n\n::todo-reply{id="3,5"}')).toEqual([3, 5]);
+    expect(replyTargets('Done.\n  ::todo-reply{ ids = "#7 and #2" }  ')).toEqual([7, 2]);
+    expect(replyTargets('Done.\n::todo-reply{id="4"}\n[Reply to todo #4, #9]')).toEqual([4, 9]);
+    expect(replyTargets('[Reply to todo #9]\n::todo-reply{id="4"}')).toEqual([9, 4]);
+  });
+
+  it("takes no directive from a sentence, a code block or another directive", () => {
+    expect(replyTargets('Add ::todo-reply{id="3"} at the end.')).toEqual([]);
+    expect(replyTargets('```\n::todo-reply{id="3"}\n```')).toEqual([]);
+    expect(replyTargets('::shell-task{id="3"}')).toEqual([]);
+    expect(replyTargets('::todo-reply{id="N"}')).toEqual([]);
+  });
+
   it("takes no marker from a sentence, a code block or a template", () => {
     expect(replyTargets("End it with [Reply to todo #3] please.")).toEqual([]);
     expect(replyTargets("```\n[Reply to todo #3]\n```")).toEqual([]);
@@ -472,6 +487,8 @@ describe("reply markers", () => {
     expect(excerptReply("Done.\n\n[Reply to todo #3, #5]\n\nMore.")).toBe("Done.\n\nMore.");
     // A reply that is nothing but its marker says nothing.
     expect(excerptReply("[Reply to todo #3]")).toBe("");
+    expect(stripReplyMarkers('Done.\n\n::todo-reply{id="3"}')).toBe("Done.");
+    expect(excerptReply('Done.\n\n::todo-reply{id="3,5"}\n\nMore.')).toBe("Done.\n\nMore.");
   });
 
   it("reads which todo a delivered answer or note is about", () => {
