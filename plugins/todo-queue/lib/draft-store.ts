@@ -82,6 +82,21 @@ export function saveDraft(
   }
 }
 
+/** Drop every kept answer: the user turned keeping them off. */
+export function clearDrafts(pluginId: string): void {
+  const prefix = prefixOf(pluginId);
+  try {
+    const kept: string[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const storageKey = window.localStorage.key(index);
+      if (storageKey !== null && storageKey.startsWith(prefix)) kept.push(storageKey);
+    }
+    for (const storageKey of kept) window.localStorage.removeItem(storageKey);
+  } catch {
+    // Nothing to clear where storage is blocked.
+  }
+}
+
 /** Drop the unsent answers that are too old or unreadable. */
 export function sweepDrafts(pluginId: string, nowMs: number): void {
   const prefix = prefixOf(pluginId);

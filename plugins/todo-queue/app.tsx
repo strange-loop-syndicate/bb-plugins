@@ -21,10 +21,12 @@ import { Icon } from "@/components/ui/icon";
 import { QueueView } from "@/components/queue-view";
 import { TodoRequestOverlay } from "@/components/todo-request-card";
 import { useQueueSummary } from "@/hooks/use-todos";
+import { useUiPrefs } from "@/hooks/use-ui-prefs";
 import { requestStore } from "@/lib/request-store";
 import { cn } from "@/lib/utils";
 import type { QueueSummaryDto } from "./server/contract";
 import { MAX_REQUEST_QUOTE } from "./shared/request";
+import type { UiPrefs } from "./shared/ui-settings";
 
 const THREAD_TAB = {
   id: "todos",
@@ -55,7 +57,8 @@ function TodosPage() {
 
 function useTodosBadge(): ExperimentalBadge | null {
   const summary = useQueueSummary();
-  if (summary === null || summary.open === 0) return null;
+  const { showSidebarBadge } = useUiPrefs();
+  if (!showSidebarBadge || summary === null || summary.open === 0) return null;
   return {
     count: summary.open,
     tone: summary.urgent > 0 ? "critical" : summary.high > 0 ? "warning" : "neutral",
@@ -82,14 +85,16 @@ function ThreadTodosTab({ threadId }: ExperimentalThreadTabProps) {
 /** The tab appears once a thread has a todo, and stays for its history. */
 function useThreadHasTodos({ threadId }: { threadId: string }): boolean {
   const summary = useQueueSummary();
-  return (summary?.byThread[threadId]?.total ?? 0) > 0;
+  const { showThreadTab } = useUiPrefs();
+  return showThreadTab && (summary?.byThread[threadId]?.total ?? 0) > 0;
 }
 
 function useThreadHasOpenTodos({
   threadId,
 }: ExperimentalThreadContextSegmentInput): boolean {
   const summary = useQueueSummary();
-  return (summary?.byThread[threadId]?.open ?? 0) > 0;
+  const { showComposerChip } = useUiPrefs();
+  return showComposerChip && (summary?.byThread[threadId]?.open ?? 0) > 0;
 }
 
 /** A chip above the composer that opens the thread's Todos tab. */
@@ -119,8 +124,9 @@ function ThreadRowTodos({
   thread,
   data,
 }: ExperimentalThreadRowMetadataProps<QueueSummaryDto | null>) {
+  const { showThreadRowCount } = useUiPrefs();
   const counts = data?.byThread[thread.id];
-  if (counts === undefined || counts.open === 0) return null;
+  if (!showThreadRowCount || counts === undefined || counts.open === 0) return null;
   return (
     <span
       title={`${describeOpen(counts)} waiting on you`}
@@ -168,23 +174,30 @@ export default definePluginApp((app) => {
     component: ThreadRowTodos,
   });
 
-  // "Create a todo" in a chat message's menu, next to bb's Add to chat. It
-  // opens a note card; the request then rides in the user's next message.
+  // "Create a todo" in a chat message's menu, next to bb's Add to chat, and
+  // in the menu for text selected in an agent's message. It opens a note
+  // card; the request then rides in the user's next message.
   app.slots.experimental_appOverlay({
     id: "todo-request",
     component: TodoRequestOverlay,
   });
-  app.slots.messageAction({
+  app.slots.messageAction<UiPrefs>({
     id: "create-todo",
     title: "Create a todo",
     icon: "ListTodo",
     experimental_placement: "menu",
     experimental_group: MESSAGE_ACTION_GROUPS.compose,
     experimental_order: 20,
-    experimental_item: ({ message, composer }) => {
+    experimental_useData: useUiPrefs,
+    experimental_item: ({ message, composer, data }) => {
       const quote = message.text.trim();
       // A message still being written can change under the request.
-      if (composer === null || quote === "" || !message.experimental_settled) {
+      if (
+        !data.todoFromMessage ||
+        composer === null ||
+        quote === "" ||
+        !message.experimental_settled
+      ) {
         return null;
       }
       return {
@@ -194,6 +207,31 @@ export default definePluginApp((app) => {
             threadId: message.threadId,
             messageSeq: message.experimental_messageSeq,
             role: message.role,
+            part: "message",
+            quote: quote.slice(0, MAX_REQUEST_QUOTE),
+            composer,
+          }),
+      };
+    },
+    experimental_selectionItem: ({ message, composer, data, selection }) => {
+      // The Markdown source keeps code spans and lists as the agent wrote them.
+      const quote = selection.markdown.trim() || selection.text.trim();
+      if (
+        !data.todoFromSelection ||
+        composer === null ||
+        quote === "" ||
+        !message.experimental_settled
+      ) {
+        return null;
+      }
+      return {
+        label: "Create a todo",
+        run: () =>
+          requestStore.open({
+            threadId: message.threadId,
+            messageSeq: message.experimental_messageSeq,
+            role: message.role,
+            part: "selection",
             quote: quote.slice(0, MAX_REQUEST_QUOTE),
             composer,
           }),

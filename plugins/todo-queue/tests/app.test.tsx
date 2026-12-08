@@ -7,6 +7,7 @@ import { requestStore } from "../lib/request-store";
 import { fileHref } from "../lib/references";
 import type { QueueSummaryDto } from "../server/contract";
 import { isDeferred, type Todo } from "../shared/model";
+import { readUiPrefs } from "../shared/ui-settings";
 import { historyEntry, makeTodo, titleQuestion } from "./fixtures";
 
 const app = await loadPluginApp(() => import("../app"));
@@ -57,7 +58,7 @@ function renderWith(
   options: {
     tabVisible?: boolean;
     openTab?: () => boolean;
-    settings?: Record<string, string>;
+    settings?: Record<string, string | boolean>;
   } = {},
 ) {
   const backend: Backend = {
@@ -137,7 +138,7 @@ function summarise(todos: Todo[]): QueueSummaryDto {
   return summary;
 }
 
-const renderPage = (todos: Todo[], settings?: Record<string, string>) =>
+const renderPage = (todos: Todo[], settings?: Record<string, string | boolean>) =>
   renderWith(
     page as never,
     { subPath: "" },
@@ -1749,12 +1750,25 @@ describe("creating a todo from a chat message", () => {
     };
     return { composer, inserted, focus };
   }
-  const itemFor = (overrides: object, composer: unknown) =>
+  const ALL_ON = readUiPrefs(undefined);
+  const itemFor = (overrides: object, composer: unknown, data = ALL_ON) =>
     action.experimental_item?.({
       message: { ...message, ...overrides },
       composer,
       requestEdit: null,
-      data: undefined,
+      data,
+    } as never) ?? null;
+  const selectionFor = (
+    selection: { text: string; markdown: string },
+    composer: unknown,
+    data = ALL_ON,
+  ) =>
+    action.experimental_selectionItem?.({
+      message,
+      composer,
+      requestEdit: null,
+      data,
+      selection,
     } as never) ?? null;
 
   function renderOverlay(save?: (input: SavedRequest) => unknown) {
@@ -1787,6 +1801,39 @@ describe("creating a todo from a chat message", () => {
     expect(itemFor({}, null)).toBeNull();
     expect(itemFor({ text: "  " }, composer)).toBeNull();
     expect(itemFor({ experimental_settled: false }, composer)).toBeNull();
+    // Turned off in the settings.
+    expect(itemFor({}, composer, { ...ALL_ON, todoFromMessage: false })).toBeNull();
+  });
+
+  it("files a todo about selected text alone, from the selection menu", async () => {
+    const { slot, saved } = renderOverlay();
+    const { composer, inserted } = fakeComposer();
+    const selection = { text: "The PDF is in Drive.", markdown: "The **PDF** is in Drive." };
+    const item = selectionFor(selection, composer);
+    expect(item?.label).toBe("Create a todo");
+    expect(selectionFor(selection, composer, { ...ALL_ON, todoFromSelection: false })).toBeNull();
+    expect(selectionFor({ text: " ", markdown: " " }, composer)).toBeNull();
+    // The message menu can be off while the selection menu stays.
+    expect(
+      selectionFor(selection, composer, { ...ALL_ON, todoFromMessage: false }),
+    ).not.toBeNull();
+
+    await act(async () => {
+      await item?.run({ invokedFrom: "selection", confirm() {} });
+    });
+    const card = slot.getByRole("dialog", { name: "Create a todo" });
+    expect(card.textContent).toContain("Create a todo for the selected text");
+    expect(card.textContent).toContain("The **PDF** is in Drive.");
+    expect(card.textContent).not.toContain("$6,420");
+    fireEvent.click(within(card).getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({
+      messageSeq: 410,
+      part: "selection",
+      quote: "The **PDF** is in Drive.",
+    });
+    await waitFor(() => expect(inserted).toHaveLength(1));
   });
 
   it("opens a note card and puts a chip with the request in the composer", async () => {
@@ -1809,6 +1856,7 @@ describe("creating a todo from a chat message", () => {
         threadId: "thr_a",
         messageSeq: 410,
         role: "assistant",
+        part: "message",
         quote: "The invoice is ready and the total is $6,420.\nThe PDF is in Drive.",
         note: "Send it on Friday",
       },
@@ -2028,3 +2076,107 @@ describe("markers outside the list", () => {
     await waitFor(() => expect(slot.getByTestId("row").textContent).toBe("1"));
   });
 });
+
+describe("switches in the settings", () => {
+  it("leaves out the history and the newest message", async () => {
+    const todo = makeTodo({
+      history: [historyEntry({ kind: "update", text: "Benchmarks are in" })],
+    });
+    const on = renderPage([todo]);
+    const shown = await on.slot.findByRole("article");
+    expect(within(shown).queryByRole("button", { name: "History (1)" })).not.toBeNull();
+    expect(shown.textContent).toContain("Benchmarks are in");
+    on.slot.unmount();
+
+    const off = renderPage([todo], { showHistory: false, showLatest: false });
+    const card = await off.slot.findByRole("article");
+    expect(within(card).queryByRole("button", { name: "History (1)" })).toBeNull();
+    expect(card.textContent).not.toContain("Benchmarks are in");
+  });
+
+  it("turns the shortcuts and their legend off", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove], { hotkeys: false });
+    await slot.findByText("Approve the production deploy");
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    expect(slot.container.querySelector("article[aria-current='true']")).toBeNull();
+
+    // A click still selects; the keys stay unlisted and do nothing.
+    const card = slot.getAllByRole("article")[1] as HTMLElement;
+    act(() => card.focus());
+    expect(card.getAttribute("aria-current")).toBe("true");
+    expect(slot.queryByLabelText("Keyboard shortcuts")).toBeNull();
+    fireEvent.keyDown(card, { key: "ArrowDown" });
+    fireEvent.keyDown(card, { key: "ArrowDown", shiftKey: true });
+    expect(
+      within(card)
+        .getAllByRole("radio")
+        .some((option) => option.getAttribute("aria-checked") === "true"),
+    ).toBe(false);
+  });
+
+  it("hides only the legend, keeping the shortcuts", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove], { hotkeyLegend: false });
+    await slot.findByText("Approve the production deploy");
+    fireEvent.keyDown(document.body, { key: "ArrowDown" });
+    expect(slot.container.querySelector("article[aria-current='true']")).not.toBeNull();
+    expect(slot.queryByLabelText("Keyboard shortcuts")).toBeNull();
+  });
+
+  it("keeps no unsent answer, and deletes kept ones", async () => {
+    window.localStorage.setItem(
+      "todo-queue:draft:7",
+      JSON.stringify({ key: "x", answers: [], atMs: Date.now() }),
+    );
+    const { slot } = renderPage([makeTodo()], { keepDrafts: false });
+    const card = await slot.findByRole("article");
+    await waitFor(() => expect(window.localStorage.getItem("todo-queue:draft:7")).toBeNull());
+    fireEvent.click(within(card).getAllByRole("radio")[1] as HTMLElement);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(window.localStorage.getItem("todo-queue:draft:1")).toBeNull();
+  });
+
+  it("hides the badge, the tab, the chip and the row count", async () => {
+    const probeHook = (hook: () => unknown) => ({
+      component: (() => <div data-testid="probe">{JSON.stringify(hook() ?? null)}</div>) as never,
+    });
+    const off = {
+      showSidebarBadge: false,
+      showThreadTab: false,
+      showComposerChip: false,
+      showThreadRowCount: false,
+    };
+    const segment = app.threadContextSegments[0]!;
+    const item = app.threadRowMetadata[0]!;
+    const Row = item.component as (props: { thread: { id: string }; data: unknown }) => ReactElement | null;
+    const { slot } = renderWith(
+      probeHook(() => ({
+        badge: page.experimental_useBadge?.() ?? null,
+        tab: threadTab.useVisible?.({ threadId: "thr_a", environment: null } as never),
+        chip: segment.useVisible?.({ threadId: "thr_b", projectId: "proj_2", environment: null } as never),
+      })),
+      {},
+      [makeTodo(), urgentApprove],
+      { settings: off },
+    );
+    const rows = renderWith(
+      {
+        component: (() => (
+          <div data-testid="row">
+            <Row thread={{ id: "thr_b" }} data={item.useData?.({ threads: [] })} />
+          </div>
+        )) as never,
+      },
+      {},
+      [makeTodo(), urgentApprove],
+      { settings: off },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(JSON.parse(slot.getByTestId("probe").textContent ?? "null")).toEqual({
+      badge: null,
+      tab: false,
+      chip: false,
+    });
+    expect(rows.slot.getByTestId("row").textContent).toBe("");
+  });
+});
+

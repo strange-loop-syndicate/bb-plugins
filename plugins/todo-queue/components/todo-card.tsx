@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { loadDraft, saveDraft } from "@/lib/draft-store";
+import { useUiPrefs } from "@/hooks/use-ui-prefs";
 import { isActivatedByEnter, ownsKeys } from "@/lib/keys";
 import {
   deferChoices,
@@ -502,8 +503,9 @@ function AnswerForm({
   // What was picked and typed outlives the form: a reload of the page or of
   // the plugin, or a look at another thread, must not lose it.
   const pluginId = experimental_usePluginId();
+  const { keepDrafts, hotkeys } = useUiPrefs();
   const [drafts, setDrafts] = useState<AnswerDraft[]>(() => {
-    const kept = loadDraft(pluginId, todo.id, Date.now());
+    const kept = keepDrafts ? loadDraft(pluginId, todo.id, Date.now()) : null;
     return questions.map((question, index) => {
       const fresh = blank(question);
       const before = kept?.answers[index];
@@ -524,7 +526,7 @@ function AnswerForm({
   // Once the form's content is sent there is nothing left to keep.
   const settled = useRef(false);
   useEffect(() => {
-    if (settled.current) return;
+    if (settled.current || !keepDrafts) return;
     const filled = drafts.some((draft) => draft.option !== null || draft.text !== "");
     saveDraft(
       pluginId,
@@ -532,7 +534,7 @@ function AnswerForm({
       filled ? { key: questionsKey, answers: drafts } : null,
       Date.now(),
     );
-  }, [drafts, questionsKey, pluginId, todo.id]);
+  }, [drafts, questionsKey, pluginId, todo.id, keepDrafts]);
   const forget = () => {
     settled.current = true;
     saveDraft(pluginId, todo.id, null, Date.now());
@@ -706,7 +708,8 @@ function AnswerForm({
       focusCard();
       return;
     }
-    if (event.key !== "Enter") return;
+    // Without the shortcuts Enter in a note is an ordinary line break.
+    if (event.key !== "Enter" || !hotkeys) return;
     event.preventDefault();
     if (!event.altKey) {
       sendByKey(event.shiftKey, event.repeat);
@@ -1260,12 +1263,14 @@ export function TodoCard({
   const article = useRef<HTMLElement>(null);
   const formKeys = useRef<FormKeyHandler | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const prefs = useUiPrefs();
   const focusCard = () => article.current?.focus({ preventScroll: true });
   // Hotkeys on the card itself. Up and Down are left to the list, and a key
   // pressed in a field or widget stays with that field.
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const card = article.current;
-    if (card === null || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (!prefs.hotkeys || card === null) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.metaKey || event.ctrlKey || ownsKeys(event.target, card)) return;
     const arrowAcross = event.key === "ArrowRight" || event.key === "ArrowLeft";
     if (arrowAcross && !event.shiftKey && !event.altKey) {
@@ -1366,7 +1371,9 @@ export function TodoCard({
         </p>
       ) : null}
 
-      <LatestActivity todo={todo} nowMs={nowMs} links={links} render={render} />
+      {prefs.showLatest ? (
+        <LatestActivity todo={todo} nowMs={nowMs} links={links} render={render} />
+      ) : null}
 
       {todo.recommendation === null ? null : (
         <Pyramid
@@ -1443,7 +1450,7 @@ export function TodoCard({
               )}
             </Disclosure>
           )}
-          {todo.history.length === 0 ? null : (
+          {!prefs.showHistory || todo.history.length === 0 ? null : (
             <Disclosure label={`History (${todo.history.length})`}>
               {() => (
                 <History

@@ -47,9 +47,10 @@ to, also when several of your answers wait behind one running turn.
 
 ## A todo from any message
 
-Every chat message has **Create a todo** in its menu. Add a note, and the
-request joins your next message as a chip. The agent files the todo when you
-send it.
+Every chat message has **Create a todo** in its menu. Select text in an
+agent's message to ask for a todo about that passage alone. Add a note, and
+the request joins your next message as a chip. The agent files the todo when
+you send it.
 
 ## Keyboard
 
@@ -82,11 +83,12 @@ When your answer leaves something open, the agent can reopen the same todo
 with its reason, and your earlier answer stays in the history. A setting turns
 this off, and a todo you dismissed is never reopened.
 
-## You control the length
+## You control the length, and what you see
 
 Settings choose a brevity preset (tight, standard or roomy), the cap on open
 todos per thread, and whether agents may attach details. A todo that runs over
-a limit is rejected, and the agent is told by how much.
+a limit is rejected, and the agent is told by how much. Switches turn off any
+counter, menu entry, part of a card or the keyboard shortcuts.
 
 ## Privacy
 

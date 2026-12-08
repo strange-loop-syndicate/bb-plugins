@@ -18,7 +18,8 @@ import {
 import { toast } from "sonner";
 import { Icon } from "@/components/ui/icon";
 import { useQueueSummary, useTodoList } from "@/hooks/use-todos";
-import { sweepDrafts } from "@/lib/draft-store";
+import { clearDrafts, sweepDrafts } from "@/lib/draft-store";
+import { useUiPrefs } from "@/hooks/use-ui-prefs";
 import {
   DEFAULT_VIEW,
   countActiveFilters,
@@ -120,8 +121,14 @@ export function QueueView({
   const pluginId = experimental_usePluginId();
   const storageKey = `${pluginId}:view:${compact ? "thread" : "page"}`;
   const [view, setView] = useState<View>(() => loadView(storageKey));
-  // Unsent answers are kept in the browser; old ones are cleared out here.
-  useEffect(() => sweepDrafts(pluginId, Date.now()), [pluginId]);
+  const prefs = useUiPrefs();
+  const { hotkeys } = prefs;
+  // Unsent answers are kept in the browser; old ones are cleared out here,
+  // and all of them once the user turns keeping them off.
+  useEffect(() => {
+    if (prefs.keepDrafts) sweepDrafts(pluginId, Date.now());
+    else clearDrafts(pluginId);
+  }, [pluginId, prefs.keepDrafts]);
   const changeView = useCallback(
     (patch: Partial<View>) => {
       setView((current) => {
@@ -395,7 +402,8 @@ export function QueueView({
   }, [onScreenKey, selectedId]);
   const onListKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const list = root.current;
-    if (list === null || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (!hotkeys || list === null) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     if (ownsKeys(event.target, list)) return;
@@ -404,7 +412,7 @@ export function QueueView({
   // On the page the hotkeys also work while nothing holds focus. A thread's
   // tab sits beside the chat, so there a key counts only inside the list.
   useEffect(() => {
-    if (compact || !visible) return;
+    if (compact || !visible || !hotkeys) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (event.target !== document.body || event.metaKey || event.ctrlKey) return;
@@ -437,7 +445,7 @@ export function QueueView({
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [compact, visible, moveSelection]);
+  }, [compact, visible, hotkeys, moveSelection]);
 
   const filtersActive = countActiveFilters(effectiveView) > 0;
   let body: ReactNode;
@@ -582,7 +590,7 @@ export function QueueView({
       {/* Below the list and pinned to the bottom edge: a legend that came in
           above the cards would move them under the pointer in the middle of
           the click that selected one, and that click would be lost. */}
-      {selectedId === null ? null : (
+      {selectedId === null || !hotkeys || !prefs.hotkeyLegend ? null : (
         <p
           aria-label="Keyboard shortcuts"
           // One pixel past the edge, so no sliver of a card shows under it.

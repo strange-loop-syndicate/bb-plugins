@@ -26,6 +26,7 @@ import {
 import { RequestStore, formatTodoRequest } from "./server/requests";
 import { MIGRATIONS, TodoStore } from "./server/store";
 import { TODO_REQUEST_PROVIDER } from "./shared/request";
+import { uiSettingDescriptors } from "./shared/ui-settings";
 import {
   BREVITY_LEVELS,
   BREVITY_PRESETS,
@@ -112,10 +113,13 @@ function describeLimits(policy: ServicePolicy): string {
 }
 
 export default async function plugin(bb: BbPluginApi) {
+  // BB lists plugin settings in this order and without headings, so each
+  // label starts with its group: what agents may write, how answers travel,
+  // notifications, links, then the switches for screens and menus.
   const settings = bb.settings.define({
     brevity: {
       type: "select",
-      label: "Brevity",
+      label: "Agents · Brevity",
       description:
         "How long a todo's fields may be. Agents get a todo rejected when a field runs over.",
       options: [...BREVITY_LEVELS],
@@ -128,7 +132,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
     maxOpenPerThread: {
       type: "number",
-      label: "Open todos per thread",
+      label: "Agents · Open todos per thread",
       description:
         "At this many open todos a thread must update or close one before it can add another.",
       experimental_schema: z.number().int().min(1).max(20),
@@ -136,43 +140,21 @@ export default async function plugin(bb: BbPluginApi) {
     },
     allowDetails: {
       type: "boolean",
-      label: "Allow a details section",
+      label: "Agents · Allow a details section",
       description:
         "Lets a todo carry extra Markdown (diagrams, UI cards) folded under it.",
       default: true,
     },
-    pushUrgent: {
-      type: "boolean",
-      label: "Notify me about urgent todos",
-      description:
-        "Sends a push notification through the Push Notifications plugin when a todo is urgent.",
-      default: true,
-    },
-    pushFollowUps: {
-      type: "boolean",
-      label: "Notify me about follow-ups",
-      description:
-        "Sends a push notification when an agent updates a todo you sent a note on, when a deferred todo comes back, and when an agent reopens a todo.",
-      default: true,
-    },
     allowReopen: {
       type: "boolean",
-      label: "Let agents reopen todos",
+      label: "Agents · Let agents reopen todos",
       description:
         "An agent can open a todo again after you answered it, or after it withdrew it, when it needs you on the same topic once more. Off: it has to add a new todo. A todo you dismissed is never reopened.",
       default: true,
     },
-    referenceLinks: {
-      type: "string",
-      label: "Reference links",
-      description:
-        "Turns issue and task keys in a todo into links. One rule per line: a key prefix, =, and a URL with {key} where the key goes. Example: M=https://linear.app/acme/issue/{key}",
-      experimental_multiline: true,
-      default: "",
-    },
     deliveryMode: {
       type: "select",
-      label: "Answer delivery to a busy thread",
+      label: "Answers · Delivery to a busy thread",
       description:
         "How an answer reaches a thread whose agent is mid-turn. An idle thread always starts a turn.",
       options: [...DELIVERY_MODES],
@@ -183,6 +165,29 @@ export default async function plugin(bb: BbPluginApi) {
       },
       default: "auto",
     },
+    pushUrgent: {
+      type: "boolean",
+      label: "Notifications · Urgent todos",
+      description:
+        "Sends a push notification through the Push Notifications plugin when a todo is urgent.",
+      default: true,
+    },
+    pushFollowUps: {
+      type: "boolean",
+      label: "Notifications · Follow-ups",
+      description:
+        "Sends a push notification when an agent updates a todo you sent a note on, when a deferred todo comes back, and when an agent reopens a todo.",
+      default: true,
+    },
+    referenceLinks: {
+      type: "string",
+      label: "Links · Reference links",
+      description:
+        "Turns issue and task keys in a todo into links. One rule per line: a key prefix, =, and a URL with {key} where the key goes. Example: M=https://linear.app/acme/issue/{key}",
+      experimental_multiline: true,
+      default: "",
+    },
+    ...uiSettingDescriptors(),
   });
 
   async function readPolicy(): Promise<ServicePolicy> {

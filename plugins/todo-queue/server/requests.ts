@@ -24,7 +24,7 @@ export class RequestStore {
   constructor(private readonly kv: RequestKv) {}
 
   async save(input: TodoRequestInput, nowMs: number): Promise<TodoRequest> {
-    const request: TodoRequest = { ...input, createdAtMs: nowMs };
+    const request: TodoRequest = todoRequestSchema.parse({ ...input, createdAtMs: nowMs });
     await this.kv.set(PREFIX + request.id, request);
     return request;
   }
@@ -57,12 +57,18 @@ export function formatTodoRequest(request: TodoRequest): string {
     .join("\n");
   const author = request.role === "assistant" ? "written by you" : "written by the user";
   const note = request.note.trim();
+  const passage = request.part === "selection";
+  const subject = passage ? "passage" : "message";
   return [
-    "The user asks you to file a todo for them in the Todo Queue about a message in this thread. File it with user_todo_add and follow the todo rules: the title is the ask, your recommendation, and options where they help.",
-    `The message (${author}, message ${request.messageSeq} of this thread):`,
-    quote + (cut ? "\n> […] (cut here; the whole message is in this thread)" : ""),
+    passage
+      ? "The user asks you to file a todo for them in the Todo Queue about a passage they selected in a message of this thread. The todo is about that passage only, not the rest of the message. File it with user_todo_add and follow the todo rules: the title is the ask, your recommendation, and options where they help."
+      : "The user asks you to file a todo for them in the Todo Queue about a message in this thread. File it with user_todo_add and follow the todo rules: the title is the ask, your recommendation, and options where they help.",
+    passage
+      ? `The passage (from a message ${author}, message ${request.messageSeq} of this thread):`
+      : `The message (${author}, message ${request.messageSeq} of this thread):`,
+    quote + (cut ? `\n> […] (cut here; the whole ${subject} is in this thread)` : ""),
     note === ""
-      ? "They left no note: take what the todo is for from the message and from the text they sent with this request."
+      ? `They left no note: take what the todo is for from the ${subject} and from the text they sent with this request.`
       : `Their note on what the todo is for: ${note}`,
   ].join("\n\n");
 }

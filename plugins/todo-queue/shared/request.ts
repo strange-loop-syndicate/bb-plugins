@@ -1,5 +1,6 @@
-// A request to file a todo about one chat message. The user starts it from
-// the message's menu; it travels to the agent as a pill in their next message.
+// A request to file a todo about one chat message, or about a passage the
+// user selected in it. The user starts it from the message's menu or the
+// selection menu; it travels to the agent as a pill in their next message.
 // Shared by the server and the app, so it must not import the server SDK.
 import { z } from "zod";
 
@@ -16,6 +17,8 @@ export const todoRequestInput = z
     /** The message's link sequence, the one `bb thread log --message` reads. */
     messageSeq: z.number().int().nonnegative(),
     role: z.enum(["assistant", "user"]),
+    /** Whether `quote` is the whole message or a passage the user selected. */
+    part: z.enum(["message", "selection"]).default("message"),
     quote: z.string().trim().min(1).max(MAX_REQUEST_QUOTE),
     note: z.string().max(MAX_REQUEST_NOTE),
   })
@@ -25,7 +28,8 @@ export const todoRequestSchema = todoRequestInput.extend({
   createdAtMs: z.number().int().nonnegative(),
 });
 
-export type TodoRequestInput = z.infer<typeof todoRequestInput>;
+export type TodoRequestInput = z.input<typeof todoRequestInput>;
+export type TodoRequestPart = z.infer<typeof todoRequestInput>["part"];
 export type TodoRequest = z.infer<typeof todoRequestSchema>;
 
 const PILL_TEXT = 30;

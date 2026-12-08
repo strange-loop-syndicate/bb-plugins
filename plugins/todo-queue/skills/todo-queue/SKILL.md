@@ -239,14 +239,17 @@ change.
 
 ## When the user asks for a todo from a message
 
-The user can pick **Create a todo** on any chat message. Their next message
-then carries a request that reads "The user asks you to file a todo for them
-in the Todo Queue about a message in this thread", with the quoted message and
-their note.
+The user can pick **Create a todo** on any chat message, or on text they
+selected in one of your messages. Their next message then carries a request
+that reads "The user asks you to file a todo for them in the Todo Queue about
+a message in this thread" (or "about a passage they selected"), with the
+quote and their note.
 
 - File one todo for it with `user_todo_add`, in this thread.
 - Take the ask from their note. With no note, take it from the message and
   the text they sent with the request.
+- **A passage:** the todo is about the selected text only, not the rest of
+  the message.
 - Pick the type from what they need: `do` for something they must do, `review`
   for something to look at, `decide` when a choice is open.
 - Cite the message's files and links in `details`, so they can check them.

@@ -46,6 +46,7 @@ Both screenshots show made-up projects and todos.
 ## A todo from a chat message
 
 - **Create a todo** is in every chat message's menu, next to Add to chat.
+- **Only part of a message:** select the text in an agent's message and pick **Create a todo** in the menu that appears. The todo is about that passage alone.
 - **A note card opens.** Say what the todo is for, or leave it empty, and press Enter or Add.
 - **A chip joins your draft.** Add more text or more chips, then send as usual.
 - **The agent files the todo** when the message is sent: it reads the quoted message and your note in place of the chip.
@@ -81,16 +82,34 @@ Click a todo or press Down to select it. The keys then act on that todo.
 
 ## Settings
 
-| Setting | Default | Effect |
+BB lists the settings without headings, so each name starts with its group.
+
+| Group | Setting | Default | Effect |
+|---|---|---|---|
+| Agents | Brevity | Standard | Character limits for every field: tight, standard or roomy |
+| Agents | Open todos per thread | 5 | At the cap, an agent must update or close one first |
+| Agents | Allow a details section | On | Off rejects extra markdown under a todo |
+| Agents | Let agents reopen todos | On | An agent may open a todo again after you answered it or after it withdrew it. Off: it has to add a new todo |
+| Answers | Delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |
+| Notifications | Urgent todos | On | Push through the Push Notifications plugin |
+| Notifications | Follow-ups | On | Push when an agent updates a todo you sent a note on, when a deferred todo is back, and when an agent reopens a todo |
+| Links | Reference links | Empty | One rule per line, `PREFIX=URL with {key}`, e.g. `M=https://linear.app/acme/issue/{key}` |
+
+**Switches for screens and menus.** All are on. Turn off what you do not use.
+
+| Group | Switch | Off means |
 |---|---|---|
-| Brevity | Standard | Character limits for every field: tight, standard or roomy |
-| Open todos per thread | 5 | At the cap, an agent must update or close one first |
-| Allow a details section | On | Off rejects extra markdown under a todo |
-| Notify me about urgent todos | On | Push through the Push Notifications plugin |
-| Notify me about follow-ups | On | Push when an agent updates a todo you sent a note on, when a deferred todo is back, and when an agent reopens a todo |
-| Let agents reopen todos | On | An agent may open a todo again after you answered it or after it withdrew it. Off: it has to add a new todo |
-| Reference links | Empty | One rule per line, `PREFIX=URL with {key}`, e.g. `M=https://linear.app/acme/issue/{key}` |
-| Answer delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |
+| Where todos show | Count on the sidebar's Todos icon | No number next to Todos. The page stays |
+| Where todos show | Todos tab in a thread | No tab in the thread's side panel |
+| Where todos show | Count above the composer | No chip above the message box |
+| Where todos show | Count on thread rows | No count next to a thread in lists |
+| Chat menus | Create a todo from a message | No row in a message's menu |
+| Chat menus | Create a todo from selected text | No entry in the menu for selected text |
+| Todo cards | Newest message under the title | Only the history shows it |
+| Todo cards | History | No history under a todo |
+| Todo cards | Keep unsent answers in this browser | Nothing is kept, and kept answers are deleted |
+| Keyboard | Shortcuts | Keys keep their usual job. Enter in a note starts a new line |
+| Keyboard | List the shortcuts under the list | The keys work, unlisted |
 
 ## Limits
 
@@ -174,7 +193,8 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `lib/references.ts` | Finds the references in a todo and writes them as links |
 | `lib/keys.ts` | Which control a key press belongs to, and the hotkey legend |
 | `lib/draft-store.ts` | Keeps an unsent answer in the browser |
-| `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message, and the text the agent reads for it |
+| `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message or a selected passage, and the text the agent reads for it |
+| `shared/ui-settings.ts`, `hooks/use-ui-prefs.ts` | The switches for screens and menus, declared on the server and read in the app |
 | `components/todo-request-card.tsx` | The note card behind Create a todo |
 | `tests/` | Model, server, queue, reference and UI tests |
 | `docs/screenshots/` | The example screenshots above |

@@ -8,6 +8,7 @@ import plugin from "../server";
 import { REQUEST_MAX_AGE_MS, RequestStore } from "../server/requests";
 import { MIGRATIONS, TodoStore } from "../server/store";
 import { TODOS_CHANGED, todoSchema, type Todo } from "../shared/model";
+import { UI_SWITCHES } from "../shared/ui-settings";
 
 const THREAD = { threadId: "thr_a", projectId: "proj_1" };
 const OTHER_THREAD = { threadId: "thr_b", projectId: "proj_1" };
@@ -1710,6 +1711,50 @@ describe("a todo the user asks for from a chat message", () => {
     const { context } = await provider.resolve("req_1");
     expect(context).toContain("> […] (cut here; the whole message is in this thread)");
     expect(context.length).toBeLessThan(4_600);
+  });
+
+  it("asks about the selected passage alone when the user picked one", async () => {
+    const { rpc, provider } = await setupRequests();
+    await rpc("requestSave", {
+      ...request,
+      part: "selection",
+      quote: "The PDF in Drive is the same size.",
+      note: "",
+    });
+
+    const { context } = await provider.resolve("req_1");
+    expect(context).toContain(
+      "about a passage they selected in a message of this thread. The todo is about that passage only, not the rest of the message.",
+    );
+    expect(context).toContain(
+      "The passage (from a message written by you, message 412 of this thread):\n\n> The PDF in Drive is the same size.",
+    );
+    expect(context).toContain("take what the todo is for from the passage");
+    expect(context).not.toContain("The invoice cells");
+  });
+
+  it("lists the settings in groups, with every screen and menu switch on", async () => {
+    const { harness } = await setup();
+    const declared = harness.inspection.registrations.settingsDescriptors as unknown as Record<
+      string,
+      { label: string; default?: unknown }
+    >;
+    const groups = Object.values(declared).map((entry) => entry.label.split(" · ")[0]);
+    // Each group's settings sit together, in this order.
+    expect([...new Set(groups)]).toEqual([
+      "Agents",
+      "Answers",
+      "Notifications",
+      "Links",
+      "Where todos show",
+      "Chat menus",
+      "Todo cards",
+      "Keyboard",
+    ]);
+    expect(groups.filter((group, index) => group !== groups[index - 1])).toHaveLength(8);
+    for (const key of Object.keys(UI_SWITCHES)) {
+      expect(declared[key]).toMatchObject({ type: "boolean", default: true });
+    }
   });
 
   it("blocks the send when the request behind a pill is gone", async () => {
