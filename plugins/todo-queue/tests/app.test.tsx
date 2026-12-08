@@ -1415,7 +1415,7 @@ describe("hotkeys", () => {
     press(focused(), "ArrowUp");
     expect(selectedTitle(slot.container)).toBe("Approve the production deploy");
     const legend = slot.getByLabelText("Keyboard shortcuts");
-    expect(legend.textContent).toContain("Shift+Enter send only");
+    expect(legend.textContent).toContain("Alt+Enter send only");
     // The legend comes in under the todos. Above them it would move the cards
     // in the middle of the click that selected one, and lose that click.
     for (const card of Array.from(slot.container.querySelectorAll("article[data-todo-id]"))) {
@@ -1462,17 +1462,17 @@ describe("hotkeys", () => {
     expect(backend.noted).toEqual([]);
   });
 
-  it("sends without closing with Shift+Enter", async () => {
+  it("sends without closing with Alt+Enter", async () => {
     const { slot, backend } = renderPage([makeTodo()]);
     const card = await slot.findByRole("article");
     focus(card);
 
-    press(card, "Enter", { shiftKey: true });
+    press(card, "Enter", { altKey: true });
     expect(within(card).getByRole("status").textContent).toBe(
       "Pick an option or type a note to send.",
     );
     press(card, "ArrowUp", { shiftKey: true });
-    press(card, "Enter", { shiftKey: true });
+    press(card, "Enter", { altKey: true });
 
     await waitFor(() => {
       expect(backend.noted).toEqual([
@@ -1507,9 +1507,9 @@ describe("hotkeys", () => {
     await waitFor(() => expect(focused()).toBe(note));
     fireEvent.change(note, { target: { value: "Use SQS" } });
 
-    // Alt+Enter breaks the line and sends nothing.
+    // Shift+Enter breaks the line and sends nothing.
     note.setSelectionRange(3, 3);
-    press(note, "Enter", { altKey: true });
+    press(note, "Enter", { shiftKey: true });
     expect(note.value).toBe("Use\n SQS");
     expect(note.selectionStart).toBe(4);
     expect(backend.answered).toEqual([]);

@@ -24,7 +24,7 @@ describe("keymap", () => {
       ["Shift+↑ ↓", "option"],
       ["Shift+← →", "question"],
       ["Enter", "send and dismiss"],
-      ["Shift+Enter", "send only"],
+      ["Alt+Enter", "send only"],
       ["→ ←", "details"],
       ["Alt+A", "note"],
     ]);
@@ -54,7 +54,7 @@ describe("keymap", () => {
     expect(storeKeymap(keymap)).toMatchObject({ todoNext: "ArrowUp", todoPrev: "", note: "" });
     expect(storeKeymap(readKeymap({ send: "S", sendOnly: "Bogus" }))).toMatchObject({
       send: "Enter",
-      sendOnly: "Shift+Enter",
+      sendOnly: "Alt+Enter",
     });
   });
 

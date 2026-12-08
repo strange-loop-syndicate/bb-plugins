@@ -12,9 +12,9 @@ export const KEY_ACTIONS = {
   detailsOpen: { label: "Open details", default: "ArrowRight" },
   detailsClose: { label: "Close details", default: "ArrowLeft" },
   send: { label: "Send and dismiss", default: "Enter" },
-  sendOnly: { label: "Send only, keep open", default: "Shift+Enter" },
+  sendOnly: { label: "Send only, keep open", default: "Alt+Enter" },
   note: { label: "Write a note", default: "Alt+A" },
-  lineBreak: { label: "New line in a note", default: "Alt+Enter" },
+  lineBreak: { label: "New line in a note", default: "Shift+Enter" },
 } as const satisfies Record<string, { label: string; default: string }>;
 
 export type KeyAction = keyof typeof KEY_ACTIONS;

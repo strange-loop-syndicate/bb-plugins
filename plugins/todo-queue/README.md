@@ -62,14 +62,14 @@ Click a todo or press Down to select it. The keys then act on that todo. These a
 | Shift+Up / Shift+Down | Switch the option. The first press picks the recommended one. In a todo with several questions, a press at the end of a list moves on to the next question |
 | Shift+Left / Shift+Right | Switch the question, in a todo with several, leaving its picks as they are |
 | Enter | Send and dismiss |
-| Shift+Enter | Send only |
+| Alt+Enter | Send only |
 | Right / Left | Open or close the details |
 | Alt+A | Add a note to the selected question |
 
 - **The keys are listed** under the list while a todo is selected, with your own keys if you changed them.
 - **Change a key** under **Keyboard** on the plugin's settings page: click the key, then press the new one. Alt and Shift can be part of it; Control and Command stay BB's. **No key** turns one off, and **Default** puts it back. A key can do only one thing, and a key that also works in a note field (the send keys and the new line) needs Enter or Alt.
 - **The selected question** has its number filled in and a tinted background.
-- **In a note field** Enter and Shift+Enter send the same way, Alt+Enter starts a new line, and Escape goes back to the todo.
+- **In a note field** Enter and Alt+Enter send the same way, Shift+Enter starts a new line, and Escape goes back to the todo.
 - **Enter that cannot send** says what is missing and points at the question still to answer.
 - **After you send a todo** the next one is selected, and Enter is ignored for a moment so a double press does not answer it unread.
 - **Where they work:** on the Todos page, also while nothing holds focus. In a thread's tab, only after you click into the list, so they stay out of the chat's way.

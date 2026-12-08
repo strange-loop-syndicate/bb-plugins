@@ -51,7 +51,7 @@ you send it.
 
 ## Keyboard
 
-Arrows move through todos, options and questions, Enter sends, Shift+Enter
+Arrows move through todos, options and questions, Enter sends, Alt+Enter
 sends only, and Alt+A adds a note. Each key can be changed in the settings.
 
 What you picked or typed and have not sent yet is kept in your browser, so a

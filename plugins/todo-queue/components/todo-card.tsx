@@ -634,8 +634,8 @@ function AnswerForm({
     });
   };
 
-  // The hotkeys. Enter does what the black button does and Shift+Enter what
-  // the bordered one does; when they cannot, a hint says what is missing.
+  // The hotkeys. By default Enter does what the black button does and
+  // Alt+Enter what the bordered one does; when they cannot, a hint says what is missing.
   const sendByKey = (only: boolean, repeat: boolean) => {
     if (busy || repeat || Date.now() < holdEnterUntilMs) return;
     if (only) {
