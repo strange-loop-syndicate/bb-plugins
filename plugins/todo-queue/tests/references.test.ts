@@ -69,9 +69,9 @@ describe("segmentText", () => {
   });
 
   it("finds a file by its absolute path, with the line when given", () => {
-    expect(segmentText("See /Users/claude/work/AGENTS.md:12, then /home/bb/notes.txt.", rules)).toEqual([
+    expect(segmentText("See /Users/me/work/AGENTS.md:12, then /home/bb/notes.txt.", rules)).toEqual([
       { kind: "text", text: "See " },
-      { kind: "file", text: "/Users/claude/work/AGENTS.md:12", path: "/Users/claude/work/AGENTS.md", line: 12 },
+      { kind: "file", text: "/Users/me/work/AGENTS.md:12", path: "/Users/me/work/AGENTS.md", line: 12 },
       { kind: "text", text: ", then " },
       { kind: "file", text: "/home/bb/notes.txt", path: "/home/bb/notes.txt", line: null },
       { kind: "text", text: "." },
@@ -80,10 +80,10 @@ describe("segmentText", () => {
 
   it("does not take a folder, a relative path, an app route or a fraction for a file", () => {
     for (const text of [
-      "The folder /Users/claude/work/reports/ holds it",
+      "The folder /Users/me/work/reports/ holds it",
       "In scripts/halt.py and src/app.ts",
       "Open /plugins/tasks/tasks and/or 24/7",
-      "A URL path https://example.com/Users/claude/x.md",
+      "A URL path https://example.com/Users/me/x.md",
     ]) {
       expect(segmentText(text, rules).filter((part) => part.kind === "file")).toEqual([]);
     }
@@ -92,9 +92,9 @@ describe("segmentText", () => {
 
 describe("file links", () => {
   it("round-trips a path and its line through a link target", () => {
-    const href = fileHref("/Users/claude/My (old) notes/a b.md", 7);
+    const href = fileHref("/Users/me/My (old) notes/a b.md", 7);
     expect(href).not.toMatch(/[() ]/u);
-    expect(parseFileHref(href)).toEqual({ path: "/Users/claude/My (old) notes/a b.md", line: 7 });
+    expect(parseFileHref(href)).toEqual({ path: "/Users/me/My (old) notes/a b.md", line: 7 });
     expect(parseFileHref(fileHref("/tmp/x.log", null))).toEqual({ path: "/tmp/x.log", line: null });
   });
 
@@ -113,28 +113,28 @@ describe("linkifyMarkdown", () => {
   });
 
   it("points a path at its file, whether bare, in code or already a link", () => {
-    const target = fileHref("/Users/claude/work/AGENTS.md", null);
-    expect(linkifyMarkdown("See /Users/claude/work/AGENTS.md.", rules)).toBe(
-      `See [\`/Users/claude/work/AGENTS.md\`](${target}).`,
+    const target = fileHref("/Users/me/work/AGENTS.md", null);
+    expect(linkifyMarkdown("See /Users/me/work/AGENTS.md.", rules)).toBe(
+      `See [\`/Users/me/work/AGENTS.md\`](${target}).`,
     );
-    expect(linkifyMarkdown("See `/Users/claude/work/AGENTS.md:3`", rules)).toBe(
-      `See [\`/Users/claude/work/AGENTS.md:3\`](${fileHref("/Users/claude/work/AGENTS.md", 3)})`,
+    expect(linkifyMarkdown("See `/Users/me/work/AGENTS.md:3`", rules)).toBe(
+      `See [\`/Users/me/work/AGENTS.md:3\`](${fileHref("/Users/me/work/AGENTS.md", 3)})`,
     );
-    expect(linkifyMarkdown("See [the rules](/Users/claude/work/AGENTS.md)", rules)).toBe(
+    expect(linkifyMarkdown("See [the rules](/Users/me/work/AGENTS.md)", rules)).toBe(
       `See [the rules](${target})`,
     );
   });
 
   it("leaves code, existing links, images and folders as written", () => {
     for (const source of [
-      "```\nM-12 in /Users/claude/work/AGENTS.md\n```",
-      "Run `python3 /Users/claude/work/run.py apply`",
+      "```\nM-12 in /Users/me/work/AGENTS.md\n```",
+      "Run `python3 /Users/me/work/run.py apply`",
       "The key `M-12` in code",
       "[M-12 notes](https://example.com/M-12)",
-      "![shot](/Users/claude/work/shot.png)",
+      "![shot](/Users/me/work/shot.png)",
       "<https://example.com/M-12>",
       "https://example.com/issue/M-12",
-      "Folder `/Users/claude/work/reports/` and `scripts/halt.py`",
+      "Folder `/Users/me/work/reports/` and `scripts/halt.py`",
     ]) {
       expect(linkifyMarkdown(source, rules)).toBe(source);
     }

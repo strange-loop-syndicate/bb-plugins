@@ -19,6 +19,7 @@
     "app": "./app.tsx"
   },
   "bbMarketplace": {},
+  "license": "MIT",
   "dependencies": {
     "zod": "^4.6.5"
   },

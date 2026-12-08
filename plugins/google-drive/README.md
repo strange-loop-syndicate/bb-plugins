@@ -6,6 +6,8 @@
 
 ## Setup
 
+Install the plugin first: the [repository README](../../README.md#install) has the five commands. Needs BB 0.47 or newer.
+
 1. Enable the Google Drive, Docs, Sheets and Slides APIs in one Google Cloud project.
 2. Configure its OAuth consent screen. Add the intended Google users if the app is in testing.
 3. Create a **Web application** OAuth client. Save its client ID and secret in BB's Google Drive settings.

@@ -6,6 +6,10 @@
 
 **The only way agents ask.** Agents are told to ask through the queue and to use chat, forms and buttons only to show things.
 
+## Install
+
+Needs BB 0.51 or newer. The [repository README](../../README.md#install) has the five commands.
+
 ## Where you see them
 
 - **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping by project, thread, type or priority. Each list and each filter shows how many todos it holds. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. The badge counts open todos and turns red when one is urgent.

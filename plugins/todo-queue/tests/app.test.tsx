@@ -1176,7 +1176,7 @@ describe("references in a todo", () => {
         makeTodo({
           title: "Settle the report for OPS-5",
           recommendation: "Pay it: M-12 has the numbers.",
-          points: ["Evidence is in /Users/claude/work/report.md:12"],
+          points: ["Evidence is in /Users/me/work/report.md:12"],
         }),
       ],
       settings,
@@ -1193,7 +1193,7 @@ describe("references in a todo", () => {
         ["M-12", "https://linear.app/acme/issue/M-12"],
       ]),
     );
-    expect(within(card).getByText("/Users/claude/work/report.md:12").closest("a")).not.toBeNull();
+    expect(within(card).getByText("/Users/me/work/report.md:12").closest("a")).not.toBeNull();
   });
 
   it("leaves keys as text when no rule covers them", async () => {
@@ -1205,7 +1205,7 @@ describe("references in a todo", () => {
 
   it("opens a file cited in the details in BB's preview", async () => {
     const { slot } = renderPage(
-      [makeTodo({ details: "The evidence is in `/Users/claude/work/report.md:12`, see M-12." })],
+      [makeTodo({ details: "The evidence is in `/Users/me/work/report.md:12`, see M-12." })],
       settings,
     );
     const card = await slot.findByRole("article");
@@ -1213,16 +1213,16 @@ describe("references in a todo", () => {
 
     // BB's Markdown gets the body with its references written as links.
     const body = within(card).getByTestId("bb-markdown");
-    const href = fileHref("/Users/claude/work/report.md", 12);
+    const href = fileHref("/Users/me/work/report.md", 12);
     expect(body.textContent).toBe(
-      `The evidence is in [\`/Users/claude/work/report.md:12\`](${href}), see [M-12](https://linear.app/acme/issue/M-12).`,
+      `The evidence is in [\`/Users/me/work/report.md:12\`](${href}), see [M-12](https://linear.app/acme/issue/M-12).`,
     );
 
     // The test host shows Markdown as text, so stand in for the link BB
     // renders from it; a click on it must open the file, not follow the link.
     const link = document.createElement("a");
     link.setAttribute("href", href);
-    link.textContent = "/Users/claude/work/report.md:12";
+    link.textContent = "/Users/me/work/report.md:12";
     body.append(link);
     const click = new MouseEvent("click", { bubbles: true, cancelable: true });
     link.dispatchEvent(click);
@@ -1232,7 +1232,7 @@ describe("references in a todo", () => {
       {
         method: "experimental_openFilePreview",
         options: {
-          target: { kind: "host", hostId: "host_1", path: "/Users/claude/work/report.md" },
+          target: { kind: "host", hostId: "host_1", path: "/Users/me/work/report.md" },
           location: { kind: "line", line: 12, column: null },
         },
       },
