@@ -362,6 +362,11 @@ export function QueueView({
         refetch();
         toast.success(`Todo #${todo.id} dismissed`);
       },
+      async ask(todo, text) {
+        await rpc.call("ask", { id: todo.id, text });
+        refetch();
+        toast.success(`Sent to the thread; the reply will show in #${todo.id}`);
+      },
       async redeliver(todo) {
         const result = await rpc.call("redeliver", { id: todo.id });
         refetch();

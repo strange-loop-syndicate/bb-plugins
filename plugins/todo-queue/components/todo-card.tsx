@@ -6,16 +6,20 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
   type KeyboardEvent,
   type MutableRefObject,
   type ReactNode,
 } from "react";
-import { experimental_usePluginId } from "@get-bb/plugin-sdk/app";
+import { experimental_usePluginId, useSdk } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { loadDraft, saveDraft } from "@/lib/draft-store";
 import { useUiPrefs } from "@/hooks/use-ui-prefs";
+import { ReplyBox, ReplyPill, useQuotableSelection, type QuoteSpot } from "./quote-reply";
 import { useKeymapValue } from "@/hooks/use-keymap";
 import { isActivatedByEnter, ownsKeys } from "@/lib/keys";
 import { actionOf, pressed } from "../shared/keymap";
@@ -26,19 +30,23 @@ import {
   toLocalInput,
 } from "@/lib/queue";
 import {
+  MAX_ANSWER_IMAGES,
   MAX_ANSWER_TEXT,
+  MAX_IMAGE_BYTES,
   PRIORITY_INFO,
   TYPE_INFO,
   asksInTitle,
   awaitsAgent,
   isDeferred,
   stripDirectives,
+  type AttachedImage,
   type Todo,
   type TodoHistoryEntry,
   type TodoPriority,
   type TodoQuestion,
 } from "../shared/model";
 import { RichMarkdown, RichText, type LinkContext } from "./rich-text";
+import { ImageStrip, rememberPreview } from "./image-strip";
 
 export type Freshness = "new" | "updated" | "reopened";
 
@@ -52,6 +60,8 @@ const FRESHNESS_LABEL: Record<Freshness, string> = {
 export interface AnswerInput {
   option: number | null;
   text: string | null;
+  /** Images pasted into the answer, already uploaded to BB. */
+  images?: AttachedImage[];
 }
 
 export interface TodoCardActions {
@@ -63,6 +73,8 @@ export interface TodoCardActions {
   defer(todo: Todo, untilMs: number | null): Promise<void>;
   dismiss(todo: Todo, note: string | null): Promise<void>;
   redeliver(todo: Todo): Promise<void>;
+  /** Send the thread a question about the todo; the todo does not change. */
+  ask(todo: Todo, text: string): Promise<void>;
   /** Open the todo's thread, at one of its messages when given. */
   openThread(todo: Todo, messageSeq?: number): void;
 }
@@ -345,6 +357,22 @@ interface AnswerDraft {
   option: number | null;
   text: string;
   noteOpen: boolean;
+  images: AttachedImage[];
+}
+
+/** The image files in a paste or a drop, in order. */
+function imageFiles(data: DataTransfer | null): File[] {
+  if (data === null) return [];
+  return Array.from(data.files).filter((file) => file.type.startsWith("image/"));
+}
+
+/** A name for a pasted screenshot, which arrives as plain "image.png". */
+function imageName(file: File, position: number): string {
+  const extension = file.type.split("/")[1]?.replace(/[^a-z0-9]/gu, "") || "png";
+  const named = file.name.trim();
+  return named === "" || /^image\.[a-z0-9]+$/iu.test(named)
+    ? `pasted-${new Date().toISOString().replace(/[:.]/gu, "-")}-${position}.${extension}`
+    : named;
 }
 
 /** A key pressed on the card, offered to its form; true when the form used it. */
@@ -492,6 +520,7 @@ function AnswerForm({
     text: "",
     // With no options the text is the answer, so its field is always shown.
     noteOpen: question.options.length === 0,
+    images: [],
   });
   // An update can reorder or replace questions and options. A pick made
   // against the old list must not carry over to whatever now sits at that
@@ -518,11 +547,14 @@ function AnswerForm({
         before.option !== null &&
         before.option >= 1 &&
         before.option <= question.options.length;
+      const images = (before.images ?? []).slice(0, MAX_ANSWER_IMAGES);
       return {
         ...fresh,
         option: pickHolds ? before.option : null,
         text: before.text.slice(0, MAX_ANSWER_TEXT),
-        noteOpen: fresh.noteOpen || before.noteOpen || before.text !== "",
+        noteOpen:
+          fresh.noteOpen || before.noteOpen || before.text !== "" || images.length > 0,
+        images,
       };
     });
   });
@@ -530,7 +562,9 @@ function AnswerForm({
   const settled = useRef(false);
   useEffect(() => {
     if (settled.current || !keepDrafts) return;
-    const filled = drafts.some((draft) => draft.option !== null || draft.text !== "");
+    const filled = drafts.some(
+      (draft) => draft.option !== null || draft.text !== "" || draft.images.length > 0,
+    );
     saveDraft(
       pluginId,
       todo.id,
@@ -568,6 +602,7 @@ function AnswerForm({
               ...fresh,
               text: before.text,
               noteOpen: fresh.noteOpen || before.noteOpen,
+              images: before.images,
             };
       }),
     );
@@ -598,18 +633,109 @@ function AnswerForm({
     setActiveIndex(index);
     setFocusField(index);
   };
+  // Pasted or dropped images go up to BB at once, into the thread's project,
+  // the way BB's own message box sends them. The draft keeps where they went.
+  const sdk = useSdk();
+  const [uploading, setUploading] = useState<number[]>([]);
+  const uploadingCount = uploading.reduce((total, count) => total + count, 0);
+  const countUploads = (index: number, step: number) =>
+    setUploading((previous) => {
+      const next = [...previous];
+      next[index] = Math.max((next[index] ?? 0) + step, 0);
+      return next;
+    });
+  const addImages = (index: number, files: File[]) => {
+    setActiveIndex(index);
+    const room =
+      MAX_ANSWER_IMAGES - (drafts[index]?.images.length ?? 0) - (uploading[index] ?? 0);
+    const tooBig = files.filter((file) => file.size > MAX_IMAGE_BYTES);
+    const taken = files.filter((file) => file.size <= MAX_IMAGE_BYTES).slice(0, Math.max(room, 0));
+    if (tooBig.length > 0) {
+      setHint(`Images up to ${MAX_IMAGE_BYTES / 1024 / 1024} MB can be attached.`);
+    } else if (taken.length < files.length) {
+      setHint(`Up to ${MAX_ANSWER_IMAGES} images per answer.`);
+    } else setHint(null);
+    if (taken.length === 0) return;
+    edit(index, { noteOpen: true });
+    taken.forEach((file, at) => {
+      countUploads(index, 1);
+      sdk.projects.attachments
+        .upload({
+          projectId: todo.projectId,
+          clientFile: file,
+          filename: imageName(file, at + 1),
+          ...(file.type === "" ? {} : { mimeType: file.type }),
+        })
+        .then((uploaded) => {
+          const image: AttachedImage = {
+            path: uploaded.path,
+            name: uploaded.name,
+            mimeType: uploaded.mimeType ?? (file.type || null),
+            sourceProjectId: uploaded.sourceProjectId ?? null,
+          };
+          rememberPreview(image.sourceProjectId ?? todo.projectId, image.path, file);
+          setDrafts((previous) =>
+            previous.map((draft, position) =>
+              position === index
+                ? { ...draft, images: [...draft.images, image].slice(0, MAX_ANSWER_IMAGES) }
+                : draft,
+            ),
+          );
+        })
+        .catch((cause: unknown) => {
+          const reason = cause instanceof Error ? cause.message : String(cause);
+          setHint(`The image did not upload: ${reason}`);
+        })
+        .finally(() => countUploads(index, -1));
+    });
+  };
+  const removeImage = (index: number, at: number) => {
+    setDrafts((previous) =>
+      previous.map((draft, position) =>
+        position === index
+          ? { ...draft, images: draft.images.filter((_, which) => which !== at) }
+          : draft,
+      ),
+    );
+  };
+  // Text in the clipboard wins: a copy from a spreadsheet or a page often
+  // carries a picture of itself too, and the user meant the text.
+  const onFieldPaste = (index: number) => (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = imageFiles(event.clipboardData);
+    if (files.length === 0) return;
+    if ((event.clipboardData.getData("text/plain") ?? "") !== "") return;
+    event.preventDefault();
+    addImages(index, files);
+  };
+  const onFieldDrop = (index: number) => (event: DragEvent<HTMLTextAreaElement>) => {
+    const files = imageFiles(event.dataTransfer);
+    if (files.length === 0) return;
+    event.preventDefault();
+    addImages(index, files);
+  };
+  const pickers = useRef<(HTMLInputElement | null)[]>([]);
+  const onPicked = (index: number) => (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []).filter((file) =>
+      file.type.startsWith("image/"),
+    );
+    event.target.value = "";
+    addImages(index, files);
+  };
+
   const answers = questions.map((question, index) => {
     const draft = drafts[index] ?? blank(question);
     const trimmed = draft.text.trim();
     return {
       option: singleOption ? 1 : draft.option,
       text: trimmed === "" ? null : trimmed,
+      ...(draft.images.length > 0 ? { images: draft.images } : {}),
     };
   });
   const answeredCount = answers.filter(
-    (answer) => answer.option !== null || answer.text !== null,
+    (answer) =>
+      answer.option !== null || answer.text !== null || answer.images !== undefined,
   ).length;
-  const canSend = answeredCount === questions.length;
+  const canSend = answeredCount === questions.length && uploadingCount === 0;
   const send = () => {
     run(async () => {
       await actions.answer(todo, answers);
@@ -621,9 +747,12 @@ function AnswerForm({
   const entered = singleOption
     ? answers.map((answer) => ({ ...answer, option: null }))
     : answers;
-  const canSendOnly = entered.some(
-    (answer) => answer.option !== null || answer.text !== null,
-  );
+  const canSendOnly =
+    uploadingCount === 0 &&
+    entered.some(
+      (answer) =>
+        answer.option !== null || answer.text !== null || answer.images !== undefined,
+    );
   const sendOnly = () => {
     run(async () => {
       await actions.note(todo, entered);
@@ -638,6 +767,10 @@ function AnswerForm({
   // Alt+Enter what the bordered one does; when they cannot, a hint says what is missing.
   const sendByKey = (only: boolean, repeat: boolean) => {
     if (busy || repeat || Date.now() < holdEnterUntilMs) return;
+    if (uploadingCount > 0) {
+      setHint("Wait for the images to finish uploading.");
+      return;
+    }
     if (only) {
       if (canSendOnly) sendOnly();
       else setHint("Pick an option or type a note to send.");
@@ -648,7 +781,8 @@ function AnswerForm({
       return;
     }
     const missing = answers.findIndex(
-      (answer) => answer.option === null && answer.text === null,
+      (answer) =>
+        answer.option === null && answer.text === null && answer.images === undefined,
     );
     if (missing !== -1) setActiveIndex(missing);
     setHint(
@@ -802,28 +936,71 @@ function AnswerForm({
               </ul>
             ) : null}
             {draft.noteOpen ? (
-              <textarea
-                ref={(node) => {
-                  fields.current[index] = node;
-                }}
-                value={draft.text}
-                onChange={(event) => edit(index, { text: event.target.value })}
-                onFocus={() => setActiveIndex(index)}
-                onKeyDown={onFieldKey(index)}
-                maxLength={MAX_ANSWER_TEXT}
-                rows={hasOptions ? 2 : 3}
-                disabled={busy}
-                aria-label={
-                  (hasOptions ? "Note" : "Your answer") +
-                  (several ? ` for question ${position}` : "")
-                }
-                placeholder={
-                  hasOptions
-                    ? "Add a note, or type your own answer instead of picking"
-                    : "Type your answer"
-                }
-                className={TEXTAREA_CLASS}
-              />
+              <div className="space-y-1">
+                <textarea
+                  ref={(node) => {
+                    fields.current[index] = node;
+                  }}
+                  value={draft.text}
+                  onChange={(event) => edit(index, { text: event.target.value })}
+                  onFocus={() => setActiveIndex(index)}
+                  onKeyDown={onFieldKey(index)}
+                  onPaste={onFieldPaste(index)}
+                  onDrop={onFieldDrop(index)}
+                  maxLength={MAX_ANSWER_TEXT}
+                  rows={hasOptions ? 4 : 6}
+                  disabled={busy}
+                  aria-label={
+                    (hasOptions ? "Note" : "Your answer") +
+                    (several ? ` for question ${position}` : "")
+                  }
+                  placeholder={
+                    hasOptions
+                      ? "Add a note, or type your own answer instead of picking. Paste an image to attach it."
+                      : "Type your answer. Paste an image to attach it."
+                  }
+                  className={cn(
+                    TEXTAREA_CLASS,
+                    // Grows with what is typed, up to most of the screen.
+                    "max-h-[60vh] [field-sizing:content]",
+                    hasOptions ? "min-h-24" : "min-h-36",
+                  )}
+                />
+                <ImageStrip
+                  projectId={todo.projectId}
+                  images={draft.images}
+                  uploading={uploading[index] ?? 0}
+                  onRemove={busy ? undefined : (at) => removeImage(index, at)}
+                  label={several ? `Images for question ${position}` : "Images"}
+                />
+                {draft.images.length + (uploading[index] ?? 0) < MAX_ANSWER_IMAGES ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => pickers.current[index]?.click()}
+                      aria-label={
+                        several ? `Attach an image to question ${position}` : "Attach an image"
+                      }
+                      className="flex cursor-pointer items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+                    >
+                      <Icon name="Paperclip" className="size-3.5" aria-hidden />
+                      Attach image
+                    </button>
+                    <input
+                      ref={(node) => {
+                        pickers.current[index] = node;
+                      }}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      hidden
+                      tabIndex={-1}
+                      onChange={onPicked(index)}
+                    />
+                  </>
+                ) : null}
+              </div>
             ) : several ? (
               <button
                 type="button"
@@ -974,7 +1151,12 @@ function EntryBody({
   className: string;
 }) {
   if (entry.by === "user") {
-    return <p className={cn("whitespace-pre-wrap", className)}>{render(entry.text)}</p>;
+    return (
+      <>
+        <UserText text={entry.text} render={render} className={className} />
+        <ImageStrip projectId={todo.projectId} images={entry.images ?? []} />
+      </>
+    );
   }
   return (
     <RichMarkdown
@@ -984,6 +1166,55 @@ function EntryBody({
       part={`history-${entry.atMs}`}
       className={className}
     />
+  );
+}
+
+/** The user's text in runs: lines quoted with "> " and their own words. */
+function splitQuotes(text: string): { quoted: boolean; text: string }[] {
+  const runs: { quoted: boolean; lines: string[] }[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^>\s?(.*)$/u.exec(line);
+    const quoted = match !== null;
+    const last = runs.at(-1);
+    if (last !== undefined && last.quoted === quoted) last.lines.push(match?.[1] ?? line);
+    else runs.push({ quoted, lines: [match?.[1] ?? line] });
+  }
+  return runs
+    .map((run) => ({ quoted: run.quoted, text: run.lines.join("\n").trim() }))
+    .filter((run) => run.text !== "");
+}
+
+/** A note as typed; the parts it quotes are set off, as in chat. */
+function UserText({
+  text,
+  render,
+  className,
+}: {
+  text: string;
+  render(text: string): ReactNode;
+  className: string;
+}) {
+  const runs = splitQuotes(text);
+  if (!runs.some((run) => run.quoted)) {
+    return <p className={cn("whitespace-pre-wrap", className)}>{render(text)}</p>;
+  }
+  return (
+    <div className={cn("space-y-1", className)}>
+      {runs.map((run, index) =>
+        run.quoted ? (
+          <blockquote
+            key={index}
+            className="whitespace-pre-wrap border-l-2 border-border pl-2 text-muted-foreground"
+          >
+            {render(run.text)}
+          </blockquote>
+        ) : (
+          <p key={index} className="whitespace-pre-wrap">
+            {render(run.text)}
+          </p>
+        ),
+      )}
+    </div>
   );
 }
 
@@ -1209,6 +1440,11 @@ function AnsweredQuestions({
                 {text}
               </p>
             )}
+            <ImageStrip
+              projectId={todo.projectId}
+              images={answer?.images ?? []}
+              label="Your images"
+            />
           </div>
         );
       })}
@@ -1276,6 +1512,17 @@ export function TodoCard({
 
   const article = useRef<HTMLElement>(null);
   const formKeys = useRef<FormKeyHandler | null>(null);
+  // Selected text on the card can be quoted in a reply sent straight to the
+  // thread; the agent's answer comes back into the todo's history.
+  const [spot, clearSpot] = useQuotableSelection(article, !folded);
+  const [replying, setReplying] = useState<QuoteSpot | null>(null);
+  const cardWidth = article.current?.clientWidth ?? 0;
+  const openReply = () => {
+    if (spot === null) return;
+    setReplying(spot);
+    clearSpot();
+    document.getSelection()?.removeAllRanges();
+  };
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const prefs = useUiPrefs();
@@ -1333,7 +1580,7 @@ export function TodoCard({
       onKeyDown={onKeyDown}
       className={cn(
         // A gap, not margins, so the parts a folded card hides leave no space.
-        "flex flex-col gap-2.5 rounded-lg border bg-card p-3 outline-none",
+        "relative flex flex-col gap-2.5 rounded-lg border bg-card p-3 outline-none",
         // The selected card is told by its border alone, one line thick.
         selected
           ? "border-primary"
@@ -1536,6 +1783,19 @@ export function TodoCard({
             </Disclosure>
           )}
         </div>
+      )}
+
+      {spot === null || replying !== null ? null : (
+        <ReplyPill spot={spot} cardWidth={cardWidth} onOpen={openReply} />
+      )}
+      {replying === null || folded ? null : (
+        <ReplyBox
+          spot={replying}
+          cardWidth={cardWidth}
+          todoId={todo.id}
+          send={(text) => actions.ask(todo, text)}
+          onClose={() => setReplying(null)}
+        />
       )}
     </article>
   );

@@ -118,6 +118,24 @@ export const MAX_REPLY_EXCERPT = 3000;
 export const MAX_DEFER_MS = 366 * 24 * 60 * 60 * 1000;
 /** Longest free-text answer the user can send. */
 export const MAX_ANSWER_TEXT = 4000;
+/** Images the user can paste into the answer to one question. */
+export const MAX_ANSWER_IMAGES = 6;
+/** Largest image the user can paste, in bytes. */
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
+/**
+ * An image the user pasted into an answer or note. BB keeps the file with the
+ * thread's project; the thread gets it next to the message's text.
+ */
+export const attachedImageSchema = z.object({
+  /** Where BB stored the upload, as its upload call returned it. */
+  path: z.string().min(1).max(1000),
+  name: z.string().max(255),
+  mimeType: z.string().max(100).nullable(),
+  /** The project BB stored it under, when the upload named one. */
+  sourceProjectId: z.string().max(200).nullable(),
+});
+export type AttachedImage = z.infer<typeof attachedImageSchema>;
 
 /** Per-field length caps, in characters. */
 export interface TodoLimits {
@@ -204,6 +222,8 @@ const historyEntrySchema = z.object({
   revision: z.number().int().positive().nullable(),
   /** The thread message that carried a note, to open it there; else null. */
   messageSeq: z.number().int().nonnegative().nullable(),
+  /** Images the user sent with a note or answer; absent when none. */
+  images: z.array(attachedImageSchema).optional(),
 });
 export type TodoHistoryEntry = z.infer<typeof historyEntrySchema>;
 
@@ -213,6 +233,8 @@ const answerSchema = z.object({
   option: z.number().int().positive().nullable(),
   optionLabel: z.string().nullable(),
   text: z.string().nullable(),
+  /** Images pasted into the answer; absent when none. */
+  images: z.array(attachedImageSchema).optional(),
 });
 export type TodoAnswer = z.infer<typeof answerSchema>;
 
@@ -806,11 +828,11 @@ export function stripReplyMarkers(text: string): string {
     .trim();
 }
 
-const DELIVERED_TAG = /^\[Todo #(\d+) (?:answered|note)\]/u;
+const DELIVERED_TAG = /^\[Todo #(\d+) (?:answered|note|question)\]/u;
 
 /**
  * The todo a message from this plugin to a thread is about, when the message
- * is one the agent is expected to reply to: an answer or a note.
+ * is one the agent is expected to reply to: an answer, a note or a question.
  */
 export function deliveredTodoId(message: string): number | null {
   const digits = DELIVERED_TAG.exec(message.trimStart())?.[1];

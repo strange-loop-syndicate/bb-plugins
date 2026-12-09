@@ -2,6 +2,7 @@
 // tools, the CLI, and the frontend RPC all go through this one service, so a
 // rule such as "only the owning thread may edit a todo" holds on every route.
 import {
+  MAX_ANSWER_IMAGES,
   MAX_ANSWER_TEXT,
   MAX_DEFER_MS,
   applyPatch,
@@ -13,6 +14,7 @@ import {
   lastUserNote,
   normalizeDraft,
   singleLine,
+  type AttachedImage,
   type Delivery,
   type StatusScope,
   type Todo,
@@ -28,7 +30,9 @@ import {
   formatNoteMessage,
   formatNoteMessageFromHistory,
   formatProblems,
+  formatQuestionMessage,
   formatTodoLine,
+  imagesOf,
   summarizeNote,
 } from "./format";
 import type { QueueSummary, TodoStore } from "./store";
@@ -62,6 +66,8 @@ export interface ServicePolicy extends TodoPolicy {
 export interface AnswerInput {
   option: number | null;
   text: string | null;
+  /** Images the user pasted, already uploaded to BB. */
+  images?: AttachedImage[];
 }
 
 // A type alias, not an interface, so it passes as a JSON object to an RPC.
@@ -87,6 +93,7 @@ export interface ServiceDeps {
   sendToThread(
     threadId: string,
     text: string,
+    images: readonly AttachedImage[],
   ): Promise<{ delivery: Delivery; messageSeq: number | null }>;
   /** Alert the user outside the app's own surfaces. */
   notify(notification: Notification): Promise<void>;
@@ -311,15 +318,17 @@ export class TodoService {
       );
     }
 
+    const answered = current.status === "answered" ? current.answers : null;
     const earlierAnswer =
-      current.status === "answered" && current.answers !== null
-        ? summarizeNote(current, current.answers)
-        : null;
+      answered !== null ? summarizeNote(current, answered) : null;
+    const earlierImages = answered !== null ? imagesOf(answered) : [];
     const reopened = store.reopen({
       id,
       todo: normalized.todo,
       note,
-      earlierAnswer: earlierAnswer === "" ? null : earlierAnswer,
+      earlierAnswer:
+        earlierAnswer === "" && earlierImages.length === 0 ? null : earlierAnswer,
+      earlierImages,
       threadTitle: await this.deps.threadTitle(caller.threadId),
       hostId: await this.deps.threadHost(caller.threadId),
       nowMs: this.deps.now(),
@@ -407,7 +416,11 @@ export class TodoService {
         ? this.updatedMeanwhile(input.id)
         : this.notOpen(input.id);
     }
-    return this.deliver(answered, formatAnswerMessage(answered));
+    return this.deliver(
+      answered,
+      formatAnswerMessage(answered),
+      imagesOf(answered.answers ?? []),
+    );
   }
 
   /**
@@ -430,10 +443,12 @@ export class TodoService {
     if (answers.every((answer) => answer === null)) {
       throw new TodoError("invalid", "Pick an option or type a note to send.");
     }
+    const images = imagesOf(answers);
     const noted = this.deps.store.note({
       id: input.id,
       revision: input.revision,
       text: summarizeNote(current, answers),
+      images,
       nowMs: this.deps.now(),
     });
     if (noted === null) {
@@ -442,7 +457,43 @@ export class TodoService {
         ? this.updatedMeanwhile(input.id)
         : this.notOpen(input.id);
     }
-    return this.deliver(noted, formatNoteMessage(noted, answers));
+    return this.deliver(noted, formatNoteMessage(noted, answers), images);
+  }
+
+  /**
+   * Send the thread a question the user has about a todo, usually quoting a
+   * part of it. The todo itself does not change; the agent's chat reply goes
+   * into its history. Nothing is recorded unless the message got out, so a
+   * failed send leaves the user's text in their box to try again.
+   */
+  async ask(input: { id: number; text: string }): Promise<Todo> {
+    const current = this.get(input.id);
+    const text = input.text.trim();
+    if (text === "") throw new TodoError("invalid", "Type a question to send.");
+    if (charLength(text) > MAX_ANSWER_TEXT) {
+      throw new TodoError(
+        "invalid",
+        `The question is ${charLength(text)} characters; the limit is ${MAX_ANSWER_TEXT}.`,
+      );
+    }
+    const sent = await this.deps.sendToThread(
+      current.threadId,
+      formatQuestionMessage(current, text),
+      [],
+    );
+    const asked = this.deps.store.ask({
+      id: input.id,
+      text,
+      messageSeq: sent.messageSeq,
+      nowMs: this.deps.now(),
+    });
+    if (asked === null) throw new TodoError("not_found", `Todo #${input.id} is gone.`);
+    this.deps.store.setReplyPending(
+      input.id,
+      sent.delivery === "sent" ? "armed" : "queued",
+    );
+    this.deps.changed();
+    return this.get(input.id);
   }
 
   /**
@@ -554,10 +605,15 @@ export class TodoService {
     return this.deliver(
       todo,
       note !== undefined
-        ? formatNoteMessageFromHistory(todo, note.text)
+        ? formatNoteMessageFromHistory(todo, note.text, note.images?.length ?? 0)
         : todo.status === "answered"
           ? formatAnswerMessage(todo)
           : formatDismissMessage(todo),
+      note !== undefined
+        ? (note.images ?? [])
+        : todo.status === "answered"
+          ? imagesOf(todo.answers ?? [])
+          : [],
     );
   }
 
@@ -625,6 +681,13 @@ export class TodoService {
         `${this.questionPrefix(todo, index)}The answer is ${charLength(text)} characters; the limit is ${MAX_ANSWER_TEXT}.`,
       );
     }
+    const images = given.images ?? [];
+    if (images.length > MAX_ANSWER_IMAGES) {
+      throw new TodoError(
+        "invalid",
+        `${this.questionPrefix(todo, index)}${images.length} images; the limit is ${MAX_ANSWER_IMAGES}.`,
+      );
+    }
     const { option } = given;
     if (option !== null && (option < 1 || option > question.options.length)) {
       throw new TodoError(
@@ -634,19 +697,24 @@ export class TodoService {
           : `Todo #${todo.id} has no option ${option}.`,
       );
     }
-    if (option === null && text === null) return null;
+    if (option === null && text === null && images.length === 0) return null;
     return {
       option,
       optionLabel:
         option === null ? null : (question.options[option - 1]?.label ?? null),
       text,
+      ...(images.length > 0 ? { images } : {}),
     };
   }
 
-  private async deliver(todo: Todo, message: string): Promise<Todo> {
+  private async deliver(
+    todo: Todo,
+    message: string,
+    images: readonly AttachedImage[] = [],
+  ): Promise<Todo> {
     let delivered: Todo;
     try {
-      const sent = await this.deps.sendToThread(todo.threadId, message);
+      const sent = await this.deps.sendToThread(todo.threadId, message, images);
       if (todo.status === "open" && sent.messageSeq !== null) {
         this.deps.store.setNoteMessage(todo.id, sent.messageSeq);
       }

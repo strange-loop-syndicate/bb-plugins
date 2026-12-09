@@ -6,6 +6,7 @@ import {
   isDeferred,
   replyMarker,
   singleLine,
+  type AttachedImage,
   type Todo,
   type TodoAnswer,
   type TodoQuestion,
@@ -13,6 +14,22 @@ import {
 
 function quote(text: string): string {
   return `"${text}"`;
+}
+
+/** Every image in a set of answers, in question order. */
+export function imagesOf(
+  answers: readonly (TodoAnswer | null | undefined)[],
+): AttachedImage[] {
+  return answers.flatMap((answer) => answer?.images ?? []);
+}
+
+function countImages(count: number): string {
+  return count === 1 ? "1 image" : `${count} images`;
+}
+
+/** `image 1` or `images 2-3`: where a question's images sit in the message. */
+function imageRange(first: number, count: number): string {
+  return count === 1 ? `image ${first}` : `images ${first}-${first + count - 1}`;
 }
 
 /** `#12 [decide · high] "Pick the queue backend" (rev 2)` */
@@ -46,6 +63,10 @@ function formatAnswer(answer: TodoAnswer, indent: string): string[] {
     lines.push(
       `${indent}${answer.option === null ? "Answer" : "Note"}: ${answer.text}`,
     );
+  }
+  const images = answer.images?.length ?? 0;
+  if (images > 0) {
+    lines.push(`${indent}Images: ${countImages(images)} sent with the answer`);
   }
   return lines;
 }
@@ -107,6 +128,10 @@ function summarizeAnswer(answer: TodoAnswer): string {
   const parts = [answer.optionLabel, answer.text].filter(
     (part): part is string => part !== null,
   );
+  // The history shows the images themselves; an answer of images alone
+  // still needs words in a list of several.
+  const images = answer.images?.length ?? 0;
+  if (parts.length === 0 && images > 0) return countImages(images);
   return parts.join(" — ");
 }
 
@@ -149,21 +174,29 @@ export function formatNoteMessage(
   const lines = [`[Todo #${todo.id} note] ${todo.type}: ${quote(todo.title)}`];
   const titled = asksInTitle(todo);
   const indent = titled ? "" : "  ";
+  const counter = { next: 1 };
   todo.questions.forEach((question, index) => {
     const answer = answers[index] ?? null;
     if (answer === null) return;
     if (!titled) lines.push(`Q${index + 1}. ${question.ask ?? todo.title}`);
-    lines.push(...formatChoice(question, answer, indent));
+    lines.push(...formatChoice(question, answer, indent, counter));
   });
   lines.push(NOTE_FOLLOW_UP, replyMarkerAsk(todo));
   return lines.join("\n");
 }
 
 /** The same message rebuilt from the history, to send a failed one again. */
-export function formatNoteMessageFromHistory(todo: Todo, text: string): string {
+export function formatNoteMessageFromHistory(
+  todo: Todo,
+  text: string,
+  imageCount = 0,
+): string {
   return [
     `[Todo #${todo.id} note] ${todo.type}: ${quote(todo.title)}`,
     text,
+    ...(imageCount > 0
+      ? [`The user attached ${countImages(imageCount)} to this message.`]
+      : []),
     NOTE_FOLLOW_UP,
     replyMarkerAsk(todo),
   ].join("\n");
@@ -173,6 +206,8 @@ function formatChoice(
   question: TodoQuestion,
   answer: TodoAnswer,
   indent: string,
+  /** The number the question's first image has among the message's images. */
+  counter: { next: number },
 ): string[] {
   const lines: string[] = [];
   if (answer.option !== null) {
@@ -192,6 +227,13 @@ function formatChoice(
       `${indent}${answer.option === null ? "Answer" : "Note"}: ${answer.text}`,
     );
   }
+  const images = answer.images?.length ?? 0;
+  if (images > 0) {
+    lines.push(
+      `${indent}Images: ${imageRange(counter.next, images)} attached to this message`,
+    );
+    counter.next += images;
+  }
   return lines;
 }
 
@@ -202,6 +244,7 @@ export function formatAnswerMessage(todo: Todo): string {
   ];
   const titled = asksInTitle(todo);
   const indent = titled ? "" : "  ";
+  const counter = { next: 1 };
   todo.questions.forEach((question, index) => {
     if (!titled) lines.push(`Q${index + 1}. ${question.ask ?? todo.title}`);
     const answer = todo.answers?.[index];
@@ -209,10 +252,36 @@ export function formatAnswerMessage(todo: Todo): string {
       lines.push(`${indent}No answer.`);
       return;
     }
-    lines.push(...formatChoice(question, answer, indent));
+    lines.push(...formatChoice(question, answer, indent, counter));
   });
   lines.push(replyMarkerAsk(todo));
   return lines.join("\n");
+}
+
+const CLOSED_AS: Record<Exclude<Todo["status"], "open">, string> = {
+  answered: "answered",
+  dismissed: "dismissed by the user",
+  withdrawn: "withdrawn",
+};
+
+/**
+ * The message a thread gets when the user asks about one of its todos,
+ * usually quoting a part of it. The todo itself does not change.
+ */
+export function formatQuestionMessage(todo: Todo, text: string): string {
+  const { status } = todo;
+  const open = status === "open";
+  return [
+    `[Todo #${todo.id} question] ${todo.type}: ${quote(todo.title)}`,
+    status === "open"
+      ? "The user asks about this todo, which is still open and waits for their answer:"
+      : `The user asks about this todo, which is ${CLOSED_AS[status]} and stays closed:`,
+    text,
+    open
+      ? "Answer in chat. If your answer changes what you ask, update the todo with user_todo_update."
+      : "Answer in chat. Reopen the todo only if you need the user again on it.",
+    replyMarkerAsk(todo),
+  ].join("\n");
 }
 
 /** The message a thread gets when the user dismisses one of its todos. */

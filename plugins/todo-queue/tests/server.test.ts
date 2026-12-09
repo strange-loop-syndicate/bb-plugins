@@ -32,7 +32,7 @@ const MARKER_ASK =
 interface SendCall {
   threadId: string;
   mode: string;
-  input: { type: string; text: string }[];
+  input: { type: string; text: string; path?: string; sourceProjectId?: string }[];
 }
 
 async function setup(
@@ -64,6 +64,10 @@ async function setup(
             input: args.input.map((part) => ({
               type: part.type,
               text: "text" in part ? part.text : "",
+              ...("path" in part ? { path: part.path } : {}),
+              ...("sourceProjectId" in part && part.sourceProjectId !== undefined
+                ? { sourceProjectId: part.sourceProjectId }
+                : {}),
             })),
           };
           sent.push(call);
@@ -496,6 +500,128 @@ describe("answering", () => {
         "Note: Not now",
       ].join("\n"),
     );
+  });
+});
+
+describe("pasted images", () => {
+  const shot = (n: number) => ({
+    path: `/uploads/proj_1/shot-${n}.png`,
+    name: `shot-${n}.png`,
+    mimeType: "image/png",
+    sourceProjectId: n === 1 ? "proj_1" : null,
+  });
+
+  it("sends a note's images with its text and keeps them in the history", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", decide);
+
+    const noted = await rpc<Todo>("note", {
+      id: 1,
+      revision: 1,
+      answers: [{ option: null, text: "This error again", images: [shot(1), shot(2)] }],
+    });
+
+    expect(noted.history.at(-1)).toMatchObject({
+      kind: "note",
+      text: "This error again",
+      images: [shot(1), shot(2)],
+    });
+    const input = sent[0]?.input ?? [];
+    expect(input.map((part) => part.type)).toEqual(["text", "localImage", "localImage"]);
+    expect(input[0]?.text).toContain(
+      "Answer: This error again\nImages: images 1-2 attached to this message",
+    );
+    // The project BB stored an upload under goes with it; none is left out.
+    expect(input[1]).toMatchObject({ path: shot(1).path, sourceProjectId: "proj_1" });
+    expect(input[2]).toEqual({ type: "localImage", text: "", path: shot(2).path });
+  });
+
+  it("takes images alone as an answer and numbers them by question", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", {
+      type: "ask",
+      title: "Settle the staging setup",
+      recommendation: "Use the defaults.",
+      questions: [
+        { ask: "Which region?", options: [{ label: "EU" }, { label: "US" }], recommended: 1 },
+        { ask: "What does the error look like?" },
+      ],
+    });
+
+    const answered = await rpc<Todo>("answer", {
+      id: 1,
+      revision: 1,
+      answers: [
+        { option: 1, text: null, images: [shot(1)] },
+        { option: null, text: null, images: [shot(2), shot(3)] },
+      ],
+    });
+
+    expect(answered.status).toBe("answered");
+    expect(answered.answers?.[1]).toEqual({
+      option: null,
+      optionLabel: null,
+      text: null,
+      images: [shot(2), shot(3)],
+    });
+    const text = sent[0]?.input[0]?.text ?? "";
+    expect(text).toContain("  Images: image 1 attached to this message");
+    expect(text).toContain("  Images: images 2-3 attached to this message");
+    expect(sent[0]?.input.filter((part) => part.type === "localImage")).toHaveLength(3);
+    // The agent reads it back from the list too.
+    expect((await tool("user_todo_list", { status: "all" })).text).toContain(
+      "Images: 2 images sent with the answer",
+    );
+  });
+
+  it("refuses more images than one answer can carry", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", decide);
+    await expect(
+      rpc("note", {
+        id: 1,
+        revision: 1,
+        answers: [{ option: null, text: null, images: [1, 2, 3, 4, 5, 6, 7].map(shot) }],
+      }),
+    ).rejects.toThrow();
+    expect(sent).toEqual([]);
+  });
+
+  it("sends the images again when a failed note is redelivered", async () => {
+    let failing = true;
+    const { tool, rpc, sent } = await setup({
+      send: async () => {
+        if (failing) throw new Error("thread is busy");
+        return { ok: true, delivery: "sent", messageSequence: 4 };
+      },
+    });
+    await tool("user_todo_add", decide);
+    await rpc("note", {
+      id: 1,
+      revision: 1,
+      answers: [{ option: null, text: null, images: [shot(1)] }],
+    });
+
+    failing = false;
+    await rpc("redeliver", { id: 1 });
+    expect(sent[1]?.input.map((part) => part.type)).toEqual(["text", "localImage"]);
+    expect(sent[1]?.input[0]?.text).toContain("The user attached 1 image to this message.");
+  });
+
+  it("keeps an answer's images in the history when the todo is reopened", async () => {
+    const { tool, rpc } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("answer", {
+      id: 1,
+      revision: 1,
+      answers: [{ option: 2, text: null, images: [shot(1)] }],
+    });
+    await tool("user_todo_reopen", { id: 1, note: "One more thing" });
+    const [todo] = await rpc<{ todos: Todo[] }>("list", { status: "all" }).then((r) => r.todos);
+    expect(todo?.history.find((entry) => entry.kind === "answer")).toMatchObject({
+      text: "BullMQ",
+      images: [shot(1)],
+    });
   });
 });
 
@@ -1839,5 +1965,113 @@ describe("screen and menu switches", () => {
     expect(harness.inspection.realtimeSignals.map((signal) => signal.channel)).toContain(
       "ui-prefs-changed",
     );
+  });
+});
+
+describe("questions about a todo", () => {
+  const idle = (threadId: string, lastAssistantText: string | null) => ({
+    thread: makeThreadResponse({ id: threadId }),
+    lastAssistantText,
+  });
+
+  it("sends the question with its quote and saves the reply to the todo", async () => {
+    const { tool, rpc, sent, harness, only } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Wiring it in."));
+
+    const asked = await rpc<Todo>("ask", {
+      id: 1,
+      text: "> Runs on the existing database\n\nWhich database exactly?",
+    });
+
+    expect(asked.status).toBe("answered");
+    expect(asked.history.at(-1)).toMatchObject({
+      by: "user",
+      kind: "note",
+      text: "> Runs on the existing database\n\nWhich database exactly?",
+      messageSeq: 1,
+    });
+    const message = sent[1]?.input[0]?.text ?? "";
+    expect(message).toMatch(/^\[Todo #1 question\] decide: /u);
+    expect(message).toContain("which is answered and stays closed");
+    expect(message).toContain("> Runs on the existing database\n\nWhich database exactly?");
+    expect(message).toContain('::todo-reply{id="1"}');
+
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", 'The main Postgres, db-1.\n\n::todo-reply{id="1"}'),
+    );
+    const todo = await only();
+    expect(todo.status).toBe("answered");
+    expect(todo.history.at(-1)).toMatchObject({
+      by: "agent",
+      kind: "reply",
+      text: "The main Postgres, db-1.",
+    });
+    // A finished todo has nothing to flag as new.
+    expect(todo.replyUnseen).toBe(false);
+  });
+
+  it("takes the next turn as the reply when the agent leaves out the marker", async () => {
+    const { tool, rpc, harness, only } = await setup();
+    await tool("user_todo_add", decide);
+    await tool("user_todo_close", { id: 1, reason: "Not needed" });
+
+    await rpc("ask", { id: 1, text: "Why was it not needed?" });
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", "The ops team picked one already."),
+    );
+
+    expect((await only()).history.at(-1)).toMatchObject({
+      kind: "reply",
+      text: "The ops team picked one already.",
+    });
+  });
+
+  it("asks about an open todo without changing it", async () => {
+    const { tool, rpc, sent, harness, only } = await setup();
+    await tool("user_todo_add", decide);
+
+    const asked = await rpc<Todo>("ask", { id: 1, text: "> Needs a Redis instance\n\nWhich one?" });
+    expect(asked).toMatchObject({ status: "open", revision: 1 });
+    const message = sent[0]?.input[0]?.text ?? "";
+    expect(message).toMatch(/^\[Todo #1 question\] decide: /u);
+    expect(message).toContain("still open and waits for their answer");
+
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: "thr_a" }),
+      lastAssistantText: 'The shared one, redis-2.\n\n::todo-reply{id="1"}',
+    });
+    const todo = await only();
+    expect(todo.history.at(-1)).toMatchObject({ kind: "reply", text: "The shared one, redis-2." });
+    // On an open todo the answer is flagged as new.
+    expect(todo.replyUnseen).toBe(true);
+    // The user can still answer the revision they saw.
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 2, text: null }] });
+  });
+
+  it("refuses an empty question and records nothing for a failed send", async () => {
+    let failing = false;
+    const { tool, rpc, only } = await setup({
+      send: async () => {
+        if (failing) throw new Error("thread is busy");
+        return { ok: true, delivery: "sent", messageSequence: 3 };
+      },
+    });
+    await tool("user_todo_add", decide);
+
+    await tool("user_todo_close", { id: 1, reason: "Done" });
+    await expect(rpc("ask", { id: 1, text: "   " })).rejects.toThrow("Type a question");
+
+    failing = true;
+    await expect(rpc("ask", { id: 1, text: "Still there?" })).rejects.toThrow(
+      "thread is busy",
+    );
+    // Nothing is recorded, and the outcome's own delivery is left alone.
+    const todo = await only();
+    expect(todo.history.filter((entry) => entry.by === "user")).toEqual([]);
+    expect(todo.delivery).toBeNull();
   });
 });

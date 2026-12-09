@@ -1,6 +1,6 @@
 ---
 name: todo-queue
-description: File, update, close and reopen todos for the user in BB's Todo Queue (user_todo_add, user_todo_update, user_todo_close, user_todo_reopen, user_todo_list, or the `bb todo` CLI). The queue is the only way to ask the user. Use when you need an answer, decision, review, approval or action from the user, when you have several related questions, when a pending ask changed, or when the user's answer arrives as a "[Todo #N answered]" or "[Todo #N note]" message.
+description: File, update, close and reopen todos for the user in BB's Todo Queue (user_todo_add, user_todo_update, user_todo_close, user_todo_reopen, user_todo_list, or the `bb todo` CLI). The queue is the only way to ask the user. Use when you need an answer, decision, review, approval or action from the user, when you have several related questions, when a pending ask changed, or when the user's answer arrives as a "[Todo #N answered]", "[Todo #N note]" or "[Todo #N question]" message.
 ---
 
 # Todo Queue
@@ -203,6 +203,16 @@ The todo stays open: the user wants to follow this in the todo. …
 - **Close it** with `user_todo_close` when nothing more is needed from them.
 - A note may hold a question back to you and no pick. Answer it by updating
   the todo.
+- A line starting with `> ` quotes the part of the todo the user is asking
+  about.
+
+### A question about a todo
+
+`[Todo #12 question]` is the user asking about one of your todos, usually
+quoting part of it in `> ` lines. Answer in chat and end with the reply
+marker. The todo does not change: on an open one, update it only if your
+answer changes what you ask; reopen a closed one only if you need the user
+again on it.
 
 ### What the todo remembers
 

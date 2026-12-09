@@ -46,6 +46,9 @@ interface Backend {
   todos: Todo[];
   answered: unknown[];
   noted: unknown[];
+  asked: { id: number; text: string }[];
+  /** Set to have sending a reply fail with this message. */
+  askError: string | null;
   deferred: { id: number; untilMs: number | null }[];
   listInputs: { threadId?: string; status: string }[];
   seen: number[][];
@@ -68,12 +71,15 @@ function renderWith(
     settings?: Record<string, string | boolean>;
     tabTarget?: { tabId: string; target: unknown };
     keymap?: Record<string, string>;
+    sdk?: object;
   } = {},
 ) {
   const backend: Backend = {
     todos,
     answered: [],
     noted: [],
+    asked: [],
+    askError: null,
     deferred: [],
     listInputs: [],
     seen: [],
@@ -97,6 +103,7 @@ function renderWith(
     ...(options.openTab === undefined
       ? {}
       : { experimental_panel: { openTab: options.openTab } }),
+    ...(options.sdk === undefined ? {} : { sdk: options.sdk as never }),
     rpc: {
       list: (input: { threadId?: string; status: string }) => {
         backend.listInputs.push(input);
@@ -117,6 +124,11 @@ function renderWith(
           );
         }
         return { ...makeTodo({ id: input.id }), status: "answered", delivery: "sent" };
+      },
+      ask: (input: { id: number; text: string }) => {
+        if (backend.askError !== null) throw new Error(backend.askError);
+        backend.asked.push(input);
+        return backend.todos.find((todo) => todo.id === input.id) ?? makeTodo();
       },
       note: (input: { id: number }) => {
         backend.noted.push(input);
@@ -1113,6 +1125,154 @@ describe("following up on a todo", () => {
 
     expect(card.textContent).toContain("Your note did not reach the thread: thread is busy");
     expect(within(card).getByRole("button", { name: "Send again" })).toBeTruthy();
+  });
+});
+
+describe("pasted images", () => {
+  /** BB's upload and read calls, as the browser sees them. */
+  function fakeAttachments(options: { failUpload?: boolean } = {}) {
+    const uploads: { projectId: string; filename: string; mimeType?: string }[] = [];
+    const reads: { projectId: string; path: string }[] = [];
+    const sdk = {
+      projects: {
+        attachments: {
+          upload: async (args: { projectId: string; filename: string; mimeType?: string }) => {
+            if (options.failUpload === true) throw new Error("disk full");
+            uploads.push({
+              projectId: args.projectId,
+              filename: args.filename,
+              mimeType: args.mimeType,
+            });
+            return {
+              type: "localImage",
+              path: `/att/${args.projectId}/${args.filename}`,
+              name: args.filename,
+              sizeBytes: 4,
+              mimeType: args.mimeType,
+              sourceProjectId: args.projectId,
+            };
+          },
+          read: async (args: { projectId: string; path: string }) => {
+            reads.push(args);
+            return { bytes: new Uint8Array([1, 2, 3, 4]), mimeType: "image/png", sizeBytes: 4 };
+          },
+        },
+      },
+    };
+    return { sdk, uploads, reads };
+  }
+
+  const png = (name = "image.png") => new File([new Uint8Array([1, 2, 3, 4])], name, { type: "image/png" });
+
+  function paste(field: HTMLElement, files: File[], text = "") {
+    fireEvent.paste(field, {
+      clipboardData: { files, getData: (kind: string) => (kind === "text/plain" ? text : "") },
+    });
+  }
+
+  it("uploads a pasted image into the thread's project and sends it with the note", async () => {
+    const { sdk, uploads } = fakeAttachments();
+    const { slot, backend } = renderWith(page as never, { subPath: "" }, [makeTodo()], { sdk });
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    const field = within(card).getByRole("textbox", { name: "Note" });
+    expect(field.getAttribute("rows")).toBe("4");
+
+    paste(field, [png()]);
+    const strip = await within(card).findByRole("list", { name: "Images" });
+    await waitFor(() => expect(within(strip).getAllByRole("listitem")).toHaveLength(1));
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]).toMatchObject({ projectId: "proj_1", mimeType: "image/png" });
+    // A screenshot named just "image.png" gets a name of its own.
+    expect(uploads[0]?.filename).toMatch(/^pasted-.+-1\.png$/u);
+
+    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
+    await waitFor(() => expect(backend.noted).toHaveLength(1));
+    expect(backend.noted[0]).toEqual({
+      id: 1,
+      revision: 1,
+      answers: [
+        {
+          option: null,
+          text: null,
+          images: [
+            {
+              path: `/att/proj_1/${uploads[0]?.filename}`,
+              name: uploads[0]?.filename,
+              mimeType: "image/png",
+              sourceProjectId: "proj_1",
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("pastes the text when the clipboard holds text and a picture of it", async () => {
+    const { sdk, uploads } = fakeAttachments();
+    const { slot } = renderWith(page as never, { subPath: "" }, [makeTodo()], { sdk });
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    paste(within(card).getByRole("textbox", { name: "Note" }), [png()], "A1\tB1");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(uploads).toEqual([]);
+    expect(within(card).queryByRole("list", { name: "Images" })).toBeNull();
+  });
+
+  it("takes an image out again before sending", async () => {
+    const { sdk } = fakeAttachments();
+    const { slot, backend } = renderWith(page as never, { subPath: "" }, [makeTodo()], { sdk });
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    const field = within(card).getByRole("textbox", { name: "Note" });
+    paste(field, [png("first.png"), png("second.png")]);
+    const strip = await within(card).findByRole("list", { name: "Images" });
+    await waitFor(() =>
+      expect(within(strip).getAllByRole("button", { name: /^Remove/u })).toHaveLength(2),
+    );
+    fireEvent.click(within(strip).getByRole("button", { name: "Remove first.png" }));
+    fireEvent.change(field, { target: { value: "Only the second" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
+    await waitFor(() => expect(backend.noted).toHaveLength(1));
+    const [sent] = (backend.noted[0] as { answers: { images?: { name: string }[] }[] }).answers;
+    expect(sent?.images?.map((image) => image.name)).toEqual(["second.png"]);
+  });
+
+  it("says when an image did not upload, and sends nothing for it", async () => {
+    const { sdk } = fakeAttachments({ failUpload: true });
+    const { slot } = renderWith(page as never, { subPath: "" }, [makeTodo()], { sdk });
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    paste(within(card).getByRole("textbox", { name: "Note" }), [png()]);
+    expect((await within(card).findByRole("status")).textContent).toBe(
+      "The image did not upload: disk full",
+    );
+    expect(within(card).getByRole("button", { name: "Send only" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
+  it("shows the images of a sent note in the history, read back from BB", async () => {
+    const { sdk, reads } = fakeAttachments();
+    const image = {
+      path: "/att/proj_1/shot.png",
+      name: "shot.png",
+      mimeType: "image/png",
+      sourceProjectId: "proj_1",
+    };
+    const { slot } = renderWith(
+      page as never,
+      { subPath: "" },
+      [makeTodo({ history: [historyEntry({ by: "user", kind: "note", text: "See this", images: [image] })] })],
+      { sdk },
+    );
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: /History/u }));
+    const strips = await within(card).findAllByRole("list", { name: "Images" });
+    expect(strips.length).toBeGreaterThan(0);
+    expect(within(strips[0] as HTMLElement).getByRole("button", { name: "Open shot.png" })).toBeTruthy();
+    await waitFor(() => expect(reads).toContainEqual({ projectId: "proj_1", path: image.path }));
   });
 });
 
@@ -2527,3 +2687,155 @@ describe("switches in the settings", () => {
   });
 });
 
+
+describe("replying to selected text", () => {
+  /** Select the whole of a text node's text, as a drag over it would. */
+  function select(element: HTMLElement, text: string) {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node !== null && !(node.textContent ?? "").includes(text)) node = walker.nextNode();
+    if (node === null) throw new Error(`no text node with "${text}"`);
+    const start = (node.textContent ?? "").indexOf(text);
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + text.length);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+  }
+
+  afterEach(() => document.getSelection()?.removeAllRanges());
+
+  it("sends a reply about text in the details straight to the thread", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ details: "The staging box runs Postgres 15." }),
+    ]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+    select(card, "runs Postgres 15");
+
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    const box = within(card).getByRole("dialog", { name: "Reply about todo 1" });
+    expect(box.textContent).toContain("runs Postgres 15");
+    const field = within(box).getByRole("textbox", { name: "Your reply" });
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    // The pill is gone while the box is open, and the note field is untouched.
+    expect(within(card).queryByRole("button", { name: "Reply to the selected text" })).toBeNull();
+    expect(within(card).queryByRole("textbox", { name: "Note" })).toBeNull();
+
+    const send = within(box).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: "Is 16 out yet?" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(backend.asked).toHaveLength(1));
+    expect(backend.asked[0]).toEqual({ id: 1, text: "> runs Postgres 15\n\nIs 16 out yet?" });
+    await waitFor(() => expect(within(card).queryByRole("dialog")).toBeNull());
+    expect(backend.noted).toEqual([]);
+  });
+
+  it("asks about a closed todo from its history", async () => {
+    const now = Date.now();
+    const closed = makeTodo({
+      status: "withdrawn",
+      closedAtMs: now - 60_000,
+      closeReason: "Checks are done",
+      history: [
+        historyEntry({
+          atMs: now - 5 * 60_000,
+          kind: "reply",
+          text: "Smoke test reply for todo #1",
+          revision: null,
+        }),
+      ],
+    });
+    const { slot, backend } = renderPage([closed]);
+    await slot.findByText("Nothing is waiting on you.");
+    fireEvent.click(
+      within(slot.getByRole("group", { name: "Status" })).getByRole("button", { name: "Done" }),
+    );
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "History (1)" }));
+    select(within(card).getByRole("list", { name: "History" }), "Smoke test reply");
+
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    const box = within(card).getByRole("dialog", { name: "Reply about todo 1" });
+    fireEvent.change(within(box).getByRole("textbox", { name: "Your reply" }), {
+      target: { value: "What did it check?" },
+    });
+    fireEvent.click(within(box).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.asked).toHaveLength(1));
+    expect(backend.asked[0]).toEqual({ id: 1, text: "> Smoke test reply\n\nWhat did it check?" });
+  });
+
+  it("closes an untouched box on Escape or Cancel and keeps it on a failed send", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ details: "The staging box runs Postgres 15." }),
+    ]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+
+    backend.askError = "thread is busy";
+    select(card, "box runs");
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    const words = within(card).getByRole("textbox", { name: "Your reply" });
+    fireEvent.change(words, { target: { value: "Still there?" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Send" }));
+    expect((await within(card).findByRole("alert")).textContent).toContain("thread is busy");
+    // What the user typed is still there to send again.
+    expect((words as HTMLTextAreaElement).value).toBe("Still there?");
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    backend.askError = null;
+
+    select(card, "Postgres");
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    fireEvent.keyDown(within(card).getByRole("textbox", { name: "Your reply" }), { key: "Escape" });
+    expect(within(card).queryByRole("dialog")).toBeNull();
+
+    select(card, "staging box");
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    expect(within(card).queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers nothing for a selection inside a text field", async () => {
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    const field = within(card).getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "typed words" } });
+    const selection = document.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(field);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(within(card).queryByRole("button", { name: "Reply to the selected text" })).toBeNull();
+  });
+
+  it("sets a quoted note off from the user's words in the history", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        history: [
+          historyEntry({
+            atMs: Date.now() - 60_000,
+            by: "user",
+            kind: "note",
+            text: "> Uses the shared Redis\n\nWhich one?",
+            revision: null,
+          }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "History (1)" }));
+    const history = within(card).getByRole("list", { name: "History" });
+    expect(history.querySelector("blockquote")?.textContent).toBe("Uses the shared Redis");
+    expect(history.textContent).toContain("Which one?");
+    expect(history.textContent).not.toContain("> Uses");
+  });
+});
