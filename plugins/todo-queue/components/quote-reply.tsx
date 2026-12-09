@@ -139,7 +139,6 @@ export function ReplyPill({
       type="button"
       data-no-quote
       aria-label="Reply to the selected text"
-      title="Ask the agent about this in the thread"
       style={{
         top: spot.top,
         left: clamp(spot.right - PILL_WIDTH / 2, EDGE, cardWidth - PILL_WIDTH - EDGE),
@@ -148,7 +147,9 @@ export function ReplyPill({
       // Keeps the selection, which a press would otherwise clear first.
       onMouseDown={(event) => event.preventDefault()}
       onClick={onOpen}
-      className="absolute z-20 flex h-7 cursor-pointer items-center justify-center gap-1 rounded-full border border-border bg-popover text-xs font-medium text-popover-foreground shadow-md hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      // The hover tint is see-through, so it goes over the solid background
+      // instead of replacing it.
+      className="absolute z-20 flex h-7 cursor-pointer items-center justify-center gap-1 rounded-full border border-border bg-popover text-xs font-medium text-popover-foreground shadow-md hover:[background-image:linear-gradient(var(--state-hover),var(--state-hover))] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
     >
       <Icon name="MessageSquare" className="size-3.5" aria-hidden />
       Reply
