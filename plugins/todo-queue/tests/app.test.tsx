@@ -68,6 +68,7 @@ function renderWith(
     settings?: Record<string, string | boolean>;
     tabTarget?: { tabId: string; target: unknown };
     keymap?: Record<string, string>;
+    sdk?: object;
   } = {},
 ) {
   const backend: Backend = {
@@ -97,6 +98,7 @@ function renderWith(
     ...(options.openTab === undefined
       ? {}
       : { experimental_panel: { openTab: options.openTab } }),
+    ...(options.sdk === undefined ? {} : { sdk: options.sdk as never }),
     rpc: {
       list: (input: { threadId?: string; status: string }) => {
         backend.listInputs.push(input);
@@ -1113,6 +1115,154 @@ describe("following up on a todo", () => {
 
     expect(card.textContent).toContain("Your note did not reach the thread: thread is busy");
     expect(within(card).getByRole("button", { name: "Send again" })).toBeTruthy();
+  });
+});
+
+describe("pasted images", () => {
+  /** BB's upload and read calls, as the browser sees them. */
+  function fakeAttachments(options: { failUpload?: boolean } = {}) {
+    const uploads: { projectId: string; filename: string; mimeType?: string }[] = [];
+    const reads: { projectId: string; path: string }[] = [];
+    const sdk = {
+      projects: {
+        attachments: {
+          upload: async (args: { projectId: string; filename: string; mimeType?: string }) => {
+            if (options.failUpload === true) throw new Error("disk full");
+            uploads.push({
+              projectId: args.projectId,
+              filename: args.filename,
+              mimeType: args.mimeType,
+            });
+            return {
+              type: "localImage",
+              path: `/att/${args.projectId}/${args.filename}`,
+              name: args.filename,
+              sizeBytes: 4,
+              mimeType: args.mimeType,
+              sourceProjectId: args.projectId,
+            };
+          },
+          read: async (args: { projectId: string; path: string }) => {
+            reads.push(args);
+            return { bytes: new Uint8Array([1, 2, 3, 4]), mimeType: "image/png", sizeBytes: 4 };
+          },
+        },
+      },
+    };
+    return { sdk, uploads, reads };
+  }
+
+  const png = (name = "image.png") => new File([new Uint8Array([1, 2, 3, 4])], name, { type: "image/png" });
+
+  function paste(field: HTMLElement, files: File[], text = "") {
+    fireEvent.paste(field, {
+      clipboardData: { files, getData: (kind: string) => (kind === "text/plain" ? text : "") },
+    });
+  }
+
+  it("uploads a pasted image into the thread's project and sends it with the note", async () => {
+    const { sdk, uploads } = fakeAttachments();
+    const { slot, backend } = renderWith(page as never, { subPath: "" }, [makeTodo()], { sdk });
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    const field = within(card).getByRole("textbox", { name: "Note" });
+    expect(field.getAttribute("rows")).toBe("4");
+
+    paste(field, [png()]);
+    const strip = await within(card).findByRole("list", { name: "Images" });
+    await waitFor(() => expect(within(strip).getAllByRole("listitem")).toHaveLength(1));
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]).toMatchObject({ projectId: "proj_1", mimeType: "image/png" });
+    // A screenshot named just "image.png" gets a name of its own.
+    expect(uploads[0]?.filename).toMatch(/^pasted-.+-1\.png$/u);
+
+    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
+    await waitFor(() => expect(backend.noted).toHaveLength(1));
+    expect(backend.noted[0]).toEqual({
+      id: 1,
+      revision: 1,
+      answers: [
+        {
+          option: null,
+          text: null,
+          images: [
+            {
+              path: `/att/proj_1/${uploads[0]?.filename}`,
+              name: uploads[0]?.filename,
+              mimeType: "image/png",
+              sourceProjectId: "proj_1",
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("pastes the text when the clipboard holds text and a picture of it", async () => {
+    const { sdk, uploads } = fakeAttachments();
+    const { slot } = renderWith(page as never, { subPath: "" }, [makeTodo()], { sdk });
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    paste(within(card).getByRole("textbox", { name: "Note" }), [png()], "A1\tB1");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(uploads).toEqual([]);
+    expect(within(card).queryByRole("list", { name: "Images" })).toBeNull();
+  });
+
+  it("takes an image out again before sending", async () => {
+    const { sdk } = fakeAttachments();
+    const { slot, backend } = renderWith(page as never, { subPath: "" }, [makeTodo()], { sdk });
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    const field = within(card).getByRole("textbox", { name: "Note" });
+    paste(field, [png("first.png"), png("second.png")]);
+    const strip = await within(card).findByRole("list", { name: "Images" });
+    await waitFor(() =>
+      expect(within(strip).getAllByRole("button", { name: /^Remove/u })).toHaveLength(2),
+    );
+    fireEvent.click(within(strip).getByRole("button", { name: "Remove first.png" }));
+    fireEvent.change(field, { target: { value: "Only the second" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
+    await waitFor(() => expect(backend.noted).toHaveLength(1));
+    const [sent] = (backend.noted[0] as { answers: { images?: { name: string }[] }[] }).answers;
+    expect(sent?.images?.map((image) => image.name)).toEqual(["second.png"]);
+  });
+
+  it("says when an image did not upload, and sends nothing for it", async () => {
+    const { sdk } = fakeAttachments({ failUpload: true });
+    const { slot } = renderWith(page as never, { subPath: "" }, [makeTodo()], { sdk });
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    paste(within(card).getByRole("textbox", { name: "Note" }), [png()]);
+    expect((await within(card).findByRole("status")).textContent).toBe(
+      "The image did not upload: disk full",
+    );
+    expect(within(card).getByRole("button", { name: "Send only" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
+  it("shows the images of a sent note in the history, read back from BB", async () => {
+    const { sdk, reads } = fakeAttachments();
+    const image = {
+      path: "/att/proj_1/shot.png",
+      name: "shot.png",
+      mimeType: "image/png",
+      sourceProjectId: "proj_1",
+    };
+    const { slot } = renderWith(
+      page as never,
+      { subPath: "" },
+      [makeTodo({ history: [historyEntry({ by: "user", kind: "note", text: "See this", images: [image] })] })],
+      { sdk },
+    );
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: /History/u }));
+    const strips = await within(card).findAllByRole("list", { name: "Images" });
+    expect(strips.length).toBeGreaterThan(0);
+    expect(within(strips[0] as HTMLElement).getByRole("button", { name: "Open shot.png" })).toBeTruthy();
+    await waitFor(() => expect(reads).toContainEqual({ projectId: "proj_1", path: image.path }));
   });
 });
 

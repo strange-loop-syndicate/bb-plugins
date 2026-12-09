@@ -246,12 +246,22 @@ export default async function plugin(bb: BbPluginApi) {
         return null;
       }
     },
-    async sendToThread(threadId, text) {
+    async sendToThread(threadId, text, images) {
       const { deliveryMode } = await settings.get();
       const result = await bb.sdk.threads.send({
         threadId,
         mode: oneOf(deliveryMode, DELIVERY_MODES, "auto"),
-        input: [{ type: "text", text, mentions: [] }],
+        input: [
+          { type: "text", text, mentions: [] },
+          // Pasted images go as BB's own composer sends its uploads.
+          ...images.map((image) => ({
+            type: "localImage" as const,
+            path: image.path,
+            ...(image.sourceProjectId === null
+              ? {}
+              : { sourceProjectId: image.sourceProjectId }),
+          })),
+        ],
       });
       return {
         delivery: result.delivery,

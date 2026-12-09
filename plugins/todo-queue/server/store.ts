@@ -5,6 +5,7 @@ import type Database from "better-sqlite3";
 import {
   MAX_HISTORY,
   lastUserNote,
+  type AttachedImage,
   type Delivery,
   type NormalizedTodo,
   type StatusScope,
@@ -201,6 +202,13 @@ const LIST_ORDER = `
   CASE WHEN status = 'open' THEN created_at_ms ELSE -COALESCE(closed_at_ms, updated_at_ms) END,
   id`;
 
+/** The images field of a history entry: left out when there are none. */
+function withImages(
+  images: readonly AttachedImage[] | undefined,
+): { images?: AttachedImage[] } {
+  return images === undefined || images.length === 0 ? {} : { images: [...images] };
+}
+
 function appendHistory(
   history: readonly TodoHistoryEntry[],
   entry: TodoHistoryEntry,
@@ -317,6 +325,8 @@ export class TodoStore {
     note: string;
     /** The answer the todo was closed with, as the history shows it. */
     earlierAnswer: string | null;
+    /** The images that answer carried. */
+    earlierImages?: readonly AttachedImage[];
     threadTitle: string | null;
     hostId: string | null;
     nowMs: number;
@@ -342,6 +352,7 @@ export class TodoStore {
           text: input.earlierAnswer,
           revision: null,
           messageSeq: null,
+          ...withImages(input.earlierImages),
         };
         history =
           after === -1
@@ -400,6 +411,7 @@ export class TodoStore {
     id: number;
     revision: number;
     text: string;
+    images?: readonly AttachedImage[];
     nowMs: number;
   }): Todo | null {
     const apply = this.db.transaction((): Todo | null => {
@@ -418,6 +430,7 @@ export class TodoStore {
         text: input.text,
         revision: null,
         messageSeq: null,
+        ...withImages(input.images),
       });
       this.db
         .prepare(

@@ -4,8 +4,10 @@ import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { todoRequestInput } from "../shared/request";
 import {
+  MAX_ANSWER_IMAGES,
   MAX_ANSWER_TEXT,
   MAX_QUESTIONS,
+  attachedImageSchema,
   STATUS_SCOPES,
   todoSchema,
 } from "../shared/model";
@@ -41,6 +43,10 @@ const answersInput = z
           .string()
           .max(MAX_ANSWER_TEXT * 4)
           .nullable(),
+        images: z
+          .array(attachedImageSchema.strict())
+          .max(MAX_ANSWER_IMAGES)
+          .optional(),
       })
       .strict(),
   )

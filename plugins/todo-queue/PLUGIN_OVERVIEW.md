@@ -21,8 +21,9 @@ click.
 
 The title is the ask. Under it sits the agent's recommendation in one sentence,
 up to three supporting points, and two to five options with the recommended one
-marked. Pick an option, add a note, or type your own answer. Optional details
-fold under the todo and render diagrams and UI cards the same way chat does.
+marked. Pick an option, add a note, or type your own answer. A note can carry
+pasted screenshots. Optional details fold under the todo and render diagrams
+and UI cards the same way chat does.
 
 A todo can hold up to four related questions on one topic. Each has its own
 options and recommended one, and you send all the answers together.

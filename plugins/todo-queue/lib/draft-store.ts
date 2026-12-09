@@ -3,6 +3,8 @@
 // page or the plugin reloads, or they look at another thread and come back.
 // None of that may cost them a half-written answer.
 
+import type { AttachedImage } from "../shared/model";
+
 /** One question's part of an unsent answer. */
 export interface StoredAnswer {
   /** The question's wording, to tell when an update replaced the question. */
@@ -10,6 +12,8 @@ export interface StoredAnswer {
   option: number | null;
   text: string;
   noteOpen: boolean;
+  /** Images already uploaded to BB; absent in answers kept before images. */
+  images?: AttachedImage[];
 }
 
 export interface StoredForm {
@@ -25,10 +29,23 @@ function prefixOf(pluginId: string): string {
   return `${pluginId}:draft:`;
 }
 
+function isStoredImage(value: unknown): value is AttachedImage {
+  if (typeof value !== "object" || value === null) return false;
+  const { path, name, mimeType, sourceProjectId } = value as Record<string, unknown>;
+  return (
+    typeof path === "string" &&
+    path !== "" &&
+    typeof name === "string" &&
+    (mimeType === null || typeof mimeType === "string") &&
+    (sourceProjectId === null || typeof sourceProjectId === "string")
+  );
+}
+
 function isStoredAnswer(value: unknown): value is StoredAnswer {
   if (typeof value !== "object" || value === null) return false;
-  const { ask, option, text, noteOpen } = value as Record<string, unknown>;
+  const { ask, option, text, noteOpen, images } = value as Record<string, unknown>;
   return (
+    (images === undefined || (Array.isArray(images) && images.every(isStoredImage))) &&
     (ask === null || typeof ask === "string") &&
     (option === null || (typeof option === "number" && Number.isInteger(option))) &&
     typeof text === "string" &&

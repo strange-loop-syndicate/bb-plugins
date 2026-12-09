@@ -32,7 +32,7 @@ const MARKER_ASK =
 interface SendCall {
   threadId: string;
   mode: string;
-  input: { type: string; text: string }[];
+  input: { type: string; text: string; path?: string; sourceProjectId?: string }[];
 }
 
 async function setup(
@@ -64,6 +64,10 @@ async function setup(
             input: args.input.map((part) => ({
               type: part.type,
               text: "text" in part ? part.text : "",
+              ...("path" in part ? { path: part.path } : {}),
+              ...("sourceProjectId" in part && part.sourceProjectId !== undefined
+                ? { sourceProjectId: part.sourceProjectId }
+                : {}),
             })),
           };
           sent.push(call);
@@ -496,6 +500,128 @@ describe("answering", () => {
         "Note: Not now",
       ].join("\n"),
     );
+  });
+});
+
+describe("pasted images", () => {
+  const shot = (n: number) => ({
+    path: `/uploads/proj_1/shot-${n}.png`,
+    name: `shot-${n}.png`,
+    mimeType: "image/png",
+    sourceProjectId: n === 1 ? "proj_1" : null,
+  });
+
+  it("sends a note's images with its text and keeps them in the history", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", decide);
+
+    const noted = await rpc<Todo>("note", {
+      id: 1,
+      revision: 1,
+      answers: [{ option: null, text: "This error again", images: [shot(1), shot(2)] }],
+    });
+
+    expect(noted.history.at(-1)).toMatchObject({
+      kind: "note",
+      text: "This error again",
+      images: [shot(1), shot(2)],
+    });
+    const input = sent[0]?.input ?? [];
+    expect(input.map((part) => part.type)).toEqual(["text", "localImage", "localImage"]);
+    expect(input[0]?.text).toContain(
+      "Answer: This error again\nImages: images 1-2 attached to this message",
+    );
+    // The project BB stored an upload under goes with it; none is left out.
+    expect(input[1]).toMatchObject({ path: shot(1).path, sourceProjectId: "proj_1" });
+    expect(input[2]).toEqual({ type: "localImage", text: "", path: shot(2).path });
+  });
+
+  it("takes images alone as an answer and numbers them by question", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", {
+      type: "ask",
+      title: "Settle the staging setup",
+      recommendation: "Use the defaults.",
+      questions: [
+        { ask: "Which region?", options: [{ label: "EU" }, { label: "US" }], recommended: 1 },
+        { ask: "What does the error look like?" },
+      ],
+    });
+
+    const answered = await rpc<Todo>("answer", {
+      id: 1,
+      revision: 1,
+      answers: [
+        { option: 1, text: null, images: [shot(1)] },
+        { option: null, text: null, images: [shot(2), shot(3)] },
+      ],
+    });
+
+    expect(answered.status).toBe("answered");
+    expect(answered.answers?.[1]).toEqual({
+      option: null,
+      optionLabel: null,
+      text: null,
+      images: [shot(2), shot(3)],
+    });
+    const text = sent[0]?.input[0]?.text ?? "";
+    expect(text).toContain("  Images: image 1 attached to this message");
+    expect(text).toContain("  Images: images 2-3 attached to this message");
+    expect(sent[0]?.input.filter((part) => part.type === "localImage")).toHaveLength(3);
+    // The agent reads it back from the list too.
+    expect((await tool("user_todo_list", { status: "all" })).text).toContain(
+      "Images: 2 images sent with the answer",
+    );
+  });
+
+  it("refuses more images than one answer can carry", async () => {
+    const { tool, rpc, sent } = await setup();
+    await tool("user_todo_add", decide);
+    await expect(
+      rpc("note", {
+        id: 1,
+        revision: 1,
+        answers: [{ option: null, text: null, images: [1, 2, 3, 4, 5, 6, 7].map(shot) }],
+      }),
+    ).rejects.toThrow();
+    expect(sent).toEqual([]);
+  });
+
+  it("sends the images again when a failed note is redelivered", async () => {
+    let failing = true;
+    const { tool, rpc, sent } = await setup({
+      send: async () => {
+        if (failing) throw new Error("thread is busy");
+        return { ok: true, delivery: "sent", messageSequence: 4 };
+      },
+    });
+    await tool("user_todo_add", decide);
+    await rpc("note", {
+      id: 1,
+      revision: 1,
+      answers: [{ option: null, text: null, images: [shot(1)] }],
+    });
+
+    failing = false;
+    await rpc("redeliver", { id: 1 });
+    expect(sent[1]?.input.map((part) => part.type)).toEqual(["text", "localImage"]);
+    expect(sent[1]?.input[0]?.text).toContain("The user attached 1 image to this message.");
+  });
+
+  it("keeps an answer's images in the history when the todo is reopened", async () => {
+    const { tool, rpc } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("answer", {
+      id: 1,
+      revision: 1,
+      answers: [{ option: 2, text: null, images: [shot(1)] }],
+    });
+    await tool("user_todo_reopen", { id: 1, note: "One more thing" });
+    const [todo] = await rpc<{ todos: Todo[] }>("list", { status: "all" }).then((r) => r.todos);
+    expect(todo?.history.find((entry) => entry.kind === "answer")).toMatchObject({
+      text: "BullMQ",
+      images: [shot(1)],
+    });
   });
 });
 
