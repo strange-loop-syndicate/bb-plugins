@@ -265,16 +265,21 @@ const CLOSED_AS: Record<Exclude<Todo["status"], "open">, string> = {
 };
 
 /**
- * The message a thread gets when the user asks about a todo that is already
- * closed, often quoting a part of it. The todo stays closed.
+ * The message a thread gets when the user asks about one of its todos,
+ * usually quoting a part of it. The todo itself does not change.
  */
 export function formatQuestionMessage(todo: Todo, text: string): string {
-  const closedAs = todo.status === "open" ? "open" : CLOSED_AS[todo.status];
+  const { status } = todo;
+  const open = status === "open";
   return [
     `[Todo #${todo.id} question] ${todo.type}: ${quote(todo.title)}`,
-    `The user asks about this todo, which is ${closedAs} and stays closed:`,
+    status === "open"
+      ? "The user asks about this todo, which is still open and waits for their answer:"
+      : `The user asks about this todo, which is ${CLOSED_AS[status]} and stays closed:`,
     text,
-    "Answer in chat. Reopen the todo only if you need the user again on it.",
+    open
+      ? "Answer in chat. If your answer changes what you ask, update the todo with user_todo_update."
+      : "Answer in chat. Reopen the todo only if you need the user again on it.",
     replyMarkerAsk(todo),
   ].join("\n");
 }

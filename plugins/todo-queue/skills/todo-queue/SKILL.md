@@ -206,11 +206,13 @@ The todo stays open: the user wants to follow this in the todo. …
 - A line starting with `> ` quotes the part of the todo the user is asking
   about.
 
-### A question about a closed todo
+### A question about a todo
 
-`[Todo #12 question]` is the user asking about a todo that is already closed,
-often quoting part of it. Answer in chat and end with the reply marker. The
-todo stays closed; reopen it only if you need the user again on it.
+`[Todo #12 question]` is the user asking about one of your todos, usually
+quoting part of it in `> ` lines. Answer in chat and end with the reply
+marker. The todo does not change: on an open one, update it only if your
+answer changes what you ask; reopen a closed one only if you need the user
+again on it.
 
 ### What the todo remembers
 

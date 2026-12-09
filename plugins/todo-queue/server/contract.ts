@@ -89,7 +89,7 @@ export const rpcContract = defineRpcContract({
       .strict(),
     output: todoSchema,
   },
-  /** Send the thread a question about a closed todo; the todo stays closed. */
+  /** Send the thread a question about a todo; the todo does not change. */
   ask: {
     input: z
       .object({ id: todoId, text: z.string().min(1).max(MAX_ANSWER_TEXT * 2) })

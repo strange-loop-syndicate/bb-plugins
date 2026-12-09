@@ -1968,7 +1968,7 @@ describe("screen and menu switches", () => {
   });
 });
 
-describe("questions about a closed todo", () => {
+describe("questions about a todo", () => {
   const idle = (threadId: string, lastAssistantText: string | null) => ({
     thread: makeThreadResponse({ id: threadId }),
     lastAssistantText,
@@ -2030,7 +2030,29 @@ describe("questions about a closed todo", () => {
     });
   });
 
-  it("refuses an open todo, an empty question and a failed send", async () => {
+  it("asks about an open todo without changing it", async () => {
+    const { tool, rpc, sent, harness, only } = await setup();
+    await tool("user_todo_add", decide);
+
+    const asked = await rpc<Todo>("ask", { id: 1, text: "> Needs a Redis instance\n\nWhich one?" });
+    expect(asked).toMatchObject({ status: "open", revision: 1 });
+    const message = sent[0]?.input[0]?.text ?? "";
+    expect(message).toMatch(/^\[Todo #1 question\] decide: /u);
+    expect(message).toContain("still open and waits for their answer");
+
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: "thr_a" }),
+      lastAssistantText: 'The shared one, redis-2.\n\n::todo-reply{id="1"}',
+    });
+    const todo = await only();
+    expect(todo.history.at(-1)).toMatchObject({ kind: "reply", text: "The shared one, redis-2." });
+    // On an open todo the answer is flagged as new.
+    expect(todo.replyUnseen).toBe(true);
+    // The user can still answer the revision they saw.
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 2, text: null }] });
+  });
+
+  it("refuses an empty question and records nothing for a failed send", async () => {
     let failing = false;
     const { tool, rpc, only } = await setup({
       send: async () => {
@@ -2040,9 +2062,6 @@ describe("questions about a closed todo", () => {
     });
     await tool("user_todo_add", decide);
 
-    await expect(rpc("ask", { id: 1, text: "Hm?" })).rejects.toThrow(
-      "send a note from its form instead",
-    );
     await tool("user_todo_close", { id: 1, reason: "Done" });
     await expect(rpc("ask", { id: 1, text: "   " })).rejects.toThrow("Type a question");
 

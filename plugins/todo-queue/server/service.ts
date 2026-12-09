@@ -461,19 +461,13 @@ export class TodoService {
   }
 
   /**
-   * Send the thread a question the user has about a closed todo, often
-   * quoting a part of it. The todo stays closed; the agent's chat reply goes
+   * Send the thread a question the user has about a todo, usually quoting a
+   * part of it. The todo itself does not change; the agent's chat reply goes
    * into its history. Nothing is recorded unless the message got out, so a
-   * failed send leaves the user's text in their field to try again.
+   * failed send leaves the user's text in their box to try again.
    */
   async ask(input: { id: number; text: string }): Promise<Todo> {
     const current = this.get(input.id);
-    if (current.status === "open") {
-      throw new TodoError(
-        "conflict",
-        `Todo #${input.id} is open: send a note from its form instead.`,
-      );
-    }
     const text = input.text.trim();
     if (text === "") throw new TodoError("invalid", "Type a question to send.");
     if (charLength(text) > MAX_ANSWER_TEXT) {

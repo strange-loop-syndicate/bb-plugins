@@ -47,6 +47,8 @@ interface Backend {
   answered: unknown[];
   noted: unknown[];
   asked: { id: number; text: string }[];
+  /** Set to have sending a reply fail with this message. */
+  askError: string | null;
   deferred: { id: number; untilMs: number | null }[];
   listInputs: { threadId?: string; status: string }[];
   seen: number[][];
@@ -77,6 +79,7 @@ function renderWith(
     answered: [],
     noted: [],
     asked: [],
+    askError: null,
     deferred: [],
     listInputs: [],
     seen: [],
@@ -123,6 +126,7 @@ function renderWith(
         return { ...makeTodo({ id: input.id }), status: "answered", delivery: "sent" };
       },
       ask: (input: { id: number; text: string }) => {
+        if (backend.askError !== null) throw new Error(backend.askError);
         backend.asked.push(input);
         return backend.todos.find((todo) => todo.id === input.id) ?? makeTodo();
       },
@@ -2705,7 +2709,7 @@ describe("replying to selected text", () => {
 
   afterEach(() => document.getSelection()?.removeAllRanges());
 
-  it("quotes text from the details into the note of an open todo", async () => {
+  it("sends a reply about text in the details straight to the thread", async () => {
     const { slot, backend } = renderPage([
       makeTodo({ details: "The staging box runs Postgres 15." }),
     ]);
@@ -2714,21 +2718,25 @@ describe("replying to selected text", () => {
     select(card, "runs Postgres 15");
 
     fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
-    const field = within(card).getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement;
-    expect(field.value).toBe("> runs Postgres 15\n\n");
+    const box = within(card).getByRole("dialog", { name: "Reply about todo 1" });
+    expect(box.textContent).toContain("runs Postgres 15");
+    const field = within(box).getByRole("textbox", { name: "Your reply" });
     await waitFor(() => expect(document.activeElement).toBe(field));
-    expect(field.selectionStart).toBe(field.value.length);
+    // The pill is gone while the box is open, and the note field is untouched.
     expect(within(card).queryByRole("button", { name: "Reply to the selected text" })).toBeNull();
+    expect(within(card).queryByRole("textbox", { name: "Note" })).toBeNull();
 
-    fireEvent.change(field, { target: { value: `${field.value}Is 16 out yet?` } });
-    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
-    await waitFor(() => expect(backend.noted).toHaveLength(1));
-    expect(backend.noted[0]).toMatchObject({
-      answers: [{ option: null, text: "> runs Postgres 15\n\nIs 16 out yet?" }],
-    });
+    const send = within(box).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: "Is 16 out yet?" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(backend.asked).toHaveLength(1));
+    expect(backend.asked[0]).toEqual({ id: 1, text: "> runs Postgres 15\n\nIs 16 out yet?" });
+    await waitFor(() => expect(within(card).queryByRole("dialog")).toBeNull());
+    expect(backend.noted).toEqual([]);
   });
 
-  it("asks about a closed todo from its history, and the todo stays closed", async () => {
+  it("asks about a closed todo from its history", async () => {
     const now = Date.now();
     const closed = makeTodo({
       status: "withdrawn",
@@ -2750,26 +2758,46 @@ describe("replying to selected text", () => {
     );
     const card = await slot.findByRole("article");
     fireEvent.click(within(card).getByRole("button", { name: "History (1)" }));
-    const history = within(card).getByRole("list", { name: "History" });
-    select(history, "Smoke test reply");
+    select(within(card).getByRole("list", { name: "History" }), "Smoke test reply");
 
     fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
-    const field = within(card).getByRole("textbox", {
-      name: "Question about todo 1",
-    }) as HTMLTextAreaElement;
-    expect(field.value).toBe("> Smoke test reply\n\n");
-    await waitFor(() => expect(document.activeElement).toBe(field));
-
-    fireEvent.change(field, { target: { value: `${field.value}What did it check?` } });
-    fireEvent.click(within(card).getByRole("button", { name: "Send to thread" }));
-    await waitFor(() => expect(backend.asked).toHaveLength(1));
-    expect(backend.asked[0]).toEqual({
-      id: 1,
-      text: "> Smoke test reply\n\nWhat did it check?",
+    const box = within(card).getByRole("dialog", { name: "Reply about todo 1" });
+    fireEvent.change(within(box).getByRole("textbox", { name: "Your reply" }), {
+      target: { value: "What did it check?" },
     });
-    await waitFor(() =>
-      expect(within(card).queryByRole("textbox", { name: "Question about todo 1" })).toBeNull(),
-    );
+    fireEvent.click(within(box).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.asked).toHaveLength(1));
+    expect(backend.asked[0]).toEqual({ id: 1, text: "> Smoke test reply\n\nWhat did it check?" });
+  });
+
+  it("closes an untouched box on Escape or Cancel and keeps it on a failed send", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ details: "The staging box runs Postgres 15." }),
+    ]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+
+    backend.askError = "thread is busy";
+    select(card, "box runs");
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    const words = within(card).getByRole("textbox", { name: "Your reply" });
+    fireEvent.change(words, { target: { value: "Still there?" } });
+    fireEvent.click(within(card).getByRole("button", { name: "Send" }));
+    expect((await within(card).findByRole("alert")).textContent).toContain("thread is busy");
+    // What the user typed is still there to send again.
+    expect((words as HTMLTextAreaElement).value).toBe("Still there?");
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    backend.askError = null;
+
+    select(card, "Postgres");
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    fireEvent.keyDown(within(card).getByRole("textbox", { name: "Your reply" }), { key: "Escape" });
+    expect(within(card).queryByRole("dialog")).toBeNull();
+
+    select(card, "staging box");
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Cancel" }));
+    expect(within(card).queryByRole("dialog")).toBeNull();
   });
 
   it("offers nothing for a selection inside a text field", async () => {

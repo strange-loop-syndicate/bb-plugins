@@ -32,7 +32,7 @@ Both screenshots show made-up projects and todos.
 
 - **Pick an option**, add a note, or type a free-text answer. The note field grows as you type.
 - **Paste or drop an image** into a note, or use **Attach image** (up to 6 per question, 10 MB each). It uploads to the thread's project at once, the way BB's message box does, and goes to the thread with the message. Images alone are a valid answer. When the clipboard holds text too (a spreadsheet copy), the text is pasted instead.
-- **Reply to selected text:** select text anywhere on a todo, its details or history included, and press **Reply**. The text goes into a note as a `> ` quote, ready for your question. On a closed todo a small box opens instead; the question goes to the thread and the todo stays closed. The agent's reply lands in the todo's history either way.
+- **Reply to selected text:** select text anywhere on a todo, its details or history included, and press **Reply** under it. A small box opens, like a comment in chat: type your question and press Enter or **Send**. It goes straight to the thread with the text quoted, on an open or a closed todo, and the todo does not change. The agent's reply lands in the todo's history.
 - **Several questions:** answer each one, then send them together.
 - **Send and dismiss** sends your answer to the thread and closes the todo.
 - **Send only** sends what you picked or typed and keeps the todo open. The agent acts on it and updates the same todo, and you get a push notification when it does.
@@ -176,7 +176,7 @@ A thread changes only its own todos. The bundled `todo-queue` skill explains how
 - **Answer message:** `[Todo #12 answered] decide: "<title>"`, then `Choice: option 2, "<label>"` and an optional `Note:`. A free-text answer arrives as `Answer:`. With several questions, each `Q1. <question>` line is followed by its own indented answer. The last line asks for the reply marker.
 - **All or nothing:** the user answers every question of a todo in one go.
 - **Note message:** `[Todo #12 note]`, with the same `Choice:` and `Note:` lines for what the user filled in, and a line saying the todo stays open. The agent reports the outcome with `user_todo_update`.
-- **Question message:** `[Todo #12 question]`, sent when the user asks about a closed todo. It says the todo stays closed and asks for a chat answer with the reply marker. The todo does not change; the question and the reply go into its history.
+- **Question message:** `[Todo #12 question]`, sent when the user replies to text selected on a todo. The quote comes as `> ` lines, then the question. It says whether the todo is open or stays closed, and asks for a chat answer with the reply marker. The todo does not change; the question and the reply go into its history.
 - **Images:** pasted images follow the message's text as image parts. Each answer that has some says where they sit: `Images: images 1-2 attached to this message`.
 - **Agent's chat reply:** the agent ends its chat reply to an answer or a note with the line `::todo-reply{id="12"}`, or `::todo-reply{id="12,14"}` for several. The chat shows it as a link to the todo. The older form `[Reply to todo #12]` still counts, as plain text. That reply is saved to the history of the todos it names, without the line (first 3,000 characters; code blocks and lines that only drive a chat widget are left out). The answer and note messages ask for the line, so sessions that started before the plugin's instructions said so use it too.
 - **A reply without the line** goes to the todo whose answer or note that turn carried. A message queued behind a running turn counts from the moment it is dispatched, and arms only its own todo.
@@ -207,6 +207,7 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `shared/ui-settings.ts`, `hooks/use-ui-prefs.ts`, `components/switch-settings.tsx` | The switches for screens and menus: their sections on the settings page, their storage on the server, and how the app reads them |
 | `components/todo-request-card.tsx` | The note card behind Create a todo |
 | `components/image-strip.tsx` | Thumbnails of pasted images, opened full size |
+| `components/quote-reply.tsx` | The Reply pill and box for text selected on a todo |
 | `tests/` | Model, server, queue, reference and UI tests |
 | `docs/screenshots/` | The example screenshots above |
 
