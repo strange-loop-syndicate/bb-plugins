@@ -22,8 +22,8 @@ click.
 The title is the ask. Under it sits the agent's recommendation in one sentence,
 up to three supporting points, and two to five options with the recommended one
 marked. Pick an option, add a note, or type your own answer. A note can carry
-pasted screenshots. Optional details fold under the todo and render diagrams
-and UI cards the same way chat does.
+screenshots. Select any text in a todo to reply to it. Details fold under the
+todo and render diagrams and UI cards as chat does.
 
 A todo can hold up to four related questions on one topic. Each has its own
 options and recommended one, and you send all the answers together.
@@ -35,7 +35,7 @@ on. If the thread cannot be reached, the answer is kept to send again.
 
 **Send and dismiss** closes the todo. **Send only** sends your note and keeps
 the todo open: the agent acts on it and updates the same todo, and you get a
-push notification when it does. The todo's history reads like the chat:
+push. The todo's history reads like the chat:
 the agent's updates, what you sent, and what the agent answered, with their
 formatting. The newest message also shows under the title, with **More** to
 read a long one in place.

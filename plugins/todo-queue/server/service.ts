@@ -30,6 +30,7 @@ import {
   formatNoteMessage,
   formatNoteMessageFromHistory,
   formatProblems,
+  formatQuestionMessage,
   formatTodoLine,
   imagesOf,
   summarizeNote,
@@ -457,6 +458,48 @@ export class TodoService {
         : this.notOpen(input.id);
     }
     return this.deliver(noted, formatNoteMessage(noted, answers), images);
+  }
+
+  /**
+   * Send the thread a question the user has about a closed todo, often
+   * quoting a part of it. The todo stays closed; the agent's chat reply goes
+   * into its history. Nothing is recorded unless the message got out, so a
+   * failed send leaves the user's text in their field to try again.
+   */
+  async ask(input: { id: number; text: string }): Promise<Todo> {
+    const current = this.get(input.id);
+    if (current.status === "open") {
+      throw new TodoError(
+        "conflict",
+        `Todo #${input.id} is open: send a note from its form instead.`,
+      );
+    }
+    const text = input.text.trim();
+    if (text === "") throw new TodoError("invalid", "Type a question to send.");
+    if (charLength(text) > MAX_ANSWER_TEXT) {
+      throw new TodoError(
+        "invalid",
+        `The question is ${charLength(text)} characters; the limit is ${MAX_ANSWER_TEXT}.`,
+      );
+    }
+    const sent = await this.deps.sendToThread(
+      current.threadId,
+      formatQuestionMessage(current, text),
+      [],
+    );
+    const asked = this.deps.store.ask({
+      id: input.id,
+      text,
+      messageSeq: sent.messageSeq,
+      nowMs: this.deps.now(),
+    });
+    if (asked === null) throw new TodoError("not_found", `Todo #${input.id} is gone.`);
+    this.deps.store.setReplyPending(
+      input.id,
+      sent.delivery === "sent" ? "armed" : "queued",
+    );
+    this.deps.changed();
+    return this.get(input.id);
   }
 
   /**

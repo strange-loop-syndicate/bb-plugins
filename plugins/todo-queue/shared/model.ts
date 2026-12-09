@@ -828,11 +828,11 @@ export function stripReplyMarkers(text: string): string {
     .trim();
 }
 
-const DELIVERED_TAG = /^\[Todo #(\d+) (?:answered|note)\]/u;
+const DELIVERED_TAG = /^\[Todo #(\d+) (?:answered|note|question)\]/u;
 
 /**
  * The todo a message from this plugin to a thread is about, when the message
- * is one the agent is expected to reply to: an answer or a note.
+ * is one the agent is expected to reply to: an answer, a note or a question.
  */
 export function deliveredTodoId(message: string): number | null {
   const digits = DELIVERED_TAG.exec(message.trimStart())?.[1];

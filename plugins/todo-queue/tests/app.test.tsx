@@ -46,6 +46,7 @@ interface Backend {
   todos: Todo[];
   answered: unknown[];
   noted: unknown[];
+  asked: { id: number; text: string }[];
   deferred: { id: number; untilMs: number | null }[];
   listInputs: { threadId?: string; status: string }[];
   seen: number[][];
@@ -75,6 +76,7 @@ function renderWith(
     todos,
     answered: [],
     noted: [],
+    asked: [],
     deferred: [],
     listInputs: [],
     seen: [],
@@ -119,6 +121,10 @@ function renderWith(
           );
         }
         return { ...makeTodo({ id: input.id }), status: "answered", delivery: "sent" };
+      },
+      ask: (input: { id: number; text: string }) => {
+        backend.asked.push(input);
+        return backend.todos.find((todo) => todo.id === input.id) ?? makeTodo();
       },
       note: (input: { id: number }) => {
         backend.noted.push(input);
@@ -2677,3 +2683,131 @@ describe("switches in the settings", () => {
   });
 });
 
+
+describe("replying to selected text", () => {
+  /** Select the whole of a text node's text, as a drag over it would. */
+  function select(element: HTMLElement, text: string) {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node !== null && !(node.textContent ?? "").includes(text)) node = walker.nextNode();
+    if (node === null) throw new Error(`no text node with "${text}"`);
+    const start = (node.textContent ?? "").indexOf(text);
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + text.length);
+    const selection = document.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+  }
+
+  afterEach(() => document.getSelection()?.removeAllRanges());
+
+  it("quotes text from the details into the note of an open todo", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ details: "The staging box runs Postgres 15." }),
+    ]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+    select(card, "runs Postgres 15");
+
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    const field = within(card).getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement;
+    expect(field.value).toBe("> runs Postgres 15\n\n");
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(field.selectionStart).toBe(field.value.length);
+    expect(within(card).queryByRole("button", { name: "Reply to the selected text" })).toBeNull();
+
+    fireEvent.change(field, { target: { value: `${field.value}Is 16 out yet?` } });
+    fireEvent.click(within(card).getByRole("button", { name: "Send only" }));
+    await waitFor(() => expect(backend.noted).toHaveLength(1));
+    expect(backend.noted[0]).toMatchObject({
+      answers: [{ option: null, text: "> runs Postgres 15\n\nIs 16 out yet?" }],
+    });
+  });
+
+  it("asks about a closed todo from its history, and the todo stays closed", async () => {
+    const now = Date.now();
+    const closed = makeTodo({
+      status: "withdrawn",
+      closedAtMs: now - 60_000,
+      closeReason: "Checks are done",
+      history: [
+        historyEntry({
+          atMs: now - 5 * 60_000,
+          kind: "reply",
+          text: "Smoke test reply for todo #1",
+          revision: null,
+        }),
+      ],
+    });
+    const { slot, backend } = renderPage([closed]);
+    await slot.findByText("Nothing is waiting on you.");
+    fireEvent.click(
+      within(slot.getByRole("group", { name: "Status" })).getByRole("button", { name: "Done" }),
+    );
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "History (1)" }));
+    const history = within(card).getByRole("list", { name: "History" });
+    select(history, "Smoke test reply");
+
+    fireEvent.click(await within(card).findByRole("button", { name: "Reply to the selected text" }));
+    const field = within(card).getByRole("textbox", {
+      name: "Question about todo 1",
+    }) as HTMLTextAreaElement;
+    expect(field.value).toBe("> Smoke test reply\n\n");
+    await waitFor(() => expect(document.activeElement).toBe(field));
+
+    fireEvent.change(field, { target: { value: `${field.value}What did it check?` } });
+    fireEvent.click(within(card).getByRole("button", { name: "Send to thread" }));
+    await waitFor(() => expect(backend.asked).toHaveLength(1));
+    expect(backend.asked[0]).toEqual({
+      id: 1,
+      text: "> Smoke test reply\n\nWhat did it check?",
+    });
+    await waitFor(() =>
+      expect(within(card).queryByRole("textbox", { name: "Question about todo 1" })).toBeNull(),
+    );
+  });
+
+  it("offers nothing for a selection inside a text field", async () => {
+    const { slot } = renderPage([makeTodo()]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Add note" }));
+    const field = within(card).getByRole("textbox", { name: "Note" }) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "typed words" } });
+    const selection = document.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(field);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(within(card).queryByRole("button", { name: "Reply to the selected text" })).toBeNull();
+  });
+
+  it("sets a quoted note off from the user's words in the history", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        history: [
+          historyEntry({
+            atMs: Date.now() - 60_000,
+            by: "user",
+            kind: "note",
+            text: "> Uses the shared Redis\n\nWhich one?",
+            revision: null,
+          }),
+        ],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "History (1)" }));
+    const history = within(card).getByRole("list", { name: "History" });
+    expect(history.querySelector("blockquote")?.textContent).toBe("Uses the shared Redis");
+    expect(history.textContent).toContain("Which one?");
+    expect(history.textContent).not.toContain("> Uses");
+  });
+});

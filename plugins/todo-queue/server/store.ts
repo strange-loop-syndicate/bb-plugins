@@ -445,6 +445,35 @@ export class TodoStore {
     return apply();
   }
 
+  /**
+   * Record a question the user sent about a todo, whatever its status. The
+   * todo itself does not change. Null when it is gone.
+   */
+  ask(input: {
+    id: number;
+    text: string;
+    messageSeq: number | null;
+    nowMs: number;
+  }): Todo | null {
+    const apply = this.db.transaction((): Todo | null => {
+      const current = this.get(input.id);
+      if (current === null) return null;
+      const history = appendHistory(current.history, {
+        atMs: input.nowMs,
+        by: "user",
+        kind: "note",
+        text: input.text,
+        revision: null,
+        messageSeq: input.messageSeq,
+      });
+      this.db
+        .prepare("UPDATE todos SET history = ?, updated_at_ms = ? WHERE id = ?")
+        .run(JSON.stringify(history), input.nowMs, input.id);
+      return this.require(input.id);
+    });
+    return apply();
+  }
+
   /** Point the user's latest note at the thread message that carried it. */
   setNoteMessage(id: number, messageSeq: number): void {
     const current = this.get(id);

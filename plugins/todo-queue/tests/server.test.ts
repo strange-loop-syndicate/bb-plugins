@@ -1967,3 +1967,92 @@ describe("screen and menu switches", () => {
     );
   });
 });
+
+describe("questions about a closed todo", () => {
+  const idle = (threadId: string, lastAssistantText: string | null) => ({
+    thread: makeThreadResponse({ id: threadId }),
+    lastAssistantText,
+  });
+
+  it("sends the question with its quote and saves the reply to the todo", async () => {
+    const { tool, rpc, sent, harness, only } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Wiring it in."));
+
+    const asked = await rpc<Todo>("ask", {
+      id: 1,
+      text: "> Runs on the existing database\n\nWhich database exactly?",
+    });
+
+    expect(asked.status).toBe("answered");
+    expect(asked.history.at(-1)).toMatchObject({
+      by: "user",
+      kind: "note",
+      text: "> Runs on the existing database\n\nWhich database exactly?",
+      messageSeq: 1,
+    });
+    const message = sent[1]?.input[0]?.text ?? "";
+    expect(message).toMatch(/^\[Todo #1 question\] decide: /u);
+    expect(message).toContain("which is answered and stays closed");
+    expect(message).toContain("> Runs on the existing database\n\nWhich database exactly?");
+    expect(message).toContain('::todo-reply{id="1"}');
+
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", 'The main Postgres, db-1.\n\n::todo-reply{id="1"}'),
+    );
+    const todo = await only();
+    expect(todo.status).toBe("answered");
+    expect(todo.history.at(-1)).toMatchObject({
+      by: "agent",
+      kind: "reply",
+      text: "The main Postgres, db-1.",
+    });
+    // A finished todo has nothing to flag as new.
+    expect(todo.replyUnseen).toBe(false);
+  });
+
+  it("takes the next turn as the reply when the agent leaves out the marker", async () => {
+    const { tool, rpc, harness, only } = await setup();
+    await tool("user_todo_add", decide);
+    await tool("user_todo_close", { id: 1, reason: "Not needed" });
+
+    await rpc("ask", { id: 1, text: "Why was it not needed?" });
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", "The ops team picked one already."),
+    );
+
+    expect((await only()).history.at(-1)).toMatchObject({
+      kind: "reply",
+      text: "The ops team picked one already.",
+    });
+  });
+
+  it("refuses an open todo, an empty question and a failed send", async () => {
+    let failing = false;
+    const { tool, rpc, only } = await setup({
+      send: async () => {
+        if (failing) throw new Error("thread is busy");
+        return { ok: true, delivery: "sent", messageSequence: 3 };
+      },
+    });
+    await tool("user_todo_add", decide);
+
+    await expect(rpc("ask", { id: 1, text: "Hm?" })).rejects.toThrow(
+      "send a note from its form instead",
+    );
+    await tool("user_todo_close", { id: 1, reason: "Done" });
+    await expect(rpc("ask", { id: 1, text: "   " })).rejects.toThrow("Type a question");
+
+    failing = true;
+    await expect(rpc("ask", { id: 1, text: "Still there?" })).rejects.toThrow(
+      "thread is busy",
+    );
+    // Nothing is recorded, and the outcome's own delivery is left alone.
+    const todo = await only();
+    expect(todo.history.filter((entry) => entry.by === "user")).toEqual([]);
+    expect(todo.delivery).toBeNull();
+  });
+});

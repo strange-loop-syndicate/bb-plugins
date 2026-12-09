@@ -258,6 +258,27 @@ export function formatAnswerMessage(todo: Todo): string {
   return lines.join("\n");
 }
 
+const CLOSED_AS: Record<Exclude<Todo["status"], "open">, string> = {
+  answered: "answered",
+  dismissed: "dismissed by the user",
+  withdrawn: "withdrawn",
+};
+
+/**
+ * The message a thread gets when the user asks about a todo that is already
+ * closed, often quoting a part of it. The todo stays closed.
+ */
+export function formatQuestionMessage(todo: Todo, text: string): string {
+  const closedAs = todo.status === "open" ? "open" : CLOSED_AS[todo.status];
+  return [
+    `[Todo #${todo.id} question] ${todo.type}: ${quote(todo.title)}`,
+    `The user asks about this todo, which is ${closedAs} and stays closed:`,
+    text,
+    "Answer in chat. Reopen the todo only if you need the user again on it.",
+    replyMarkerAsk(todo),
+  ].join("\n");
+}
+
 /** The message a thread gets when the user dismisses one of its todos. */
 export function formatDismissMessage(todo: Todo): string {
   const lines = [

@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { experimental_usePluginId, useSdk } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
@@ -72,6 +73,8 @@ export interface TodoCardActions {
   defer(todo: Todo, untilMs: number | null): Promise<void>;
   dismiss(todo: Todo, note: string | null): Promise<void>;
   redeliver(todo: Todo): Promise<void>;
+  /** Send the thread a question about a closed todo; it stays closed. */
+  ask(todo: Todo, text: string): Promise<void>;
   /** Open the todo's thread, at one of its messages when given. */
   openThread(todo: Todo, messageSeq?: number): void;
 }
@@ -344,6 +347,104 @@ function Disclosure({
   );
 }
 
+// A quote longer than this is cut, so the user's own words still fit.
+const MAX_QUOTE_CHARS = 1500;
+
+/** Selected text as a Markdown quote, one "> " per line. */
+export function quoteText(selected: string): string {
+  const clean = selected
+    .replace(/\r\n?/gu, "\n")
+    .replace(/[ \t\u00a0]+\n/gu, "\n")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trim();
+  const cut =
+    clean.length > MAX_QUOTE_CHARS ? `${clean.slice(0, MAX_QUOTE_CHARS).trimEnd()}…` : clean;
+  return cut
+    .split("\n")
+    .map((line) => (line === "" ? ">" : `> ${line}`))
+    .join("\n");
+}
+
+/** What is typed so far with a quote added after it, ready for the reply. */
+function withQuote(text: string, quote: string): string {
+  const before = text.trimEnd();
+  return `${before === "" ? "" : `${before}\n\n`}${quote}\n\n`.slice(0, MAX_ANSWER_TEXT);
+}
+
+/** Selected text on a card, and where to put the button that quotes it. */
+interface QuoteSpot {
+  text: string;
+  top: number;
+  left: number;
+}
+
+const QUOTE_BUTTON_WIDTH = 88;
+
+/**
+ * Text the user selects on the card, outside its fields. The spot outlives a
+ * selection that just went away by a moment, so a tap on the button that
+ * clears the selection on a touch screen still reaches it.
+ */
+function useQuotableSelection(
+  container: RefObject<HTMLElement | null>,
+  enabled: boolean,
+): [QuoteSpot | null, () => void] {
+  const [spot, setSpot] = useState<QuoteSpot | null>(null);
+  useEffect(() => {
+    if (!enabled) {
+      setSpot(null);
+      return;
+    }
+    let timer: number | undefined;
+    const clearSoon = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setSpot(null), 250);
+    };
+    const read = () => {
+      const node = container.current;
+      const selection = document.getSelection();
+      if (node === null || selection === null || selection.isCollapsed || selection.rangeCount === 0) {
+        clearSoon();
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      const quotable = (point: Node) => {
+        const element = point instanceof Element ? point : point.parentElement;
+        return (
+          node.contains(point) &&
+          element !== null &&
+          element.closest("textarea, input, [data-no-quote]") === null
+        );
+      };
+      const text = selection.toString().trim();
+      if (!quotable(range.startContainer) || !quotable(range.endContainer) || text === "") {
+        clearSoon();
+        return;
+      }
+      window.clearTimeout(timer);
+      const box = node.getBoundingClientRect();
+      // Under the selection's last line, where the pointer let go.
+      const lines =
+        typeof range.getClientRects === "function" ? Array.from(range.getClientRects()) : [];
+      const last = lines.filter((line) => line.width > 0).at(-1);
+      setSpot({
+        text,
+        top: (last?.bottom ?? box.top) - box.top + 4,
+        left: Math.max(
+          0,
+          Math.min((last?.left ?? box.left) - box.left, box.width - QUOTE_BUTTON_WIDTH),
+        ),
+      });
+    };
+    document.addEventListener("selectionchange", read);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", read);
+    };
+  }, [container, enabled]);
+  return [spot, () => setSpot(null)];
+}
+
 const TEXTAREA_CLASS =
   "block w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50";
 
@@ -489,6 +590,7 @@ function AnswerForm({
   selected,
   holdEnterUntilMs,
   keys,
+  quotes,
   focusCard,
 }: {
   todo: Todo;
@@ -503,6 +605,8 @@ function AnswerForm({
   holdEnterUntilMs: number;
   /** Where the form leaves its key handler for the card to call. */
   keys: MutableRefObject<FormKeyHandler | null>;
+  /** Where the form leaves the way to quote text into its note. */
+  quotes: MutableRefObject<((quote: string) => void) | null>;
   /** Puts focus on the card itself, where the hotkeys work. */
   focusCard(): void;
 }) {
@@ -629,6 +733,16 @@ function AnswerForm({
     edit(index, { noteOpen: true });
     setActiveIndex(index);
     setFocusField(index);
+  };
+  // Text quoted from the card goes into the note of the question in hand,
+  // with the caret after it for the user's reply.
+  quotes.current = (quote) => {
+    const question = questions[active];
+    if (question === undefined) return;
+    const text = withQuote((drafts[active] ?? blank(question)).text, quote);
+    edit(active, { text, noteOpen: true });
+    caret.current = { index: active, at: text.length };
+    setFocusField(active);
   };
 
   // Pasted or dropped images go up to BB at once, into the thread's project,
@@ -1151,7 +1265,7 @@ function EntryBody({
   if (entry.by === "user") {
     return (
       <>
-        <p className={cn("whitespace-pre-wrap", className)}>{render(entry.text)}</p>
+        <UserText text={entry.text} render={render} className={className} />
         <ImageStrip projectId={todo.projectId} images={entry.images ?? []} />
       </>
     );
@@ -1164,6 +1278,132 @@ function EntryBody({
       part={`history-${entry.atMs}`}
       className={className}
     />
+  );
+}
+
+/** The user's text in runs: lines quoted with "> " and their own words. */
+function splitQuotes(text: string): { quoted: boolean; text: string }[] {
+  const runs: { quoted: boolean; lines: string[] }[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^>\s?(.*)$/u.exec(line);
+    const quoted = match !== null;
+    const last = runs.at(-1);
+    if (last !== undefined && last.quoted === quoted) last.lines.push(match?.[1] ?? line);
+    else runs.push({ quoted, lines: [match?.[1] ?? line] });
+  }
+  return runs
+    .map((run) => ({ quoted: run.quoted, text: run.lines.join("\n").trim() }))
+    .filter((run) => run.text !== "");
+}
+
+/** A note as typed; the parts it quotes are set off, as in chat. */
+function UserText({
+  text,
+  render,
+  className,
+}: {
+  text: string;
+  render(text: string): ReactNode;
+  className: string;
+}) {
+  const runs = splitQuotes(text);
+  if (!runs.some((run) => run.quoted)) {
+    return <p className={cn("whitespace-pre-wrap", className)}>{render(text)}</p>;
+  }
+  return (
+    <div className={cn("space-y-1", className)}>
+      {runs.map((run, index) =>
+        run.quoted ? (
+          <blockquote
+            key={index}
+            className="whitespace-pre-wrap border-l-2 border-border pl-2 text-muted-foreground"
+          >
+            {render(run.text)}
+          </blockquote>
+        ) : (
+          <p key={index} className="whitespace-pre-wrap">
+            {render(run.text)}
+          </p>
+        ),
+      )}
+    </div>
+  );
+}
+
+/**
+ * A question about a closed todo, usually started from text quoted on its
+ * card. It goes to the thread; the todo stays as it is.
+ */
+function AskComposer({
+  todo,
+  text,
+  busy,
+  focusKey,
+  onChange,
+  onSend,
+  onCancel,
+  focusCard,
+}: {
+  todo: Todo;
+  text: string;
+  busy: boolean;
+  /** Changes each time a quote is added, to put the caret after it. */
+  focusKey: number;
+  onChange(text: string): void;
+  onSend(): void;
+  onCancel(): void;
+  focusCard(): void;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const { hotkeys } = useUiPrefs();
+  const keymap = useKeymapValue();
+  useEffect(() => {
+    const node = field.current;
+    if (node === null) return;
+    node.focus();
+    node.setSelectionRange(node.value.length, node.value.length);
+    // Only a new quote moves the caret.
+  }, [focusKey]);
+  const canSend = !busy && text.trim() !== "";
+  return (
+    <div className="space-y-1.5 rounded-md border border-border p-2" data-no-quote>
+      <p className="text-xs text-muted-foreground">
+        Ask the agent about #{todo.id}. The todo stays closed; the reply shows in its
+        history.
+      </p>
+      <textarea
+        ref={field}
+        value={text}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            focusCard();
+            return;
+          }
+          if (!hotkeys) return;
+          const action = actionOf(keymap, event);
+          if (action !== "send" && action !== "sendOnly") return;
+          event.preventDefault();
+          if (canSend && !event.repeat) onSend();
+        }}
+        maxLength={MAX_ANSWER_TEXT}
+        rows={4}
+        disabled={busy}
+        aria-label={`Question about todo ${todo.id}`}
+        placeholder="Type your question."
+        className={cn(TEXTAREA_CLASS, "min-h-24 max-h-[60vh] [field-sizing:content]")}
+      />
+      <div className="flex items-center gap-2">
+        <Button size="sm" disabled={!canSend} onClick={onSend}>
+          Send to thread
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -1461,6 +1701,23 @@ export function TodoCard({
 
   const article = useRef<HTMLElement>(null);
   const formKeys = useRef<FormKeyHandler | null>(null);
+  const formQuotes = useRef<((quote: string) => void) | null>(null);
+  // Selected text on the card can be quoted in a reply to the thread: into
+  // the note of an open todo, or into a question about a closed one.
+  const [spot, clearSpot] = useQuotableSelection(article, !folded);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [askFocus, setAskFocus] = useState(0);
+  const replyTo = (selected: string) => {
+    const quote = quoteText(selected);
+    clearSpot();
+    document.getSelection()?.removeAllRanges();
+    if (open) {
+      formQuotes.current?.(quote);
+      return;
+    }
+    setAsking((previous) => withQuote(previous ?? "", quote));
+    setAskFocus((count) => count + 1);
+  };
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const prefs = useUiPrefs();
@@ -1518,7 +1775,7 @@ export function TodoCard({
       onKeyDown={onKeyDown}
       className={cn(
         // A gap, not margins, so the parts a folded card hides leave no space.
-        "flex flex-col gap-2.5 rounded-lg border bg-card p-3 outline-none",
+        "relative flex flex-col gap-2.5 rounded-lg border bg-card p-3 outline-none",
         // The selected card is told by its border alone, one line thick.
         selected
           ? "border-primary"
@@ -1647,6 +1904,7 @@ export function TodoCard({
               selected={selected}
               holdEnterUntilMs={holdEnterUntilMs}
               keys={formKeys}
+              quotes={formQuotes}
               focusCard={focusCard}
             />
             {todo.delivery === "failed" ? (
@@ -1721,6 +1979,44 @@ export function TodoCard({
             </Disclosure>
           )}
         </div>
+      )}
+
+      {asking === null || open || folded ? null : (
+        <AskComposer
+          todo={todo}
+          text={asking}
+          busy={busy}
+          focusKey={askFocus}
+          onChange={setAsking}
+          onCancel={() => {
+            setAsking(null);
+            focusCard();
+          }}
+          onSend={() =>
+            run(async () => {
+              await actions.ask(todo, asking);
+              setAsking(null);
+            })
+          }
+          focusCard={focusCard}
+        />
+      )}
+
+      {spot === null ? null : (
+        <button
+          type="button"
+          data-no-quote
+          aria-label="Reply to the selected text"
+          title="Quote it in a message to the thread"
+          style={{ top: spot.top, left: spot.left, width: QUOTE_BUTTON_WIDTH }}
+          // Keeps the selection, which a press would otherwise clear first.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => replyTo(spot.text)}
+          className="absolute z-20 flex cursor-pointer items-center justify-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground shadow-md hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <Icon name="MessageQuestion" fallback="MessageSquare" className="size-3.5" aria-hidden />
+          Reply
+        </button>
       )}
     </article>
   );
