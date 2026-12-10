@@ -86,12 +86,15 @@ const PRIORITY_TONE: Record<TodoPriority, string> = {
 };
 
 // Green for the recommended option and an answered todo, made from the host's
-// success colour mixed with its text colour, so it stays readable in the light
-// and the dark theme alike.
-const GOOD_TEXT = "text-[color-mix(in_oklch,var(--success)_75%,var(--foreground))]";
+// success colour, so it follows the light and the dark theme alike.
 const GOOD_BORDER = "border-[color-mix(in_oklch,var(--success)_45%,transparent)]";
 const GOOD_FILL = "bg-[color-mix(in_oklch,var(--success)_14%,transparent)]";
 const GOOD_WASH = "bg-[color-mix(in_oklch,var(--success)_7%,transparent)]";
+
+// A light amber tint for the recommendation; faint enough for either theme.
+const WARM_BORDER = "border-amber-500/35";
+const WARM_LINE = "bg-amber-500/35";
+const WARM_FILL = "bg-amber-400/15";
 
 function Pill({ className, children }: { className?: string; children: ReactNode }) {
   return (
@@ -122,10 +125,10 @@ export function Pyramid({
 }) {
   return (
     <div
-      className="overflow-hidden rounded-md border border-border"
+      className={cn("overflow-hidden rounded-md border", WARM_BORDER)}
       data-testid="pyramid"
     >
-      <div className="flex items-start gap-2 bg-state-hover px-3 py-2">
+      <div className={cn("flex items-start gap-2 px-3 py-2", WARM_FILL)}>
         <Icon
           name="Target"
           className="mt-0.5 size-3.5 shrink-0 text-foreground"
@@ -139,7 +142,11 @@ export function Pyramid({
       {points.length === 0 ? null : (
         <ul
           aria-label="Supporting points"
-          className="grid gap-px border-t border-border bg-border [grid-template-columns:repeat(auto-fit,minmax(9rem,1fr))]"
+          className={cn(
+            "grid gap-px border-t [grid-template-columns:repeat(auto-fit,minmax(9rem,1fr))]",
+            WARM_BORDER,
+            WARM_LINE,
+          )}
         >
           {points.map((point) => (
             <li
@@ -192,7 +199,7 @@ function OptionRow({
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-sm font-medium text-foreground">{label}</span>
           {recommended ? (
-            <Pill className={cn(GOOD_BORDER, GOOD_FILL, GOOD_TEXT)}>
+            <Pill className={cn(GOOD_BORDER, GOOD_FILL, "text-foreground")}>
               <Icon name="Star" className="size-3" aria-hidden />
               Recommended
             </Pill>
