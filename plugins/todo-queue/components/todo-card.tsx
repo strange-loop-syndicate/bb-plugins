@@ -85,6 +85,17 @@ const PRIORITY_TONE: Record<TodoPriority, string> = {
   normal: "border-border text-muted-foreground",
 };
 
+// Green for the recommended option and an answered todo, made from the host's
+// success colour, so it follows the light and the dark theme alike.
+const GOOD_BORDER = "border-[color-mix(in_oklch,var(--success)_45%,transparent)]";
+const GOOD_FILL = "bg-[color-mix(in_oklch,var(--success)_14%,transparent)]";
+const GOOD_WASH = "bg-[color-mix(in_oklch,var(--success)_7%,transparent)]";
+
+// A light amber tint for the recommendation; faint enough for either theme.
+const WARM_BORDER = "border-amber-500/35";
+const WARM_LINE = "bg-amber-500/35";
+const WARM_FILL = "bg-amber-400/15";
+
 function Pill({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <span
@@ -114,16 +125,16 @@ export function Pyramid({
 }) {
   return (
     <div
-      className="overflow-hidden rounded-md border border-border"
+      className={cn("overflow-hidden rounded-md border", WARM_BORDER)}
       data-testid="pyramid"
     >
-      <div className="flex items-start gap-2 bg-state-hover px-3 py-2">
+      <div className={cn("flex items-start gap-2 px-3 py-2", WARM_FILL)}>
         <Icon
           name="Target"
-          className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+          className="mt-0.5 size-3.5 shrink-0 text-foreground"
           aria-hidden
         />
-        <p className="min-w-0 text-sm font-medium text-foreground">
+        <p className="min-w-0 text-sm font-semibold text-foreground">
           <span className="sr-only">Recommendation: </span>
           {render(recommendation)}
         </p>
@@ -131,7 +142,11 @@ export function Pyramid({
       {points.length === 0 ? null : (
         <ul
           aria-label="Supporting points"
-          className="grid gap-px border-t border-border bg-border [grid-template-columns:repeat(auto-fit,minmax(9rem,1fr))]"
+          className={cn(
+            "grid gap-px border-t [grid-template-columns:repeat(auto-fit,minmax(9rem,1fr))]",
+            WARM_BORDER,
+            WARM_LINE,
+          )}
         >
           {points.map((point) => (
             <li
@@ -184,13 +199,15 @@ function OptionRow({
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-sm font-medium text-foreground">{label}</span>
           {recommended ? (
-            <Pill className="border-border text-muted-foreground">
+            <Pill className={cn(GOOD_BORDER, GOOD_FILL, "text-foreground")}>
               <Icon name="Star" className="size-3" aria-hidden />
               Recommended
             </Pill>
           ) : null}
           {chosen ? (
-            <Pill className="border-foreground text-foreground">Your answer</Pill>
+            <Pill className="border-foreground bg-foreground text-background">
+              Your answer
+            </Pill>
           ) : null}
         </span>
         {detail === null ? null : (
@@ -204,7 +221,9 @@ function OptionRow({
   const frame = "flex w-full items-start gap-2 rounded-md border px-3 py-2 text-left";
   if (onSelect === undefined) {
     return (
-      <li className={cn(frame, chosen ? "border-foreground" : "border-border")}>
+      <li
+        className={cn(frame, chosen ? "border-foreground" : "border-border opacity-55")}
+      >
         {body}
       </li>
     );
@@ -267,10 +286,15 @@ function Outcome({
   }
   return (
     <div
-      className="rounded-md border border-border px-3 py-2 text-sm"
+      className={cn(
+        "rounded-md border px-3 py-2 text-sm",
+        todo.status === "answered"
+          ? cn(GOOD_BORDER, GOOD_WASH)
+          : "border-border",
+      )}
       data-testid="outcome"
     >
-      <p className="font-medium text-foreground">{headline}</p>
+      <p className="font-semibold text-foreground">{headline}</p>
       {body === null ? null : (
         <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">
           {body}
@@ -333,7 +357,7 @@ function Disclosure({
         type="button"
         aria-expanded={open}
         onClick={toggle}
-        className="flex cursor-pointer items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="flex cursor-pointer items-center gap-1 rounded text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         <Icon
           name={open ? "ChevronDown" : "ChevronRight"}
@@ -389,7 +413,7 @@ function QuestionHeading({
   active: boolean;
 }) {
   return (
-    <p className="text-sm font-medium leading-snug text-foreground">
+    <p className="text-sm font-semibold leading-snug text-foreground">
       <span
         className={cn(
           "mr-1 inline-flex min-w-5 justify-center rounded px-1",
@@ -1117,6 +1141,11 @@ function AnswerForm({
   );
 }
 
+// BB's Markdown gives each paragraph its own text colour; these let a part of
+// the card that is only context take a softer one.
+const SOFT_HISTORY = "text-[13px] text-muted-foreground [&_.text-foreground]:text-inherit";
+const SOFT_LATEST = "text-xs text-muted-foreground [&_.text-foreground]:text-inherit";
+
 const HISTORY_WHO: Record<TodoHistoryEntry["kind"], string> = {
   update: "Agent updated",
   note: "You sent",
@@ -1293,7 +1322,7 @@ function History({
                   entry={entry}
                   links={links}
                   render={render}
-                  className="text-sm"
+                  className={SOFT_HISTORY}
                 />
               </div>
             </li>
@@ -1363,7 +1392,7 @@ function LatestActivity({
   const long = overflows ?? looksLong(text);
   return (
     <div className="text-xs text-muted-foreground" data-testid="latest-activity">
-      <p className="font-medium text-foreground">{lead}</p>
+      <p className="text-[11px] font-medium uppercase tracking-wide">{lead}</p>
       <div
         ref={body}
         className={cn(
@@ -1380,7 +1409,7 @@ function LatestActivity({
           entry={latest}
           links={links}
           render={render}
-          className="text-xs"
+          className={SOFT_LATEST}
         />
       </div>
       {long || expanded ? (
@@ -1663,7 +1692,7 @@ export function TodoCard({
 
       <h3
         className={cn(
-          "text-sm font-semibold leading-snug text-foreground",
+          "text-[15px] font-semibold leading-snug text-foreground",
           folded ? "cursor-pointer" : "",
         )}
         // A folded card opens from its title too; a link in it still works.
