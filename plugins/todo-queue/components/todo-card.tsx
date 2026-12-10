@@ -1618,6 +1618,11 @@ export function TodoCard({
       className={cn(
         // A gap, not margins, so the parts a folded card hides leave no space.
         "relative flex flex-col gap-2.5 rounded-lg border bg-card p-3 outline-none",
+        // BB's Markdown widens a table to the nearest size container, which
+        // would be the whole page. The card is that container, so a wide
+        // table stays inside it and scrolls sideways. Its width comes from the
+        // list, never from its content, so the containment costs nothing.
+        "[container-type:inline-size]",
         // The selected card is told by its border alone, one line thick.
         selected
           ? "border-primary"
