@@ -1219,9 +1219,10 @@ function UserText({
 }
 
 /**
- * Everything said about a todo after it was filed, laid out like the chat:
- * oldest first, the agent on the left, the user's notes in bubbles on the
- * right. An update to the todo is boxed, to tell it from a chat reply.
+ * Everything said about a todo after it was filed: newest first, the agent on
+ * the left, the user's notes in bubbles on the right. An update to the todo
+ * is boxed, to tell it from a chat reply. A long history scrolls in its own
+ * box so the card keeps a sane height.
  */
 function History({
   todo,
@@ -1237,60 +1238,67 @@ function History({
   render(text: string): ReactNode;
 }) {
   return (
-    <ol aria-label="History" className="space-y-3">
-      {todo.history.map((entry, index) => {
-        const { messageSeq } = entry;
-        const mine = entry.by === "user";
-        return (
-          <li
-            key={`${entry.atMs}:${index}`}
-            data-kind={entry.kind}
-            className={cn("flex flex-col gap-1", mine ? "items-end" : "items-start")}
-          >
-            <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-              <Icon
-                name={HISTORY_ICON[entry.kind]}
-                fallback="MessageSquare"
-                className="size-3"
-                aria-hidden
-              />
-              <span className="font-medium text-foreground">
-                {HISTORY_WHO[entry.kind]}
-              </span>{" "}
-              · {relativeTime(entry.atMs, nowMs)}
-              {messageSeq === null ? null : (
-                <>
-                  {" · "}
-                  <button
-                    type="button"
-                    onClick={() => actions.openThread(todo, messageSeq)}
-                    className="cursor-pointer rounded underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  >
-                    Open in thread
-                  </button>
-                </>
-              )}
-            </p>
-            <div
-              className={cn(
-                "min-w-0 max-w-full text-foreground",
-                mine ? "max-w-[85%] rounded-2xl bg-state-hover px-3 py-1.5" : "",
-                entry.kind === "update" || entry.kind === "reopen"
-                  ? "rounded-md border border-border px-3 py-1.5"
-                  : "",
-              )}
+    <ol
+      aria-label="History"
+      reversed
+      className="max-h-80 space-y-3 overflow-y-auto overscroll-contain pr-1"
+    >
+      {todo.history
+        .map((entry, index) => ({ entry, index }))
+        .reverse()
+        .map(({ entry, index }) => {
+          const { messageSeq } = entry;
+          const mine = entry.by === "user";
+          return (
+            <li
+              key={`${entry.atMs}:${index}`}
+              data-kind={entry.kind}
+              className={cn("flex flex-col gap-1", mine ? "items-end" : "items-start")}
             >
-              <EntryBody
-                todo={todo}
-                entry={entry}
-                links={links}
-                render={render}
-                className="text-sm"
-              />
-            </div>
-          </li>
-        );
-      })}
+              <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                <Icon
+                  name={HISTORY_ICON[entry.kind]}
+                  fallback="MessageSquare"
+                  className="size-3"
+                  aria-hidden
+                />
+                <span className="font-medium text-foreground">
+                  {HISTORY_WHO[entry.kind]}
+                </span>{" "}
+                · {relativeTime(entry.atMs, nowMs)}
+                {messageSeq === null ? null : (
+                  <>
+                    {" · "}
+                    <button
+                      type="button"
+                      onClick={() => actions.openThread(todo, messageSeq)}
+                      className="cursor-pointer rounded underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      Open in thread
+                    </button>
+                  </>
+                )}
+              </p>
+              <div
+                className={cn(
+                  "min-w-0 max-w-full text-foreground",
+                  mine ? "max-w-[85%] rounded-2xl bg-state-hover px-3 py-1.5" : "",
+                  entry.kind === "update" || entry.kind === "reopen"
+                    ? "rounded-md border border-border px-3 py-1.5"
+                    : "",
+                )}
+              >
+                <EntryBody
+                  todo={todo}
+                  entry={entry}
+                  links={links}
+                  render={render}
+                  className="text-sm"
+                />
+              </div>
+            </li>
+          );
+        })}
     </ol>
   );
 }

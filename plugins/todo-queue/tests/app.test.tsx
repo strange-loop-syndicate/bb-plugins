@@ -942,16 +942,16 @@ describe("following up on a todo", () => {
     const entries = within(within(card).getByRole("list", { name: "History" })).getAllByRole(
       "listitem",
     );
-    // Oldest first, as in the chat.
+    // Newest first.
     expect(entries.map((entry) => entry.textContent)).toEqual([
-      "Agent updated · 30m agoBenchmarks are in",
-      "You sent · 10m ago · Open in threadpg-boss — go ahead",
       "Agent replied in chat · 5m agoMigrating now; I will update this todo.",
+      "You sent · 10m ago · Open in threadpg-boss — go ahead",
+      "Agent updated · 30m agoBenchmarks are in",
     ]);
     expect(entries.map((entry) => entry.getAttribute("data-kind"))).toEqual([
-      "update",
-      "note",
       "reply",
+      "note",
+      "update",
     ]);
     fireEvent.click(within(card).getByRole("button", { name: "Open in thread" }));
     expect(slot.inspection.navigateCalls).toEqual([
@@ -996,7 +996,7 @@ describe("following up on a todo", () => {
     fireEvent.click(within(card).getByRole("button", { name: "History (3)" }));
     const history = within(card).getByRole("list", { name: "History" });
     // Two agent entries go through Markdown; the user's note does not.
-    expect(shown(history)).toEqual(["Link is **live**", cleaned]);
+    expect(shown(history)).toEqual([cleaned, "Link is **live**"]);
     expect(history.textContent).toContain("Owner-only *link* now");
   });
 
@@ -1039,8 +1039,8 @@ describe("following up on a todo", () => {
       .getAllByRole("listitem")
       .map((item) => [item.getAttribute("data-kind"), item.textContent]);
     expect(entries).toEqual([
-      ["answer", "You answered · 30m agoBullMQ — Redis is already there"],
       ["reopen", "Agent reopened · 5m agoWhich Redis: the shared one or a new one?"],
+      ["answer", "You answered · 30m agoBullMQ — Redis is already there"],
     ]);
   });
 
