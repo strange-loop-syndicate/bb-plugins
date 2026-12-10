@@ -108,9 +108,13 @@ export function useQuotableSelection(
       });
     };
     document.addEventListener("selectionchange", read);
+    // The history scrolls inside its own box; follow the selection when it does.
+    const scroller = container.current;
+    scroller?.addEventListener("scroll", read, true);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("selectionchange", read);
+      scroller?.removeEventListener("scroll", read, true);
     };
   }, [container, enabled]);
   return [spot, () => setSpot(null)];

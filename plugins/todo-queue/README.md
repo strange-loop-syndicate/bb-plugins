@@ -37,7 +37,7 @@ Both screenshots show made-up projects and todos.
 - **Send and dismiss** sends your answer to the thread and closes the todo.
 - **Send only** sends what you picked or typed and keeps the todo open. The agent acts on it and updates the same todo, and you get a push notification when it does.
 - **Defer** sets a todo aside for 1 hour, 3 hours, until tomorrow, until next week, or until a time you pick. The thread is not told. You get a push notification when it is back.
-- **History** under a todo reads like the chat, oldest first: your notes on the right, the agent's updates and chat replies on the left, with their formatting (bold, lists, code, links).
+- **History** under a todo shows the newest entry first and scrolls in its own box once it grows long: your notes on the right, the agent's updates and chat replies on the left, with their formatting (bold, lists, code, links).
 - **Which reply belongs to which todo:** the agent ends its chat reply with a line such as `::todo-reply{id="12"}`. In the chat it shows as **Reply to todo #12**, and the number opens that todo in the thread's Todos tab. Where the tab cannot open, the Todos page shows the todo alone. The todo's history leaves the line out.
 - **The newest message** also shows under the title. A long one is cut to a few lines, and **More** opens the rest in place.
 - **Send again** appears when a thread could not be reached. The answer is kept.
