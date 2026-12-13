@@ -6,7 +6,6 @@ import {
   MAX_ANSWER_TEXT,
   MAX_DEFER_MS,
   applyPatch,
-  awaitsAgent,
   charLength,
   deliveredTodoId,
   excerptReply,
@@ -52,14 +51,23 @@ export class TodoError extends Error {
 
 export interface ServicePolicy extends TodoPolicy {
   maxOpenPerThread: number;
-  pushUrgent: boolean;
-  /**
-   * Notify when an agent updates a todo the user sent a note on, and when a
-   * deferred todo comes back.
-   */
-  pushFollowUps: boolean;
+  notify: NotifyPolicy;
   /** Lets an agent open a todo again after the user answered it. */
   allowReopen: boolean;
+}
+
+/** Which events send the user a push notification. */
+export interface NotifyPolicy {
+  /** An urgent todo is added, or a todo is raised to urgent. */
+  urgent: boolean;
+  /** A high or normal todo is added. */
+  created: boolean;
+  /** An agent updates an open todo. */
+  updated: boolean;
+  /** An agent reopens a todo, or a deferred todo is due again. */
+  reopened: boolean;
+  /** The agent's chat reply to an answer or note reaches a todo's history. */
+  replied: boolean;
 }
 
 /** What one question got from the user, before it is checked. */
@@ -158,7 +166,15 @@ export class TodoService {
       nowMs: this.deps.now(),
     });
     this.deps.changed();
-    if (todo.priority === "urgent" && policy.pushUrgent) this.pushUrgent(todo);
+    if (todo.priority === "urgent") {
+      if (policy.notify.urgent) this.pushUrgent(todo);
+    } else if (policy.notify.created) {
+      this.push(todo, {
+        title: `New todo: ${todo.title}`,
+        body: todo.recommendation ?? "",
+        threadId: todo.threadId,
+      });
+    }
     return {
       todo,
       open: store.list({ threadId: caller.threadId, status: "open" }).todos,
@@ -211,10 +227,9 @@ export class TodoService {
     this.deps.changed();
     const becameUrgent =
       updated.priority === "urgent" && current.priority !== "urgent";
-    if (becameUrgent && policy.pushUrgent) {
+    if (becameUrgent && policy.notify.urgent) {
       this.pushUrgent(updated);
-    } else if (awaitsAgent(current) && policy.pushFollowUps) {
-      // The user sent a note and kept the todo open to see this.
+    } else if (policy.notify.updated) {
       this.push(updated, {
         title: `Todo updated: ${updated.title}`,
         body: note,
@@ -340,9 +355,9 @@ export class TodoService {
       );
     }
     this.deps.changed();
-    if (reopened.priority === "urgent" && policy.pushUrgent) {
+    if (reopened.priority === "urgent" && policy.notify.urgent) {
       this.pushUrgent(reopened);
-    } else if (policy.pushFollowUps) {
+    } else if (policy.notify.reopened) {
       // The user had closed it: they would not look for it on their own.
       this.push(reopened, {
         title: `Todo reopened: ${reopened.title}`,
@@ -531,7 +546,7 @@ export class TodoService {
     if (due.length === 0) return 0;
     this.deps.changed();
     const policy = await this.deps.policy();
-    if (policy.pushFollowUps) {
+    if (policy.notify.reopened) {
       for (const todo of due) {
         this.push(todo, {
           title: `Todo is back: ${todo.title}`,
@@ -565,7 +580,27 @@ export class TodoService {
       text === null ? [] : replyTargets(text),
       this.deps.now(),
     );
-    if (recorded > 0) this.deps.changed();
+    if (recorded.length === 0) return;
+    this.deps.changed();
+    void this.pushReplies(recorded).catch((cause: unknown) => {
+      this.deps.warn(`reply notifications failed: ${String(cause)}`);
+    });
+  }
+
+  private async pushReplies(todos: readonly Todo[]): Promise<void> {
+    const { notify } = await this.deps.policy();
+    if (!notify.replied) return;
+    for (const todo of todos) {
+      // One notification per turn: the update or reopening already told the
+      // user, and the reply is in the todo's history when they open it.
+      if (alreadyNotifiedThisTurn(todo, notify)) continue;
+      const reply = todo.history.at(-1);
+      this.push(todo, {
+        title: `Reply on todo: ${todo.title}`,
+        body: reply?.text ?? "",
+        threadId: todo.threadId,
+      });
+    }
   }
 
   /** Close a todo without answering it, and tell the thread to stop waiting. */
@@ -800,4 +835,20 @@ export class TodoService {
       `Todo #${id} is ${todo?.status ?? "gone"}, not open, so it cannot change.${hint}`,
     );
   }
+}
+
+/**
+ * Whether the turn whose reply just went into the todo's history also
+ * updated or reopened it with a notification. The turn's own entries are
+ * the agent's, after the user's last input and any earlier reply.
+ */
+function alreadyNotifiedThisTurn(todo: Todo, notify: NotifyPolicy): boolean {
+  const urgent = todo.priority === "urgent" && notify.urgent;
+  for (let index = todo.history.length - 2; index >= 0; index -= 1) {
+    const entry = todo.history[index]!;
+    if (entry.by === "user" || entry.kind === "reply") return false;
+    if (entry.kind === "update" && (urgent || notify.updated)) return true;
+    if (entry.kind === "reopen" && (urgent || notify.reopened)) return true;
+  }
+  return false;
 }

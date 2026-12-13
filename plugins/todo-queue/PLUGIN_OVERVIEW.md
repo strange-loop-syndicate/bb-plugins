@@ -11,7 +11,8 @@ click.
 - A **Todos** tab in each thread's side panel, plus a chip above the composer
   and a count on the thread's row.
 - Six types: ask, decide, review, approve, do and FYI. Three priorities:
-  urgent, high and normal. Urgent todos send a push notification.
+  urgent, high and normal. Push notifications for new, updated, reopened
+  and replied todos, each with its own switch.
 - A **Deferred** list for todos you set aside, for an hour up to a time you
   pick.
 - A **Done** view with every answered, dismissed and withdrawn todo and the

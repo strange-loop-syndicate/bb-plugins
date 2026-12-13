@@ -35,7 +35,7 @@ Both screenshots show made-up projects and todos.
 - **Reply to selected text:** select text anywhere on a todo, its details or history included, and press **Reply** under it. A small box opens, like a comment in chat: type your question and press Enter or **Send**. It goes straight to the thread with the text quoted, on an open or a closed todo, and the todo does not change. The agent's reply lands in the todo's history.
 - **Several questions:** answer each one, then send them together.
 - **Send and dismiss** sends your answer to the thread and closes the todo.
-- **Send only** sends what you picked or typed and keeps the todo open. The agent acts on it and updates the same todo, and you get a push notification when it does.
+- **Send only** sends what you picked or typed and keeps the todo open. The agent acts on it and updates the same todo, and you get a push notification when it does (see Notifications below).
 - **Defer** sets a todo aside for 1 hour, 3 hours, until tomorrow, until next week, or until a time you pick. The thread is not told. You get a push notification when it is back.
 - **History** under a todo shows the newest entry first and scrolls in its own box once it grows long: your notes on the right, the agent's updates and chat replies on the left, with their formatting (bold, lists, code, links).
 - **Which reply belongs to which todo:** the agent ends its chat reply with a line such as `::todo-reply{id="12"}`. In the chat it shows as **Reply to todo #12**, and the number opens that todo in the thread's Todos tab. Where the tab cannot open, the Todos page shows the todo alone. The todo's history leaves the line out.
@@ -95,14 +95,17 @@ BB lists these settings first, without headings, so each name starts with its gr
 | Agents | Allow a details section | On | Off rejects extra markdown under a todo |
 | Agents | Let agents reopen todos | On | An agent may open a todo again after you answered it or after it withdrew it. Off: it has to add a new todo |
 | Answers | Delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |
-| Notifications | Urgent todos | On | Push through the Push Notifications plugin |
-| Notifications | Follow-ups | On | Push when an agent updates a todo you sent a note on, when a deferred todo is back, and when an agent reopens a todo |
 | Links | Reference links | Empty | One rule per line, `PREFIX=URL with {key}`, e.g. `M=https://linear.app/acme/issue/{key}` |
 
-**Switches for screens and menus.** All are on. Turn off what you do not use. They sit below BB's list, under four headings of their own, and are saved as soon as you flip one. The plugin keeps them itself, so `bb plugin config` does not list them.
+**Switches for notifications, screens and menus.** All are on except a push for every high or normal todo. They sit below BB's list, under five headings of their own, and are saved as soon as you flip one. The plugin keeps them itself, so `bb plugin config` does not list them. Notifications go through the Push Notifications plugin. A turn that updates or reopens a todo and then replies to it sends one notification, not two.
 
 | Heading | Switch | Off means |
 |---|---|---|
+| Notifications | An urgent todo arrives | No push when an agent adds an urgent todo or raises one to urgent |
+| Notifications | A high or normal todo arrives | Off by default. On: a push for every other new todo |
+| Notifications | An agent updates a todo | No push for an update |
+| Notifications | A todo comes back | No push when an agent reopens a todo or a deferred todo is due |
+| Notifications | An agent replies | No push for the agent's chat reply to your answer or note |
 | Where todos show | Count on the sidebar's Todos icon | No number next to Todos. The page stays |
 | Where todos show | Todos tab in a thread | No tab in the thread's side panel |
 | Where todos show | Count above the composer | No chip above the message box |
@@ -181,7 +184,7 @@ A thread changes only its own todos. The bundled `todo-queue` skill explains how
 - **Agent's chat reply:** the agent ends its chat reply to an answer or a note with the line `::todo-reply{id="12"}`, or `::todo-reply{id="12,14"}` for several. The chat shows it as a link to the todo. The older form `[Reply to todo #12]` still counts, as plain text. That reply is saved to the history of the todos it names, without the line (first 3,000 characters; code blocks and lines that only drive a chat widget are left out). The answer and note messages ask for the line, so sessions that started before the plugin's instructions said so use it too.
 - **A reply without the line** goes to the todo whose answer or note that turn carried. A message queued behind a running turn counts from the moment it is dispatched, and arms only its own todo.
 - **A marker is ignored** for another thread's todo and for a todo the user has sent nothing on.
-- **Reopening:** the todo is open again under the same id with the next revision. The answer it was closed with moves into its history, and the agent reads it back in the tool's result. The user gets a follow-up push.
+- **Reopening:** the todo is open again under the same id with the next revision. The answer it was closed with moves into its history, and the agent reads it back in the tool's result. The user gets a push unless they turned that switch off.
 - **Deferral:** `user_todo_list` shows `deferred by the user until <time>`. No message is sent to the thread.
 - **Dismiss message:** `[Todo #12 dismissed]`, with an instruction to stop waiting.
 - **Stale answer:** an answer names the revision the user saw. The plugin refuses it when the agent has updated the todo since.

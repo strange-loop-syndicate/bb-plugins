@@ -2349,8 +2349,9 @@ describe("keys of your own", () => {
 });
 
 describe("switches under headings", () => {
-  it("draws four headed sections, the switches in each, and Keyboard last", () => {
+  it("draws five headed sections, Notifications first and Keyboard last", () => {
     expect(app.settingsSections.map((entry) => entry.title)).toEqual([
+      "Notifications",
       "Where todos show",
       "Chat menus",
       "Todo cards",
@@ -2375,6 +2376,23 @@ describe("switches under headings", () => {
     expect(JSON.parse(window.localStorage.getItem("todo-queue:ui-prefs") ?? "{}")).toMatchObject({
       showSidebarBadge: false,
     });
+  });
+
+  it("lists the notification switches, a push for every new todo off", async () => {
+    const notify = app.settingsSections.find((entry) => entry.id === "notify")!;
+    const { slot } = renderWith(notify as never, {}, []);
+    const names = [
+      "An urgent todo arrives",
+      "A high or normal todo arrives",
+      "An agent updates a todo",
+      "A todo comes back",
+      "An agent replies",
+    ];
+    for (const name of names) await slot.findByRole("switch", { name });
+    const states = names.map((name) =>
+      slot.getByRole("switch", { name }).getAttribute("aria-checked"),
+    );
+    expect(states).toEqual(["true", "false", "true", "true", "true"]);
   });
 
   it("puts the shortcut switches above the keys", async () => {

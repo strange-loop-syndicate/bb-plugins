@@ -125,7 +125,7 @@ function describeLimits(policy: ServicePolicy): string {
 export default async function plugin(bb: BbPluginApi) {
   // BB lists plugin settings in this order and without headings, so each
   // label starts with its group: what agents may write, how answers travel,
-  // notifications, then links. The switches for screens and menus are kept
+  // then links. The switches for notifications, screens and menus are kept
   // apart, under headed sections the app draws.
   const settings = bb.settings.define({
     brevity: {
@@ -176,20 +176,6 @@ export default async function plugin(bb: BbPluginApi) {
       },
       default: "auto",
     },
-    pushUrgent: {
-      type: "boolean",
-      label: "Notifications · Urgent todos",
-      description:
-        "Sends a push notification through the Push Notifications plugin when a todo is urgent.",
-      default: true,
-    },
-    pushFollowUps: {
-      type: "boolean",
-      label: "Notifications · Follow-ups",
-      description:
-        "Sends a push notification when an agent updates a todo you sent a note on, when a deferred todo comes back, and when an agent reopens a todo.",
-      default: true,
-    },
     referenceLinks: {
       type: "string",
       label: "Links · Reference links",
@@ -202,12 +188,18 @@ export default async function plugin(bb: BbPluginApi) {
 
   async function readPolicy(): Promise<ServicePolicy> {
     const values = await settings.get();
+    const prefs = readUiPrefs(await bb.storage.kv.get<StoredUiPrefs>(UI_PREFS_KEY));
     return {
       limits: BREVITY_PRESETS[oneOf(values.brevity, BREVITY_LEVELS, "standard")],
       allowDetails: values.allowDetails,
       maxOpenPerThread: values.maxOpenPerThread,
-      pushUrgent: values.pushUrgent,
-      pushFollowUps: values.pushFollowUps,
+      notify: {
+        urgent: prefs.notifyUrgent,
+        created: prefs.notifyNew,
+        updated: prefs.notifyUpdate,
+        reopened: prefs.notifyReopen,
+        replied: prefs.notifyReply,
+      },
       allowReopen: values.allowReopen,
     };
   }

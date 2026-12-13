@@ -38,6 +38,8 @@ interface SendCall {
 async function setup(
   options: {
     settings?: Record<string, string | number | boolean>;
+    /** Switches from the plugin's own settings sections. */
+    prefs?: Record<string, boolean>;
     send?: (call: SendCall) => Promise<unknown>;
     thread?: (threadId: string) => ReturnType<typeof makeThreadResponse>;
   } = {},
@@ -89,6 +91,9 @@ async function setup(
     },
   });
   await plugin(bb);
+  if (options.prefs !== undefined) {
+    await harness.behavior.callRpc("setUiPrefs", { prefs: options.prefs });
+  }
 
   const tool = async (name: string, input: unknown, ctx = THREAD) => {
     const result = await harness.behavior.callAgentTool(name, input, ctx);
@@ -715,12 +720,13 @@ describe("sending without closing", () => {
     expect(sent).toEqual([]);
   });
 
-  it("notifies the user when the agent updates a todo they sent a note on", async () => {
+  it("notifies the user when the agent updates a todo", async () => {
     const { tool, rpc, pushes, only } = await setup();
     await tool("user_todo_add", decide);
-    await tool("user_todo_update", { id: 1, note: "First pass", priority: "high" });
-    // An update nobody asked to follow stays quiet.
+    // A high or normal todo arriving is quiet by default.
     expect(pushes).toEqual([]);
+    await tool("user_todo_update", { id: 1, note: "First pass", priority: "high" });
+    expect(pushes).toHaveLength(1);
 
     await rpc("note", { id: 1, revision: 2, answers: [{ option: 1, text: null }] });
     await tool("user_todo_update", {
@@ -729,8 +735,8 @@ describe("sending without closing", () => {
       points: ["Live since 10:00"],
     });
 
-    expect(pushes).toHaveLength(1);
-    expect(pushes[0]).toMatchObject({
+    expect(pushes).toHaveLength(2);
+    expect(pushes[1]).toMatchObject({
       method: "notifications.send",
       input: {
         title: "Todo updated: Pick the queue backend",
@@ -746,8 +752,8 @@ describe("sending without closing", () => {
     ]);
   });
 
-  it("stays quiet about follow-ups when that setting is off", async () => {
-    const { tool, rpc, pushes } = await setup({ settings: { pushFollowUps: false } });
+  it("stays quiet about updates when that switch is off", async () => {
+    const { tool, rpc, pushes } = await setup({ prefs: { notifyUpdate: false } });
     await tool("user_todo_add", decide);
     await rpc("note", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
     await tool("user_todo_update", { id: 1, note: "Done", priority: "high" });
@@ -827,6 +833,54 @@ describe("the agent's chat reply", () => {
     // Only the first turn after the answer is the reply.
     await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Unrelated work"));
     expect((await only()).history).toHaveLength(1);
+  });
+
+  it("notifies the user of the reply, once per turn", async () => {
+    const { tool, rpc, harness, pushes } = await setup();
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    await tool("user_todo_add", decide);
+    await rpc("note", { id: 1, revision: 1, answers: [{ option: null, text: "Cost?" }] });
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "About $20 a month."));
+    await flush();
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatchObject({
+      method: "notifications.send",
+      input: {
+        title: "Reply on todo: Pick the queue backend",
+        body: "About $20 a month.",
+        threadId: "thr_a",
+      },
+    });
+
+    // The turn updates the todo and replies: the update was the notification.
+    await rpc("note", { id: 1, revision: 1, answers: [{ option: null, text: "And setup?" }] });
+    await tool("user_todo_update", { id: 1, note: "Setup is an hour", points: ["One hour"] });
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Updated the todo."));
+    await flush();
+    expect(pushes.map((push) => (push as { input: { title: string } }).input.title)).toEqual([
+      "Reply on todo: Pick the queue backend",
+      "Todo updated: Pick the queue backend",
+    ]);
+  });
+
+  it("sends the reply when update notifications are off", async () => {
+    const { tool, rpc, harness, pushes } = await setup({ prefs: { notifyUpdate: false } });
+    await tool("user_todo_add", decide);
+    await rpc("note", { id: 1, revision: 1, answers: [{ option: null, text: "Cost?" }] });
+    await tool("user_todo_update", { id: 1, note: "Priced it", points: ["$20 a month"] });
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "About $20 a month."));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatchObject({ input: { title: "Reply on todo: Pick the queue backend" } });
+  });
+
+  it("stays quiet about replies when that switch is off", async () => {
+    const { tool, rpc, harness, pushes } = await setup({ prefs: { notifyReply: false } });
+    await tool("user_todo_add", decide);
+    await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
+    await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Done."));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pushes).toEqual([]);
   });
 
   it("marks an open todo as changed until the user sees the reply", async () => {
@@ -1062,9 +1116,12 @@ describe("reopening", () => {
       ["agent", "reply", "Noted, moving to BullMQ."],
       ["agent", "reopen", "Which Redis: the shared one or a new one?"],
     ]);
-    // The user had closed it, so they are told.
-    expect(pushes).toHaveLength(1);
+    // The user hears of the reply, then of the reopening: they had closed it.
+    expect(pushes).toHaveLength(2);
     expect(pushes[0]).toMatchObject({
+      input: { title: "Reply on todo: Pick the queue backend", body: "Noted, moving to BullMQ." },
+    });
+    expect(pushes[1]).toMatchObject({
       method: "notifications.send",
       input: {
         title: "Todo reopened: Pick the queue backend",
@@ -1210,8 +1267,8 @@ describe("reopening", () => {
     expect(instructions).not.toContain("user_todo_reopen");
   });
 
-  it("stays quiet when follow-up notifications are off", async () => {
-    const { tool, rpc, pushes } = await setup({ settings: { pushFollowUps: false } });
+  it("stays quiet about a reopening when that switch is off", async () => {
+    const { tool, rpc, pushes } = await setup({ prefs: { notifyReopen: false } });
     await tool("user_todo_add", decide);
     await rpc("answer", { id: 1, revision: 1, answers: [{ option: 1, text: null }] });
     await tool("user_todo_reopen", { id: 1, note: "One more thing" });
@@ -1653,8 +1710,17 @@ describe("the queue across threads", () => {
     });
   });
 
+  it("tells about a high or normal todo only when that switch is on", async () => {
+    const { tool, pushes } = await setup({ prefs: { notifyNew: true } });
+    await tool("user_todo_add", { ...decide, priority: "high" });
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]).toMatchObject({
+      input: { title: "New todo: Pick the queue backend", threadId: "thr_a" },
+    });
+  });
+
   it("sends no notification when the setting is off", async () => {
-    const { tool, pushes } = await setup({ settings: { pushUrgent: false } });
+    const { tool, pushes } = await setup({ prefs: { notifyUrgent: false } });
     await tool("user_todo_add", { ...decide, priority: "urgent" });
     expect(pushes).toEqual([]);
   });
@@ -1878,13 +1944,8 @@ describe("a todo the user asks for from a chat message", () => {
     >;
     const groups = Object.values(declared).map((entry) => entry.label.split(" · ")[0]);
     // Each group's settings sit together, in this order.
-    expect([...new Set(groups)]).toEqual([
-      "Agents",
-      "Answers",
-      "Notifications",
-      "Links",
-    ]);
-    expect(groups.filter((group, index) => group !== groups[index - 1])).toHaveLength(4);
+    expect([...new Set(groups)]).toEqual(["Agents", "Answers", "Links"]);
+    expect(groups.filter((group, index) => group !== groups[index - 1])).toHaveLength(3);
     for (const key of Object.keys(UI_SWITCHES)) expect(declared[key]).toBeUndefined();
   });
 
@@ -1948,13 +2009,16 @@ describe("keys of the list shortcuts", () => {
   });
 });
 
-describe("screen and menu switches", () => {
-  it("starts with every switch on, keeps a change, and tells the app", async () => {
+describe("switches under headings", () => {
+  it("starts with every switch at its default, keeps a change, and tells the app", async () => {
     const { rpc, harness } = await setup();
     type Prefs = { prefs: Record<string, boolean> };
     const initial = await rpc<Prefs>("uiPrefs");
     expect(Object.keys(initial.prefs).sort()).toEqual(Object.keys(UI_SWITCHES).sort());
-    expect(Object.values(initial.prefs).every(Boolean)).toBe(true);
+    // All on but one: a push for every new todo is opt-in.
+    expect(Object.entries(initial.prefs).filter(([, on]) => !on)).toEqual([
+      ["notifyNew", false],
+    ]);
 
     await rpc<Prefs>("setUiPrefs", { prefs: { showComposerChip: false } });
     const saved = await rpc<Prefs>("setUiPrefs", { prefs: { hotkeys: false, bogus: false } });

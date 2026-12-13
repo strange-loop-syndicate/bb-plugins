@@ -537,7 +537,7 @@ export class TodoStore {
 
   /**
    * The thread's agent finished a turn. Record what it said on the todos the
-   * reply is for, and return how many got it.
+   * reply is for, and return those todos as they are now.
    *
    * `named` holds the todos the reply names itself. When it names any that
    * this thread owns and the user has sent something on, the reply goes to
@@ -549,8 +549,8 @@ export class TodoStore {
     text: string | null,
     named: readonly number[],
     nowMs: number,
-  ): number {
-    const apply = this.db.transaction((): number => {
+  ): Todo[] {
+    const apply = this.db.transaction((): Todo[] => {
       const rows = this.db
         .prepare("SELECT * FROM todos WHERE thread_id = ?")
         .all(threadId) as TodoRow[];
@@ -562,7 +562,7 @@ export class TodoStore {
               (row) => named.includes(row.id) && hasUserInput(row),
             );
       const receivers = text === null ? [] : targets.length > 0 ? targets : armed;
-      let recorded = 0;
+      const recorded: Todo[] = [];
       for (const row of receivers) {
         const { history } = toTodo(row);
         const last = history.at(-1);
@@ -587,7 +587,7 @@ export class TodoStore {
              WHERE id = ?`,
           )
           .run(JSON.stringify(next), row.id);
-        recorded += 1;
+        recorded.push(this.require(row.id));
       }
       // The turn that carried these messages is over, with or without a
       // reply for each. A message still in the queue keeps waiting.

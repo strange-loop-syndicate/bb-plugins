@@ -1,16 +1,41 @@
-// Switches for the plugin's screens and menus. They sit under their own
-// headings on the plugin's settings page, so the plugin stores them itself
-// instead of in BB's flat settings list. The server keeps them; the app reads
-// them to leave a part out. All are on by default. Shared by the server and
-// the app, so it must not import the server SDK.
+// Switches for notifications and for the plugin's screens and menus. They
+// sit under their own headings on the plugin's settings page, so the plugin
+// stores them itself instead of in BB's flat settings list. The server keeps
+// them and reads the notification ones; the app reads the rest to leave a
+// part out. Each is on unless it says otherwise. Shared by the server and the
+// app, so it must not import the server SDK.
 
 interface UiSwitch {
   label: string;
   description: string;
+  /** Off until the user turns it on. */
+  offByDefault?: true;
 }
 
 /** Each switch, in the order its section lists them. */
 export const UI_SWITCHES = {
+  notifyUrgent: {
+    label: "An urgent todo arrives",
+    description: "An agent adds an urgent todo, or raises one to urgent.",
+  },
+  notifyNew: {
+    label: "A high or normal todo arrives",
+    description: "An agent adds a todo that is not urgent.",
+    offByDefault: true,
+  },
+  notifyUpdate: {
+    label: "An agent updates a todo",
+    description: "With the agent's note on what changed.",
+  },
+  notifyReopen: {
+    label: "A todo comes back",
+    description: "An agent reopens a todo, or a todo you deferred is due again.",
+  },
+  notifyReply: {
+    label: "An agent replies",
+    description:
+      "The agent's chat reply to your answer or note. When the same turn already updated or reopened the todo, that notification is the only one.",
+  },
   showSidebarBadge: {
     label: "Count on the sidebar's Todos icon",
     description:
@@ -74,6 +99,13 @@ export const UI_SWITCH_KEYS = Object.keys(UI_SWITCHES) as UiSwitchKey[];
 /** The headed sections of the settings page, in order, and their switches. */
 export const UI_SECTIONS = [
   {
+    id: "notify",
+    title: "Notifications",
+    description:
+      "When to send a push notification. They go through the Push Notifications plugin.",
+    switches: ["notifyUrgent", "notifyNew", "notifyUpdate", "notifyReopen", "notifyReply"],
+  },
+  {
     id: "where",
     title: "Where todos show",
     description: "The places outside the Todos page that show todos or their count.",
@@ -112,12 +144,16 @@ export const UI_SECTIONS = [
 
 export type UiSectionId = (typeof UI_SECTIONS)[number]["id"];
 
-/** The stored form: a switch left out is on. */
+/** The stored form: a switch left out has its default. */
 export type StoredUiPrefs = Partial<Record<string, boolean>>;
 
-/** The switches from their stored form. A missing or odd value counts as on. */
+/** The switches from their stored form. A missing or odd value is the default. */
 export function readUiPrefs(stored: StoredUiPrefs | null | undefined): UiPrefs {
   const prefs = {} as UiPrefs;
-  for (const key of UI_SWITCH_KEYS) prefs[key] = stored?.[key] !== false;
+  for (const key of UI_SWITCH_KEYS) {
+    const value = stored?.[key];
+    const fallback = !(UI_SWITCHES[key] as UiSwitch).offByDefault;
+    prefs[key] = typeof value === "boolean" ? value : fallback;
+  }
   return prefs;
 }
