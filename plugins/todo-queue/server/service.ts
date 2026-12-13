@@ -70,6 +70,9 @@ export interface NotifyPolicy {
   replied: boolean;
 }
 
+/** What happened to a todo, in the first word of its notification. */
+type NotifyAction = "Urgent" | "New" | "Updated" | "Reopened" | "Back" | "Reply";
+
 /** What one question got from the user, before it is checked. */
 export interface AnswerInput {
   option: number | null;
@@ -169,11 +172,7 @@ export class TodoService {
     if (todo.priority === "urgent") {
       if (policy.notify.urgent) this.pushUrgent(todo);
     } else if (policy.notify.created) {
-      this.push(todo, {
-        title: `New todo: ${todo.title}`,
-        body: todo.recommendation ?? "",
-        threadId: todo.threadId,
-      });
+      this.push(todo, "New", todo.recommendation ?? "");
     }
     return {
       todo,
@@ -230,11 +229,7 @@ export class TodoService {
     if (becameUrgent && policy.notify.urgent) {
       this.pushUrgent(updated);
     } else if (policy.notify.updated) {
-      this.push(updated, {
-        title: `Todo updated: ${updated.title}`,
-        body: note,
-        threadId: updated.threadId,
-      });
+      this.push(updated, "Updated", note);
     }
     return updated;
   }
@@ -359,11 +354,7 @@ export class TodoService {
       this.pushUrgent(reopened);
     } else if (policy.notify.reopened) {
       // The user had closed it: they would not look for it on their own.
-      this.push(reopened, {
-        title: `Todo reopened: ${reopened.title}`,
-        body: note,
-        threadId: reopened.threadId,
-      });
+      this.push(reopened, "Reopened", note);
     }
     return { todo: reopened, earlierAnswer };
   }
@@ -548,11 +539,7 @@ export class TodoService {
     const policy = await this.deps.policy();
     if (policy.notify.reopened) {
       for (const todo of due) {
-        this.push(todo, {
-          title: `Todo is back: ${todo.title}`,
-          body: todo.recommendation ?? "",
-          threadId: todo.threadId,
-        });
+        this.push(todo, "Back", todo.recommendation ?? "");
       }
     }
     return due.length;
@@ -595,11 +582,7 @@ export class TodoService {
       // user, and the reply is in the todo's history when they open it.
       if (alreadyNotifiedThisTurn(todo, notify)) continue;
       const reply = todo.history.at(-1);
-      this.push(todo, {
-        title: `Reply on todo: ${todo.title}`,
-        body: reply?.text ?? "",
-        threadId: todo.threadId,
-      });
+      this.push(todo, "Reply", reply?.text ?? "");
     }
   }
 
@@ -775,15 +758,19 @@ export class TodoService {
   }
 
   private pushUrgent(todo: Todo): void {
-    this.push(todo, {
-      title: `Urgent todo: ${todo.title}`,
-      body: todo.recommendation ?? "",
-      threadId: todo.threadId,
-    });
+    this.push(todo, "Urgent", todo.recommendation ?? "");
   }
 
-  /** Fire a notification without holding the caller up on it. */
-  private push(todo: Todo, notification: Notification): void {
+  /**
+   * Fire a notification without holding the caller up on it. The title is
+   * the todo's; the text says what happened, then the detail.
+   */
+  private push(todo: Todo, action: NotifyAction, text: string): void {
+    const notification: Notification = {
+      title: todo.title,
+      body: `[${action}] ${text}`.trim(),
+      threadId: todo.threadId,
+    };
     this.deps.notify(notification).catch((cause: unknown) => {
       const reason = cause instanceof Error ? cause.message : String(cause);
       this.deps.warn(`Todo #${todo.id}: notification failed: ${reason}`);

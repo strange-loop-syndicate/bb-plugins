@@ -739,8 +739,9 @@ describe("sending without closing", () => {
     expect(pushes[1]).toMatchObject({
       method: "notifications.send",
       input: {
-        title: "Todo updated: Pick the queue backend",
-        body: "Migrated; 2k jobs/s holds",
+        // The todo's own title; the text starts with what happened.
+        title: "Pick the queue backend",
+        body: "[Updated] Migrated; 2k jobs/s holds",
         threadId: "thr_a",
       },
     });
@@ -846,8 +847,8 @@ describe("the agent's chat reply", () => {
     expect(pushes[0]).toMatchObject({
       method: "notifications.send",
       input: {
-        title: "Reply on todo: Pick the queue backend",
-        body: "About $20 a month.",
+        title: "Pick the queue backend",
+        body: "[Reply] About $20 a month.",
         threadId: "thr_a",
       },
     });
@@ -857,9 +858,9 @@ describe("the agent's chat reply", () => {
     await tool("user_todo_update", { id: 1, note: "Setup is an hour", points: ["One hour"] });
     await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Updated the todo."));
     await flush();
-    expect(pushes.map((push) => (push as { input: { title: string } }).input.title)).toEqual([
-      "Reply on todo: Pick the queue backend",
-      "Todo updated: Pick the queue backend",
+    expect(pushes.map((push) => (push as { input: { body: string } }).input.body)).toEqual([
+      "[Reply] About $20 a month.",
+      "[Updated] Setup is an hour",
     ]);
   });
 
@@ -871,7 +872,7 @@ describe("the agent's chat reply", () => {
     await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "About $20 a month."));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(pushes).toHaveLength(1);
-    expect(pushes[0]).toMatchObject({ input: { title: "Reply on todo: Pick the queue backend" } });
+    expect(pushes[0]).toMatchObject({ input: { body: "[Reply] About $20 a month." } });
   });
 
   it("stays quiet about replies when that switch is off", async () => {
@@ -1119,13 +1120,13 @@ describe("reopening", () => {
     // The user hears of the reply, then of the reopening: they had closed it.
     expect(pushes).toHaveLength(2);
     expect(pushes[0]).toMatchObject({
-      input: { title: "Reply on todo: Pick the queue backend", body: "Noted, moving to BullMQ." },
+      input: { title: "Pick the queue backend", body: "[Reply] Noted, moving to BullMQ." },
     });
     expect(pushes[1]).toMatchObject({
       method: "notifications.send",
       input: {
-        title: "Todo reopened: Pick the queue backend",
-        body: "Which Redis: the shared one or a new one?",
+        title: "Pick the queue backend",
+        body: "[Reopened] Which Redis: the shared one or a new one?",
         threadId: "thr_a",
       },
     });
@@ -1350,7 +1351,11 @@ describe("deferring", () => {
     await harness.behavior.runSchedule("deferred-todos");
     expect(pushes).toHaveLength(1);
     expect(pushes[0]).toMatchObject({
-      input: { title: "Todo is back: Pick the queue backend", threadId: "thr_a" },
+      input: {
+        title: "Pick the queue backend",
+        body: expect.stringMatching(/^\[Back\] ./),
+        threadId: "thr_a",
+      },
     });
     expect(harness.inspection.realtimeSignals.length).toBe(before + 1);
 
@@ -1706,7 +1711,11 @@ describe("the queue across threads", () => {
     expect(pushes[0]).toMatchObject({
       pluginId: "push-notifications",
       method: "notifications.send",
-      input: { title: "Urgent todo: Prod is down", threadId: "thr_a" },
+      input: {
+        title: "Prod is down",
+        body: expect.stringMatching(/^\[Urgent\] ./),
+        threadId: "thr_a",
+      },
     });
   });
 
@@ -1715,7 +1724,11 @@ describe("the queue across threads", () => {
     await tool("user_todo_add", { ...decide, priority: "high" });
     expect(pushes).toHaveLength(1);
     expect(pushes[0]).toMatchObject({
-      input: { title: "New todo: Pick the queue backend", threadId: "thr_a" },
+      input: {
+        title: "Pick the queue backend",
+        body: expect.stringMatching(/^\[New\] ./),
+        threadId: "thr_a",
+      },
     });
   });
 
