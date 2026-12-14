@@ -97,6 +97,8 @@ export interface ServiceDeps {
   threadTitle(threadId: string): Promise<string | null>;
   /** The machine the thread runs on, or null when it cannot be read. */
   threadHost(threadId: string): Promise<string | null>;
+  /** The project's name, or null when it cannot be read. */
+  projectName(projectId: string): Promise<string | null>;
   /**
    * Post a message into the thread. Rejects when it cannot be delivered.
    * `messageSeq` is the message's place in the thread once it is there.
@@ -763,18 +765,26 @@ export class TodoService {
 
   /**
    * Fire a notification without holding the caller up on it. The title is
-   * the todo's; the text says what happened, then the detail.
+   * the todo's; the text starts with the project and what happened, as in
+   * "[Ops, Updated]", then the detail. Without a project name it says only
+   * what happened.
    */
   private push(todo: Todo, action: NotifyAction, text: string): void {
-    const notification: Notification = {
-      title: todo.title,
-      body: `[${action}] ${text}`.trim(),
-      threadId: todo.threadId,
-    };
-    this.deps.notify(notification).catch((cause: unknown) => {
+    void this.sendPush(todo, action, text).catch((cause: unknown) => {
       const reason = cause instanceof Error ? cause.message : String(cause);
       this.deps.warn(`Todo #${todo.id}: notification failed: ${reason}`);
     });
+  }
+
+  private async sendPush(todo: Todo, action: NotifyAction, text: string): Promise<void> {
+    const project = await this.deps.projectName(todo.projectId);
+    const tag = project === null ? action : `${project}, ${action}`;
+    const notification: Notification = {
+      title: todo.title,
+      body: `[${tag}] ${text}`.trim(),
+      threadId: todo.threadId,
+    };
+    await this.deps.notify(notification);
   }
 
   private ownTodo(caller: CallerThread, id: number): Todo {
