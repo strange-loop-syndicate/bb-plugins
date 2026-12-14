@@ -42,6 +42,8 @@ async function setup(
     prefs?: Record<string, boolean>;
     send?: (call: SendCall) => Promise<unknown>;
     thread?: (threadId: string) => ReturnType<typeof makeThreadResponse>;
+    /** The project's name; null makes the lookup fail. Defaults to "Ops". */
+    projectName?: string | null;
   } = {},
 ) {
   const sent: SendCall[] = [];
@@ -76,6 +78,12 @@ async function setup(
           return options.send === undefined
             ? { ok: true, delivery: "sent", messageSequence: 1 }
             : options.send(call);
+        },
+      },
+      projects: {
+        get: async ({ projectId }: { projectId: string }) => {
+          if (options.projectName === null) throw new Error("no such project");
+          return { id: projectId, name: options.projectName ?? "Ops" } as never;
         },
       },
       environments: {
@@ -739,9 +747,9 @@ describe("sending without closing", () => {
     expect(pushes[1]).toMatchObject({
       method: "notifications.send",
       input: {
-        // The todo's own title; the text starts with what happened.
+        // The todo's own title; the text starts with the project and what happened.
         title: "Pick the queue backend",
-        body: "[Updated] Migrated; 2k jobs/s holds",
+        body: "[Ops, Updated] Migrated; 2k jobs/s holds",
         threadId: "thr_a",
       },
     });
@@ -751,6 +759,14 @@ describe("sending without closing", () => {
       ["user", "note"],
       ["agent", "update"],
     ]);
+  });
+
+  it("leaves the project out of the text when it cannot be read", async () => {
+    const { tool, pushes } = await setup({ projectName: null });
+    await tool("user_todo_add", decide);
+    await tool("user_todo_update", { id: 1, note: "First pass", priority: "high" });
+    await vi.waitFor(() => expect(pushes).toHaveLength(1));
+    expect(pushes[0]).toMatchObject({ input: { body: "[Updated] First pass" } });
   });
 
   it("stays quiet about updates when that switch is off", async () => {
@@ -848,7 +864,7 @@ describe("the agent's chat reply", () => {
       method: "notifications.send",
       input: {
         title: "Pick the queue backend",
-        body: "[Reply] About $20 a month.",
+        body: "[Ops, Reply] About $20 a month.",
         threadId: "thr_a",
       },
     });
@@ -859,8 +875,8 @@ describe("the agent's chat reply", () => {
     await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Updated the todo."));
     await flush();
     expect(pushes.map((push) => (push as { input: { body: string } }).input.body)).toEqual([
-      "[Reply] About $20 a month.",
-      "[Updated] Setup is an hour",
+      "[Ops, Reply] About $20 a month.",
+      "[Ops, Updated] Setup is an hour",
     ]);
   });
 
@@ -872,7 +888,7 @@ describe("the agent's chat reply", () => {
     await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "About $20 a month."));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(pushes).toHaveLength(1);
-    expect(pushes[0]).toMatchObject({ input: { body: "[Reply] About $20 a month." } });
+    expect(pushes[0]).toMatchObject({ input: { body: "[Ops, Reply] About $20 a month." } });
   });
 
   it("stays quiet about replies when that switch is off", async () => {
@@ -1120,13 +1136,13 @@ describe("reopening", () => {
     // The user hears of the reply, then of the reopening: they had closed it.
     expect(pushes).toHaveLength(2);
     expect(pushes[0]).toMatchObject({
-      input: { title: "Pick the queue backend", body: "[Reply] Noted, moving to BullMQ." },
+      input: { title: "Pick the queue backend", body: "[Ops, Reply] Noted, moving to BullMQ." },
     });
     expect(pushes[1]).toMatchObject({
       method: "notifications.send",
       input: {
         title: "Pick the queue backend",
-        body: "[Reopened] Which Redis: the shared one or a new one?",
+        body: "[Ops, Reopened] Which Redis: the shared one or a new one?",
         threadId: "thr_a",
       },
     });
@@ -1353,7 +1369,7 @@ describe("deferring", () => {
     expect(pushes[0]).toMatchObject({
       input: {
         title: "Pick the queue backend",
-        body: expect.stringMatching(/^\[Back\] ./),
+        body: expect.stringMatching(/^\[Ops, Back\] ./),
         threadId: "thr_a",
       },
     });
@@ -1713,7 +1729,7 @@ describe("the queue across threads", () => {
       method: "notifications.send",
       input: {
         title: "Prod is down",
-        body: expect.stringMatching(/^\[Urgent\] ./),
+        body: expect.stringMatching(/^\[Ops, Urgent\] ./),
         threadId: "thr_a",
       },
     });
@@ -1726,7 +1742,7 @@ describe("the queue across threads", () => {
     expect(pushes[0]).toMatchObject({
       input: {
         title: "Pick the queue backend",
-        body: expect.stringMatching(/^\[New\] ./),
+        body: expect.stringMatching(/^\[Ops, New\] ./),
         threadId: "thr_a",
       },
     });

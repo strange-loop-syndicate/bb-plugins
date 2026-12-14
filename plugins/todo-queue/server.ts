@@ -225,6 +225,16 @@ export default async function plugin(bb: BbPluginApi) {
         return null;
       }
     },
+    async projectName(projectId) {
+      try {
+        const project = await bb.sdk.projects.get({ projectId });
+        const name = project.name.trim();
+        return name === "" ? null : name;
+      } catch {
+        // The notification still says what happened, without the project.
+        return null;
+      }
+    },
     async threadHost(threadId) {
       try {
         const thread = await bb.sdk.threads.get({ threadId });
