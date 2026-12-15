@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { loadDraft, saveDraft } from "@/lib/draft-store";
+import { isSectionOpen, saveSectionOpen } from "@/lib/section-store";
 import { useUiPrefs } from "@/hooks/use-ui-prefs";
 import { ReplyBox, ReplyPill, useQuotableSelection, type QuoteSpot } from "./quote-reply";
 import { useKeymapValue } from "@/hooks/use-keymap";
@@ -1560,8 +1561,22 @@ export function TodoCard({
     clearSpot();
     document.getSelection()?.removeAllRanges();
   };
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  // Open sections stay open when the user leaves the queue and comes back.
+  const pluginId = experimental_usePluginId();
+  const [detailsOpen, setDetailsShown] = useState(() =>
+    isSectionOpen(pluginId, "details", todo.id),
+  );
+  const [historyOpen, setHistoryShown] = useState(() =>
+    isSectionOpen(pluginId, "history", todo.id),
+  );
+  const setDetailsOpen = (next: boolean) => {
+    setDetailsShown(next);
+    saveSectionOpen(pluginId, "details", todo.id, next);
+  };
+  const setHistoryOpen = (next: boolean) => {
+    setHistoryShown(next);
+    saveSectionOpen(pluginId, "history", todo.id, next);
+  };
   const prefs = useUiPrefs();
   const keymap = useKeymapValue();
   const focusCard = () => article.current?.focus({ preventScroll: true });
