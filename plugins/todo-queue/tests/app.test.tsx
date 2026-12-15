@@ -825,6 +825,35 @@ describe("the Todos page", () => {
     expect(card.textContent).toContain("Benchmark table goes here");
   });
 
+  it("keeps details and history open after leaving the queue", async () => {
+    const todo = () =>
+      makeTodo({
+        details: "Benchmark table goes here",
+        history: [historyEntry({ atMs: Date.now() - 5 * 60_000 })],
+      });
+    const expanded = (card: HTMLElement) =>
+      ["Details", "History (1)"].map((name) =>
+        within(card).getByRole("button", { name }).getAttribute("aria-expanded"),
+      );
+    const first = renderPage([todo()]);
+    const card = await first.slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Details" }));
+    fireEvent.click(within(card).getByRole("button", { name: "History (1)" }));
+
+    // The user looks at another tab: the card is built anew on return.
+    first.slot.unmount();
+    const second = renderPage([todo()]);
+    const again = await second.slot.findByRole("article");
+    expect(expanded(again)).toEqual(["true", "true"]);
+    expect(again.textContent).toContain("Benchmark table goes here");
+
+    // Shut again, they stay shut.
+    fireEvent.click(within(again).getByRole("button", { name: "Details" }));
+    second.slot.unmount();
+    const third = await renderPage([todo()]).slot.findByRole("article");
+    expect(expanded(third)).toEqual(["false", "true"]);
+  });
+
   it("opens the thread a todo belongs to", async () => {
     const { slot } = renderPage([makeTodo()]);
     const card = await slot.findByRole("article");

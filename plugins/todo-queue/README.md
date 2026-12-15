@@ -42,6 +42,7 @@ Both screenshots show made-up projects and todos.
 - **The newest message** also shows under the title. A long one is cut to a few lines, and **More** opens the rest in place.
 - **Send again** appears when a thread could not be reached. The answer is kept.
 - **An answer you have not sent** stays in the form: what you picked and typed is kept in your browser, so a reload or a look at another thread does not lose it. It is dropped once sent, or after 30 days.
+- **Open Details and History** stay open: your browser remembers which todos you opened them on, so leaving the queue and coming back does not shut them.
 - **Reopened** marks a todo the agent opened again after you answered it, with its reason on top and your earlier answer in the history. You can turn reopening off in the settings. A todo you dismissed is never reopened.
 - **Dismiss** closes a todo without an answer and tells the thread to stop waiting.
 
@@ -206,6 +207,7 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `lib/keys.ts` | Which control a key press belongs to |
 | `shared/keymap.ts`, `hooks/use-keymap.ts`, `components/keyboard-settings.tsx` | The keys of the shortcuts: defaults, matching, the line under the list, and the settings section that changes them |
 | `lib/draft-store.ts` | Keeps an unsent answer in the browser |
+| `lib/section-store.ts` | Remembers which todos have Details or History open |
 | `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message or a selected passage, and the text the agent reads for it |
 | `shared/ui-settings.ts`, `hooks/use-ui-prefs.ts`, `components/switch-settings.tsx` | The switches for screens and menus: their sections on the settings page, their storage on the server, and how the app reads them |
 | `components/todo-request-card.tsx` | The note card behind Create a todo |
