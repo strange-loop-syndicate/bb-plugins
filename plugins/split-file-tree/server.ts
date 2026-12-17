@@ -4,6 +4,7 @@ import { hostContract, hostSignals } from "./host-contract";
 import { invalidateListings, listDir } from "./src/listing";
 import { canonicalRelative, rootRules } from "./src/paths";
 import { resolveRoot } from "./src/roots";
+import { syncSidebarFooterButton } from "./src/sidebar-footer";
 import { resolveThreadRoots } from "./src/workspaces";
 
 export { rpcContract } from "./contract";
@@ -15,7 +16,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     experimental_signals: hostSignals,
   });
 
-  bb.settings.define({
+  const settings = bb.settings.define({
     openByDefault: {
       type: "boolean",
       label: "Show the split file tree when BB opens",
@@ -26,6 +27,38 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       label: "Show hidden and ignored folders (.git, node_modules, …)",
       default: false,
     },
+    showTitleBarButton: {
+      type: "boolean",
+      label: "Show toggle button in window title bar",
+      default: true,
+    },
+    showThreadHeaderButton: {
+      type: "boolean",
+      label: "Show Files button in thread header",
+      default: true,
+    },
+    showNewThreadButton: {
+      type: "boolean",
+      label: "Show toggle button in New Thread composer",
+      default: true,
+    },
+    showSidebarFooterButton: {
+      type: "boolean",
+      label: "Show toggle button in sidebar footer",
+      default: true,
+    },
+  });
+
+  settings.onChange((next, previous) => {
+    if (next.showSidebarFooterButton !== previous.showSidebarFooterButton) {
+      void syncSidebarFooterButton(bb, next.showSidebarFooterButton !== false);
+    }
+  });
+
+  void settings.get().then((current) => {
+    if (current.showSidebarFooterButton === false) {
+      return syncSidebarFooterButton(bb, false);
+    }
   });
 
   const offWatch = host.experimental_onSignal("directoriesChanged", ({ hostId, payload }) => {

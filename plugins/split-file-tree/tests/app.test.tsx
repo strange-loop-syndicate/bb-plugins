@@ -7,6 +7,15 @@ const contextState = {
   projectId: "proj_alpha" as string | null,
 };
 
+const settingsState: Record<string, unknown> = {
+  openByDefault: true,
+  showSkipped: false,
+  showTitleBarButton: true,
+  showThreadHeaderButton: true,
+  showNewThreadButton: true,
+  showSidebarFooterButton: true,
+};
+
 const rpcCall = vi.fn();
 const tabsGet = vi.fn();
 const tabsUpdate = vi.fn();
@@ -16,7 +25,9 @@ const selectTab = vi.fn(() => true);
 
 vi.mock("@get-bb/plugin-sdk/app", () => ({
   useBbContext: () => ({ ...contextState }),
-  useSettings: () => ({ values: { openByDefault: true, showSkipped: false }, isLoading: false }),
+  useSettings: () => ({ values: { ...settingsState }, isLoading: false }),
+  useBbNavigate: () => ({ experimental_openFilePreview: openFilePreview }),
+  experimental_useAppPanel: () => ({ selectTab }),
   useRpc: () => ({ call: rpcCall }),
   useRealtime: () => undefined,
   useRealtimeConnectionState: () => "disconnected",
@@ -30,6 +41,7 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   experimental_Icon: ({ name }: { name: string }) => <span data-icon={name} />,
 }));
 
+import { NewThreadFileTreeAction } from "../components/NewThreadFileTreeAction";
 import { SplitFileTreeRail } from "../components/SplitFileTreeRail";
 import { clearEditorPluginCacheForTests } from "../lib/editor-plugins";
 import { PREVIEW_OPENER_ID } from "../lib/open-file";
@@ -59,6 +71,8 @@ describe("SplitFileTreeRail", () => {
 
     contextState.threadId = "thr_alpha";
     contextState.projectId = "proj_alpha";
+    settingsState.showTitleBarButton = true;
+    settingsState.showNewThreadButton = true;
 
     unregisterA = registerSurfaceHandle("thr_alpha", {
       navigate: { experimental_openFilePreview: openFilePreview } as never,
@@ -300,5 +314,15 @@ describe("SplitFileTreeRail", () => {
       title: "notes.md",
     });
     expect(selectTab).toHaveBeenCalledWith(updateArg.tabs[0].id);
+  });
+
+  it("hides the New Thread composer button when showNewThreadButton is false", () => {
+    settingsState.showNewThreadButton = false;
+    const { rerender } = render(<NewThreadFileTreeAction />);
+    expect(screen.queryByRole("button", { name: "Show split file tree" })).toBeNull();
+
+    settingsState.showNewThreadButton = true;
+    rerender(<NewThreadFileTreeAction />);
+    expect(screen.getByRole("button", { name: "Show split file tree" })).toBeTruthy();
   });
 });

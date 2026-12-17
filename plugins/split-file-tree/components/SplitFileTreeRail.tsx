@@ -92,6 +92,8 @@ export function SplitFileTreeRail() {
   if (!ready) return null;
 
   const framed = frame !== null && !compact;
+  const showTitleBarButton = values?.showTitleBarButton !== false;
+  const useTitleBar = framed && showTitleBarButton;
   const bothExpanded = !collapsed.thread && !collapsed.project;
 
   const headerControls = (
@@ -114,7 +116,7 @@ export function SplitFileTreeRail() {
 
   return (
     <>
-      {framed ? (
+      {useTitleBar ? (
         <TitleBarFileTreeToggle
           open={railOpen}
           railWidthPx={railWidthPx}
@@ -157,7 +159,7 @@ export function SplitFileTreeRail() {
             )}
             style={framed ? { borderColor: "var(--border-seam)" } : undefined}
           >
-            {framed ? null : (
+            {useTitleBar ? null : (
               <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-sidebar-border px-1.5">
                 {headerControls}
                 <Button

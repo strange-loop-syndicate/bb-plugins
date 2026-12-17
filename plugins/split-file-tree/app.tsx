@@ -1,6 +1,7 @@
 import {
   definePluginApp,
   experimental_THREAD_ACTION_GROUPS,
+  useSettings,
 } from "@get-bb/plugin-sdk/app";
 import { NewThreadFileTreeAction } from "@/components/NewThreadFileTreeAction";
 import { SplitFileTreeRail } from "@/components/SplitFileTreeRail";
@@ -30,13 +31,20 @@ export default definePluginApp((app) => {
     icon: "FolderTree",
     group: experimental_THREAD_ACTION_GROUPS.open,
     placement: "header",
-    item: () => ({
-      label: "Files",
-      icon: "FolderTree",
-      run: () => {
-        toggleRailOpen();
-      },
-    }),
+    useData: () => {
+      const { values } = useSettings();
+      return values?.showThreadHeaderButton !== false;
+    },
+    item: ({ data }) =>
+      data
+        ? {
+            label: "Files",
+            icon: "FolderTree",
+            run: () => {
+              toggleRailOpen();
+            },
+          }
+        : null,
   });
 
   app.slots.sidebarFooterAction({

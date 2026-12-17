@@ -27,6 +27,10 @@ bb plugin install .
 
 - **Show the split file tree when BB opens** (`openByDefault`, default `true`)
 - **Show hidden and ignored folders** (`showSkipped`, default `false`)
+- **Show toggle button in window title bar** (`showTitleBarButton`, default `true`)
+- **Show Files button in thread header** (`showThreadHeaderButton`, default `true`)
+- **Show toggle button in New Thread composer** (`showNewThreadButton`, default `true`)
+- **Show toggle button in sidebar footer** (`showSidebarFooterButton`, default `true`)
 
 ---
 
