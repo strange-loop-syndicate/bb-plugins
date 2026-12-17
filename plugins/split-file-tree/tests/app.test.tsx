@@ -212,6 +212,9 @@ describe("SplitFileTreeRail", () => {
     const threadFile = await screen.findByRole("button", { name: "notes.md" });
     const projectFile = await screen.findByRole("button", { name: "index.ts" });
 
+    expect(screen.getByText("notes.md").className).toContain("whitespace-nowrap");
+    expect(screen.getByText("notes.md").className).not.toContain("truncate");
+
     expect(screen.queryByText("Alpha task")).toBeNull();
     expect(screen.getByText("Alpha Project")).toBeTruthy();
     expect(screen.getByRole("separator", { name: /Resize thread and project panels/i })).toBeTruthy();

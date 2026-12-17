@@ -65,7 +65,7 @@ function TreeRow({
           onClick={onActivate}
           title={entry.relativePath}
           className={cn(
-            "flex w-full min-w-0 items-center gap-1 rounded-md py-0.5 pr-1 text-left text-xs leading-5",
+            "flex w-full items-center gap-1 rounded-md py-0.5 pr-2 text-left text-xs leading-5",
             "hover:bg-state-hover",
             isSelected && "bg-state-active font-medium",
           )}
@@ -87,7 +87,7 @@ function TreeRow({
           ) : (
             <FileTypeIcon name={entry.name} className="size-3" />
           )}
-          <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+          <span className="whitespace-nowrap">{entry.name}</span>
         </button>
       </FileContextMenu>
 
@@ -220,18 +220,20 @@ export function FileTreeSection({
           ) : rootDir.entries.length === 0 ? (
             <p className="px-1.5 py-2 text-[11px] text-muted-foreground">{emptyMessage}</p>
           ) : (
-            rootDir.entries.map((entry) => (
-              <TreeRow
-                key={`${root.rootId}:${entry.relativePath}`}
-                entry={entry}
-                depth={0}
-                workspace={root}
-                tree={tree}
-                editorOpeners={editorOpeners}
-                editorsLoading={editorsLoading}
-                onContextMenuOpen={onContextMenuOpen}
-              />
-            ))
+            <div className="w-max min-w-full">
+              {rootDir.entries.map((entry) => (
+                <TreeRow
+                  key={`${root.rootId}:${entry.relativePath}`}
+                  entry={entry}
+                  depth={0}
+                  workspace={root}
+                  tree={tree}
+                  editorOpeners={editorOpeners}
+                  editorsLoading={editorsLoading}
+                  onContextMenuOpen={onContextMenuOpen}
+                />
+              ))}
+            </div>
           )}
         </div>
       )}
