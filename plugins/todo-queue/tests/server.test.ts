@@ -85,6 +85,11 @@ async function setup(
           if (options.projectName === null) throw new Error("no such project");
           return { id: projectId, name: options.projectName ?? "Ops" } as never;
         },
+        list: async () =>
+          [
+            { id: "proj_1", name: "Ops", kind: "standard" },
+            { id: "proj_home", name: "Personal", kind: "personal" },
+          ] as never,
       },
       environments: {
         get: async ({ environmentId }: { environmentId: string }) =>
@@ -1746,6 +1751,31 @@ describe("the queue across threads", () => {
         threadId: "thr_a",
       },
     });
+  });
+
+  it("sends nothing for a project whose notifications are off", async () => {
+    const { tool, rpc, pushes, harness } = await setup();
+    type Projects = { projects: { id: string; name: string; personal: boolean; on: boolean }[] };
+    expect((await rpc<Projects>("projectNotify")).projects).toEqual([
+      { id: "proj_1", name: "Ops", personal: false, on: true },
+      { id: "proj_home", name: "Personal", personal: true, on: true },
+    ]);
+
+    const off = await rpc<Projects>("setProjectNotify", { projectId: "proj_1", on: false });
+    expect(off.projects.map((project) => project.on)).toEqual([false, true]);
+    expect(harness.inspection.realtimeSignals.map((signal) => signal.channel)).toContain(
+      "project-notify-changed",
+    );
+    await tool("user_todo_add", { ...decide, priority: "urgent" });
+    // The send is not awaited by the tool; give it the same chance it has
+    // when the project is on.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pushes).toEqual([]);
+
+    await rpc<Projects>("setProjectNotify", { projectId: "proj_1", on: true });
+    await tool("user_todo_add", { ...decide, title: "Second", priority: "urgent" });
+    await vi.waitFor(() => expect(pushes).toHaveLength(1));
+    expect(pushes[0]).toMatchObject({ input: { title: "Second" } });
   });
 
   it("sends no notification when the setting is off", async () => {

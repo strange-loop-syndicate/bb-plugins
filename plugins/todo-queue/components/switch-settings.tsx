@@ -37,25 +37,12 @@ export function SwitchList({ switches }: { switches: readonly UiSwitchKey[] }) {
                   {UI_SWITCHES[key].description}
                 </div>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={on}
-                aria-labelledby={labelId}
+              <SwitchButton
+                on={on}
+                labelId={labelId}
                 disabled={busy !== null}
                 onClick={() => flip(key)}
-                className={cn(
-                  "relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50",
-                  on ? "bg-primary" : "bg-muted-foreground/30",
-                )}
-              >
-                <span
-                  className={cn(
-                    "inline-block size-4 rounded-full bg-background shadow transition-transform",
-                    on ? "translate-x-4" : "translate-x-0",
-                  )}
-                />
-              </button>
+              />
             </li>
           );
         })}
@@ -66,5 +53,40 @@ export function SwitchList({ switches }: { switches: readonly UiSwitchKey[] }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** One on/off switch, named by the element with id labelId. */
+export function SwitchButton({
+  on,
+  labelId,
+  disabled,
+  onClick,
+}: {
+  on: boolean;
+  labelId: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-labelledby={labelId}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50",
+        on ? "bg-primary" : "bg-muted-foreground/30",
+      )}
+    >
+      <span
+        className={cn(
+          "inline-block size-4 rounded-full bg-background shadow transition-transform",
+          on ? "translate-x-4" : "translate-x-0",
+        )}
+      />
+    </button>
   );
 }

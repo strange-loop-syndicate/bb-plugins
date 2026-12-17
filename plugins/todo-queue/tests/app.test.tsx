@@ -59,6 +59,8 @@ interface Backend {
   savedKeymaps: Record<string, string>[];
   /** The stored screen and menu switches. */
   uiPrefs: Record<string, boolean>;
+  /** The ids of the projects whose notifications are off. */
+  mutedProjects: string[];
 }
 
 function renderWith(
@@ -86,6 +88,7 @@ function renderWith(
     closeAnswered: false,
     keymap: options.keymap ?? {},
     savedKeymaps: [],
+    mutedProjects: [],
     uiPrefs: Object.fromEntries(
       Object.entries(options.settings ?? {}).filter(
         (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
@@ -156,9 +159,23 @@ function renderWith(
         backend.uiPrefs = { ...backend.uiPrefs, ...input.prefs };
         return { prefs: readUiPrefs(backend.uiPrefs) };
       },
+      projectNotify: () => ({ projects: projectNotify(backend) }),
+      setProjectNotify: (input: { projectId: string; on: boolean }) => {
+        backend.mutedProjects = input.on
+          ? backend.mutedProjects.filter((id) => id !== input.projectId)
+          : [...backend.mutedProjects, input.projectId];
+        return { projects: projectNotify(backend) };
+      },
     } as never,
   });
   return { slot, backend };
+}
+
+function projectNotify(backend: Backend) {
+  return [
+    { id: "proj_ops", name: "Ops", personal: false },
+    { id: "proj_personal", name: "Personal", personal: true },
+  ].map((project) => ({ ...project, on: !backend.mutedProjects.includes(project.id) }));
 }
 
 function summarise(todos: Todo[]): QueueSummaryDto {
@@ -2378,9 +2395,10 @@ describe("keys of your own", () => {
 });
 
 describe("switches under headings", () => {
-  it("draws five headed sections, Notifications first and Keyboard last", () => {
+  it("draws six headed sections, Notifications first and Keyboard last", () => {
     expect(app.settingsSections.map((entry) => entry.title)).toEqual([
       "Notifications",
+      "Notifications by project",
       "Where todos show",
       "Chat menus",
       "Todo cards",
@@ -2422,6 +2440,25 @@ describe("switches under headings", () => {
       slot.getByRole("switch", { name }).getAttribute("aria-checked"),
     );
     expect(states).toEqual(["true", "false", "true", "true", "true"]);
+  });
+
+  it("turns one project's notifications off and on", async () => {
+    const byProject = app.settingsSections.find((entry) => entry.id === "notify-projects")!;
+    const { slot, backend } = renderWith(byProject as never, {}, []);
+    const ops = await slot.findByRole("switch", { name: "Ops" });
+    const personal = slot.getByRole("switch", { name: "Personal" });
+    expect(ops.getAttribute("aria-checked")).toBe("true");
+    slot.getByText("Threads outside a project.");
+
+    fireEvent.click(ops);
+    await waitFor(() => expect(ops.getAttribute("aria-checked")).toBe("false"));
+    expect(backend.mutedProjects).toEqual(["proj_ops"]);
+    expect(personal.getAttribute("aria-checked")).toBe("true");
+
+    await waitFor(() => expect((ops as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(ops);
+    await waitFor(() => expect(ops.getAttribute("aria-checked")).toBe("true"));
+    expect(backend.mutedProjects).toEqual([]);
   });
 
   it("puts the shortcut switches above the keys", async () => {
