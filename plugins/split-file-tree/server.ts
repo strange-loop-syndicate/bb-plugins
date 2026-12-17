@@ -1,5 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { rpcContract } from "./contract";
+import { rpcContract, type SearchHit } from "./contract";
 import { hostContract, hostSignals } from "./host-contract";
 import { invalidateListings, listDir } from "./src/listing";
 import { canonicalRelative, rootRules } from "./src/paths";
@@ -71,6 +71,68 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     threadRoots: (input) => resolveThreadRoots(bb, input),
     listDir: (input) =>
       listDir(input, ({ hostId, ...request }) => host.call("listDirectory", request, { hostId })),
+    searchFiles: async ({ threadRootId, projectRootId, query, showSkipped, limit }) => {
+      type RankedHit = SearchHit & { score: number };
+      const targets: Array<{
+        section: "thread" | "project";
+        rootId: string;
+        allowMissingRoot: boolean;
+      }> = [];
+      if (threadRootId !== null) {
+        targets.push({ section: "thread", rootId: threadRootId, allowMissingRoot: true });
+      }
+      if (projectRootId !== null) {
+        targets.push({ section: "project", rootId: projectRootId, allowMissingRoot: false });
+      }
+
+      const batches = await Promise.all(
+        targets.map(async (target): Promise<RankedHit[]> => {
+          const root = resolveRoot(target.rootId);
+          if (!root) return [];
+          try {
+            const { hits } = await host.call(
+              "searchDirectory",
+              {
+                rootPath: root.rootPath,
+                query,
+                showSkipped,
+                allowMissingRoot: target.allowMissingRoot,
+                limit,
+              },
+              { hostId: root.hostId },
+            );
+            return hits.map((hit) => ({
+              section: target.section,
+              rootId: target.rootId,
+              name: hit.name,
+              relativePath: hit.relativePath,
+              score: hit.score,
+            }));
+          } catch {
+            return [];
+          }
+        }),
+      );
+
+      const merged = batches
+        .flat()
+        .sort(
+          (a, b) =>
+            b.score - a.score ||
+            (a.section === b.section ? 0 : a.section === "thread" ? -1 : 1) ||
+            a.relativePath.length - b.relativePath.length ||
+            a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
+        )
+        .slice(0, limit)
+        .map(({ section, rootId, name, relativePath }) => ({
+          section,
+          rootId,
+          name,
+          relativePath,
+        }));
+
+      return { hits: merged };
+    },
     syncDirectoryWatch: async (input) => {
       const root = resolveRoot(input.rootId);
       if (!root) throw new Error("File tree root expired. Refresh the panel.");

@@ -49,6 +49,14 @@ export const threadRootsSchema = z.object({
 });
 export type ThreadRoots = z.infer<typeof threadRootsSchema>;
 
+export const searchHitSchema = z.object({
+  section: z.enum(["thread", "project"]),
+  rootId: z.string(),
+  name: z.string(),
+  relativePath: z.string(),
+});
+export type SearchHit = z.infer<typeof searchHitSchema>;
+
 export const rpcContract = defineRpcContract({
   threadRoots: {
     input: z.object({
@@ -66,6 +74,16 @@ export const rpcContract = defineRpcContract({
       fresh: z.boolean().optional(),
     }).strict(),
     output: z.object({ entries: z.array(treeEntrySchema) }),
+  },
+  searchFiles: {
+    input: z.object({
+      threadRootId: z.string().min(1).nullable(),
+      projectRootId: z.string().min(1).nullable(),
+      query: z.string().trim().min(1).max(256),
+      showSkipped: z.boolean(),
+      limit: z.number().int().min(1).max(100),
+    }).strict(),
+    output: z.object({ hits: z.array(searchHitSchema) }),
   },
   syncDirectoryWatch: {
     input: directoryChangeSchema,

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBbContext, useSettings } from "@get-bb/plugin-sdk/app";
+import { FileTreeSearchBox, FileTreeSearchResults } from "@/components/FileTreeSearch";
 import { FileTreeSection } from "@/components/FileTreeSection";
 import { RailResizeHandle } from "@/components/RailResizeHandle";
 import { SplitDivider } from "@/components/SplitDivider";
@@ -9,7 +10,9 @@ import { Button } from "@/components/ui/button";
 import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport";
 import { Icon } from "@/components/ui/icon";
 import { useEditorPlugins } from "@/hooks/useEditorPlugins";
+import { useSplitSearch } from "@/hooks/useSplitSearch";
 import { useThreadRoots } from "@/hooks/useThreadRoots";
+import { usePanelCollapse } from "@/lib/panel-collapse";
 import { usePortalScopeProps } from "@/lib/portal-scope";
 import { acquireRailInset, syncRailInset } from "@/lib/rail-inset";
 import { initializeRailOpen, RAIL_EVENT, writeStoredOpen } from "@/lib/rail-state";
@@ -24,6 +27,7 @@ export function SplitFileTreeRail() {
   const compact = useIsCompactViewport();
   const railWidthPx = useRailWidthPx();
   const splitRatio = useSplitRatio();
+  const { collapsed, toggle: toggleCollapse } = usePanelCollapse();
   const frame = useWindowFrame();
   const portalScopeProps = usePortalScopeProps();
   const insetHolderId = useRef(
@@ -73,6 +77,12 @@ export function SplitFileTreeRail() {
     refresh: refreshEditors,
   } = useEditorPlugins(railOpen);
 
+  const search = useSplitSearch({
+    threadRoot: roots.threadRoot,
+    projectRoot: roots.projectRoot,
+    enabled: railOpen,
+  });
+
   const handleRefreshAll = () => {
     refreshRoots();
     refreshEditors();
@@ -82,6 +92,7 @@ export function SplitFileTreeRail() {
   if (!ready) return null;
 
   const framed = frame !== null && !compact;
+  const bothExpanded = !collapsed.thread && !collapsed.project;
 
   const headerControls = (
     <>
@@ -162,51 +173,84 @@ export function SplitFileTreeRail() {
               </div>
             )}
 
-            <div ref={splitContainerRef} className="flex min-h-0 flex-1 flex-col">
-              <div
-                className="flex min-h-0 flex-col"
-                style={{ flexBasis: `${splitRatio}%`, flexGrow: 0, flexShrink: 0 }}
-              >
-                <FileTreeSection
-                  sectionId="thread"
-                  title="Thread"
-                  subtitle={roots.threadLabel}
-                  icon="MessageSquare"
-                  root={roots.threadRoot}
-                  rootError={roots.threadError}
-                  rootsLoading={rootsLoading}
-                  emptyMessage="No files in this thread yet."
-                  unavailableMessage="Open a thread to browse its files."
-                  enabled={railOpen}
-                  allowMissingRoot
-                  refreshCount={refreshCount}
-                  editorOpeners={editorOpeners}
-                  editorsLoading={editorsLoading}
-                  onContextMenuOpen={refreshEditors}
-                />
-              </div>
+            <FileTreeSearchBox
+              search={search}
+              threadRoot={roots.threadRoot}
+              projectRoot={roots.projectRoot}
+            />
 
-              <SplitDivider containerRef={splitContainerRef} />
+            {search.isActive ? (
+              <FileTreeSearchResults
+                search={search}
+                threadRoot={roots.threadRoot}
+                projectRoot={roots.projectRoot}
+                editorOpeners={editorOpeners}
+                editorsLoading={editorsLoading}
+                onContextMenuOpen={refreshEditors}
+              />
+            ) : (
+              <div ref={splitContainerRef} className="flex min-h-0 flex-1 flex-col">
+                <div
+                  className={cn(
+                    "flex flex-col",
+                    collapsed.thread ? "shrink-0" : bothExpanded ? "min-h-0" : "min-h-0 flex-1",
+                  )}
+                  style={
+                    bothExpanded
+                      ? { flexBasis: `${splitRatio}%`, flexGrow: 0, flexShrink: 0 }
+                      : undefined
+                  }
+                >
+                  <FileTreeSection
+                    sectionId="thread"
+                    title="Thread"
+                    subtitle={null}
+                    icon="MessageSquare"
+                    root={roots.threadRoot}
+                    rootError={roots.threadError}
+                    rootsLoading={rootsLoading}
+                    emptyMessage="No files in this thread yet."
+                    unavailableMessage="Open a thread to browse its files."
+                    enabled={railOpen}
+                    collapsed={collapsed.thread}
+                    onToggleCollapse={() => toggleCollapse("thread")}
+                    allowMissingRoot
+                    refreshCount={refreshCount}
+                    editorOpeners={editorOpeners}
+                    editorsLoading={editorsLoading}
+                    onContextMenuOpen={refreshEditors}
+                  />
+                </div>
 
-              <div className="flex min-h-0 flex-1 flex-col">
-                <FileTreeSection
-                  sectionId="project"
-                  title="Project"
-                  subtitle={roots.projectLabel ?? roots.projectRoot?.rootName ?? null}
-                  icon="FolderGit"
-                  root={roots.projectRoot}
-                  rootError={roots.projectError}
-                  rootsLoading={rootsLoading}
-                  emptyMessage="This folder is empty."
-                  unavailableMessage="No project folder for this thread."
-                  enabled={railOpen}
-                  refreshCount={refreshCount}
-                  editorOpeners={editorOpeners}
-                  editorsLoading={editorsLoading}
-                  onContextMenuOpen={refreshEditors}
-                />
+                {bothExpanded ? <SplitDivider containerRef={splitContainerRef} /> : null}
+
+                <div
+                  className={cn(
+                    "flex flex-col",
+                    collapsed.project ? "shrink-0" : "min-h-0 flex-1",
+                  )}
+                >
+                  <FileTreeSection
+                    sectionId="project"
+                    title="Project"
+                    subtitle={roots.projectLabel ?? roots.projectRoot?.rootName ?? null}
+                    icon="FolderGit"
+                    root={roots.projectRoot}
+                    rootError={roots.projectError}
+                    rootsLoading={rootsLoading}
+                    emptyMessage="This folder is empty."
+                    unavailableMessage="No project folder for this thread."
+                    enabled={railOpen}
+                    collapsed={collapsed.project}
+                    onToggleCollapse={() => toggleCollapse("project")}
+                    refreshCount={refreshCount}
+                    editorOpeners={editorOpeners}
+                    editorsLoading={editorsLoading}
+                    onContextMenuOpen={refreshEditors}
+                  />
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </aside>,
         document.body,

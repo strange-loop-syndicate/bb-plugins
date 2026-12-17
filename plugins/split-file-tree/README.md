@@ -5,7 +5,9 @@ A [BB](https://getbb.app) plugin adapted from [bb-plugin-file-tree](https://gith
 ## What it does
 
 - **Top panel (Thread):** shows the open thread's storage directory.
-- **Bottom panel (Project):** shows the open thread's workspace checkout, or the project's default folder when the thread has no checkout.
+- **Bottom panel (Project):** shows the open thread's project folder (`project.sources`, falling back to the thread environment only when the project has no sources).
+- **Collapsible panels:** click either header (`Thread` or `Project`) to collapse or expand that panel.
+- **Search:** type in the search bar (or run `Split file tree: find a file`) to search files across both Thread and Project panels.
 - **Follows thread switches:** both panels update automatically whenever you switch threads.
 - **Click a file:** opens the file in BB's built-in read-only preview.
 - **Right-click a file:** lists available running editor plugins that support that file (for example File Editor, Markdown PRO, Office Viewer) alongside Open in preview and path copy actions.

@@ -6,7 +6,8 @@ import { NewThreadFileTreeAction } from "@/components/NewThreadFileTreeAction";
 import { SplitFileTreeRail } from "@/components/SplitFileTreeRail";
 import { SurfaceBridge } from "@/components/SurfaceBridge";
 import { PREVIEW_OPENER_ID } from "@/lib/open-file";
-import { toggleRailOpen } from "@/lib/rail-state";
+import { toggleRailOpen, writeStoredOpen } from "@/lib/rail-state";
+import { requestSearchFocus } from "@/lib/search-focus-bus";
 
 export default definePluginApp((app) => {
   // Hidden opener (empty extensions) so left-click always renders BB's built-in
@@ -55,6 +56,15 @@ export default definePluginApp((app) => {
     id: "new-thread-split-file-tree",
     scopes: ["new-thread"],
     actions: [{ id: "open-split-file-tree", component: NewThreadFileTreeAction }],
+  });
+
+  app.slots.commandPaletteAction({
+    id: "find-file-in-split-tree",
+    title: "Split file tree: find a file",
+    run: () => {
+      writeStoredOpen(true);
+      requestSearchFocus();
+    },
   });
 
   app.slots.commandPaletteAction({

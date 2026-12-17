@@ -163,6 +163,24 @@ describe("SplitFileTreeRail", () => {
           projectError: null,
         };
       }
+      if (method === "searchFiles") {
+        return {
+          hits: [
+            {
+              section: "thread",
+              rootId: "root_thr_alpha",
+              name: "notes.md",
+              relativePath: "notes.md",
+            },
+            {
+              section: "project",
+              rootId: "root_proj_alpha",
+              name: "index.ts",
+              relativePath: "src/index.ts",
+            },
+          ],
+        };
+      }
       if (method === "listDir") {
         if (input.rootId === "root_thr_alpha") {
           return { entries: [{ name: "notes.md", relativePath: "notes.md", kind: "file" }] };
@@ -188,12 +206,14 @@ describe("SplitFileTreeRail", () => {
     cleanup();
   });
 
-  it("renders top thread panel and bottom project panel, opens preview on click, and follows thread switches", async () => {
+  it("renders Thread without thread title subtitle, opens preview on click, and follows thread switches", async () => {
     const { rerender } = render(<SplitFileTreeRail />);
 
     const threadFile = await screen.findByRole("button", { name: "notes.md" });
     const projectFile = await screen.findByRole("button", { name: "index.ts" });
 
+    expect(screen.queryByText("Alpha task")).toBeNull();
+    expect(screen.getByText("Alpha Project")).toBeTruthy();
     expect(screen.getByRole("separator", { name: /Resize thread and project panels/i })).toBeTruthy();
 
     fireEvent.click(threadFile);
@@ -210,7 +230,6 @@ describe("SplitFileTreeRail", () => {
       opener: PREVIEW_OPENER_ID,
     });
 
-    // Switch active thread -> both panels update automatically.
     contextState.threadId = "thr_beta";
     contextState.projectId = "proj_beta";
     rerender(<SplitFileTreeRail />);
@@ -218,6 +237,40 @@ describe("SplitFileTreeRail", () => {
     expect(await screen.findByRole("button", { name: "beta-plan.md" })).toBeTruthy();
     expect(await screen.findByRole("button", { name: "server.ts" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "notes.md" })).toBeNull();
+  });
+
+  it("collapses and expands panels when their headers are clicked", async () => {
+    render(<SplitFileTreeRail />);
+    expect(await screen.findByRole("button", { name: "notes.md" })).toBeTruthy();
+
+    const threadHeader = screen.getByRole("button", { name: "Thread" });
+    fireEvent.click(threadHeader);
+
+    expect(threadHeader.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "notes.md" })).toBeNull();
+    expect(screen.getByRole("button", { name: "index.ts" })).toBeTruthy();
+    expect(screen.queryByRole("separator", { name: /Resize thread and project panels/i })).toBeNull();
+
+    fireEvent.click(threadHeader);
+    expect(threadHeader.getAttribute("aria-expanded")).toBe("true");
+    expect(await screen.findByRole("button", { name: "notes.md" })).toBeTruthy();
+  });
+
+  it("searches across both panels and opens preview on click", async () => {
+    render(<SplitFileTreeRail />);
+    await screen.findByRole("button", { name: "notes.md" });
+
+    const searchInput = screen.getByRole("textbox", { name: "Search files" });
+    fireEvent.change(searchInput, { target: { value: "index" } });
+
+    const projectHit = await screen.findByRole("option", { name: /index\.ts/i });
+    fireEvent.click(projectHit);
+
+    expect(openFilePreview).toHaveBeenCalledWith({
+      target: { kind: "workspace", environmentId: "env_alpha", path: "src/index.ts" },
+      location: null,
+      opener: PREVIEW_OPENER_ID,
+    });
   });
 
   it("shows available editor plugins on right-click and opens the file in the chosen editor", async () => {

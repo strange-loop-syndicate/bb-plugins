@@ -18,11 +18,11 @@ function makeBb(overrides: Partial<{
       projects: {
         list: vi.fn(async () => overrides.projects ?? [
           {
-            id: "proj_example",
-            name: "Example App",
+            id: "proj_ops",
+            name: "Ops",
             kind: "standard",
             sources: [
-              { id: "src_1", hostId: "host_1", path: "/srv/example-app", isDefault: true },
+              { id: "src_1", hostId: "host_1", path: "/srv/workspace", isDefault: true },
             ],
           },
         ]),
@@ -30,7 +30,7 @@ function makeBb(overrides: Partial<{
       threads: {
         get: vi.fn(async () => overrides.thread ?? {
           id: "thr_1",
-          projectId: "proj_example",
+          projectId: "proj_ops",
           environmentId: "env_1",
           title: "Investigate split view",
           titleFallback: null,
@@ -49,7 +49,7 @@ function makeBb(overrides: Partial<{
           return overrides.environment ?? {
             id: "env_1",
             hostId: "host_1",
-            path: "/srv/worktrees/example-app-feature",
+            path: "/srv/workspace",
           };
         }),
       },
@@ -58,78 +58,98 @@ function makeBb(overrides: Partial<{
 }
 
 describe("resolveThreadRoots", () => {
-  it("resolves thread storage on top and thread workspace on bottom", async () => {
-    const bb = makeBb();
-    const result = await resolveThreadRoots(bb, { threadId: "thr_1", projectId: "proj_example" });
+  it("shows the project source folder (not a worktree) on bottom when a thread runs in a worktree", async () => {
+    const bb = makeBb({
+      environment: {
+        id: "env_wt",
+        hostId: "host_1",
+        path: "/srv/workspace/.worktrees/feature-branch",
+      },
+    });
+    const result = await resolveThreadRoots(bb, { threadId: "thr_1", projectId: "proj_ops" });
 
     expect(result.threadError).toBeNull();
     expect(result.projectError).toBeNull();
-    expect(result.threadLabel).toBe("Investigate split view");
-    expect(result.projectLabel).toBe("Example App");
+    expect(result.projectLabel).toBe("Ops");
     expect(result.threadRoot).toMatchObject({
       kind: "thread-storage",
       threadId: "thr_1",
-      hostId: "host_1",
       rootPath: "/srv/thread-storage/thr_1",
-      rootName: "thr_1",
     });
+    expect(result.projectRoot).toMatchObject({
+      kind: "host",
+      threadId: "thr_1",
+      environmentId: null,
+      projectId: "proj_ops",
+      hostId: "host_1",
+      rootPath: "/srv/workspace",
+      rootName: "workspace",
+    });
+  });
+
+  it("uses kind workspace when the thread environment matches the project source path", async () => {
+    const bb = makeBb();
+    const result = await resolveThreadRoots(bb, { threadId: "thr_1", projectId: "proj_ops" });
+
     expect(result.projectRoot).toMatchObject({
       kind: "workspace",
       threadId: "thr_1",
       environmentId: "env_1",
-      projectId: "proj_example",
+      projectId: "proj_ops",
       hostId: "host_1",
-      rootPath: "/srv/worktrees/example-app-feature",
-      rootName: "example-app-feature",
+      rootPath: "/srv/workspace",
+      rootName: "workspace",
     });
   });
 
-  it("falls back to the project's default source when the thread has no environment", async () => {
+  it("falls back to the thread environment when the project has no sources", async () => {
     const bb = makeBb({
+      projects: [{ id: "proj_personal", name: "Personal", kind: "personal", sources: [] }],
       thread: {
         id: "thr_2",
-        projectId: "proj_example",
-        environmentId: null,
-        title: "No env thread",
+        projectId: "proj_personal",
+        environmentId: "env_personal",
+        title: "Scratch",
         titleFallback: null,
       },
+      environment: {
+        id: "env_personal",
+        hostId: "host_1",
+        path: "/srv/personal",
+      },
     });
-    const result = await resolveThreadRoots(bb, { threadId: "thr_2", projectId: "proj_example" });
+    const result = await resolveThreadRoots(bb, { threadId: "thr_2", projectId: "proj_personal" });
 
-    expect(result.threadRoot?.kind).toBe("thread-storage");
     expect(result.projectRoot).toMatchObject({
-      kind: "host",
-      threadId: "thr_2",
-      environmentId: null,
-      projectId: "proj_example",
-      rootPath: "/srv/example-app",
+      kind: "workspace",
+      environmentId: "env_personal",
+      rootPath: "/srv/personal",
     });
-    expect(result.projectError).toBeNull();
   });
 
   it("isolates thread storage errors so the project tree still loads", async () => {
     const bb = makeBb({
       storage: new Error("storage unavailable"),
     });
-    const result = await resolveThreadRoots(bb, { threadId: "thr_1", projectId: "proj_example" });
+    const result = await resolveThreadRoots(bb, { threadId: "thr_1", projectId: "proj_ops" });
 
     expect(result.threadRoot).toBeNull();
     expect(result.threadError).toBe("storage unavailable");
-    expect(result.projectRoot?.rootPath).toBe("/srv/worktrees/example-app-feature");
+    expect(result.projectRoot?.rootPath).toBe("/srv/workspace");
     expect(result.projectError).toBeNull();
   });
 
   it("resolves only the project root on New Thread or project pages", async () => {
     const bb = makeBb();
-    const result = await resolveThreadRoots(bb, { threadId: null, projectId: "proj_example" });
+    const result = await resolveThreadRoots(bb, { threadId: null, projectId: "proj_ops" });
 
     expect(result.threadRoot).toBeNull();
     expect(result.projectRoot).toMatchObject({
       kind: "host",
-      projectId: "proj_example",
-      rootPath: "/srv/example-app",
+      projectId: "proj_ops",
+      rootPath: "/srv/workspace",
     });
-    expect(result.projectLabel).toBe("Example App");
+    expect(result.projectLabel).toBe("Ops");
   });
 
   it("returns null roots when neither thread nor project is selected", async () => {

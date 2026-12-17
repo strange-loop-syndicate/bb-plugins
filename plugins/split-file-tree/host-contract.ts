@@ -16,6 +16,24 @@ export const hostContract = defineRpcContract({
     }).strict(),
     output: z.object({ entries: z.array(treeEntrySchema) }).strict(),
   },
+  searchDirectory: {
+    input: z.object({
+      rootPath: z.string().min(1),
+      query: z.string().trim().min(1).max(256),
+      showSkipped: z.boolean(),
+      allowMissingRoot: z.boolean().optional(),
+      limit: z.number().int().min(1).max(100),
+    }).strict(),
+    output: z.object({
+      hits: z.array(
+        z.object({
+          name: z.string(),
+          relativePath: z.string(),
+          score: z.number(),
+        }),
+      ),
+    }).strict(),
+  },
   syncDirectoryWatch: {
     input: directoryChangeSchema.extend({ rootPath: z.string().min(1) }),
     output: z.object({

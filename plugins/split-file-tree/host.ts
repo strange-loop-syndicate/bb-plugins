@@ -2,6 +2,7 @@ import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { hostContract, hostSignals } from "./host-contract";
 import { createDirectoryWatchManager } from "./src/directory-watch";
 import { listHostDirectory } from "./src/host-listing";
+import { searchHostDirectory } from "./src/host-search";
 
 let manager: ReturnType<typeof createDirectoryWatchManager> | undefined;
 
@@ -15,6 +16,7 @@ export default experimental_defineHostEntry({
   handlers: {
     listDirectory: ({ rootPath, relativePath, showSkipped, allowMissingRoot }) =>
       listHostDirectory(rootPath, relativePath, showSkipped, allowMissingRoot === true),
+    searchDirectory: (input) => searchHostDirectory(input),
     syncDirectoryWatch: async (input, context) => {
       manager ??= createDirectoryWatchManager(
         (change) => context.experimental_emitSignal("directoriesChanged", change),
