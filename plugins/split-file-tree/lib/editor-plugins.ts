@@ -283,6 +283,12 @@ export function fileExtensionOf(fileName: string): string | null {
   return base.slice(dot + 1).toLowerCase();
 }
 
+export function editorOpenerKey(
+  opener: Pick<EditorPluginOpener, "pluginId" | "openerId">,
+): string {
+  return `${opener.pluginId}/${opener.openerId}`;
+}
+
 export function matchingEditorPlugins(
   openers: readonly EditorPluginOpener[],
   fileName: string,
@@ -298,6 +304,25 @@ export function matchingEditorPlugins(
     if (opener.extensions === null) return true;
     return ext !== null && opener.extensions.includes(ext);
   });
+}
+
+/**
+ * Pick the default editor for a file: use the user's configured editor key when
+ * it supports this file, otherwise fall back to the first matching editor.
+ */
+export function resolveDefaultEditor(
+  openers: readonly EditorPluginOpener[],
+  fileName: string,
+  configuredKey?: string | null,
+): EditorPluginOpener | null {
+  const matching = matchingEditorPlugins(openers, fileName);
+  if (matching.length === 0) return null;
+  const trimmed = configuredKey?.trim() ?? "";
+  if (trimmed.length > 0) {
+    const preferred = matching.find((opener) => editorOpenerKey(opener) === trimmed);
+    if (preferred !== undefined) return preferred;
+  }
+  return matching[0];
 }
 
 const bundleCache = new Map<string, EditorPluginOpener[]>();

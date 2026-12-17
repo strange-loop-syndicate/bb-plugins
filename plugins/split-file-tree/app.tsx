@@ -3,6 +3,7 @@ import {
   experimental_THREAD_ACTION_GROUPS,
   useSettings,
 } from "@get-bb/plugin-sdk/app";
+import { DefaultEditorSettings } from "@/components/DefaultEditorSettings";
 import { NewThreadFileTreeAction } from "@/components/NewThreadFileTreeAction";
 import { SplitFileTreeRail } from "@/components/SplitFileTreeRail";
 import { SurfaceBridge } from "@/components/SurfaceBridge";
@@ -66,6 +67,14 @@ export default definePluginApp((app) => {
     actions: [{ id: "open-split-file-tree", component: NewThreadFileTreeAction }],
   });
 
+  app.slots.settingsSection({
+    id: "default-editor",
+    title: "Default editor",
+    description:
+      "Editor plugin opened by the edit icon on file rows. Uses the first available editor by default.",
+    component: DefaultEditorSettings,
+  });
+
   app.slots.commandPaletteAction({
     id: "find-file-in-split-tree",
     title: "Split file tree: find a file",
@@ -73,6 +82,14 @@ export default definePluginApp((app) => {
       writeStoredOpen(true);
       requestSearchFocus();
     },
+  });
+
+  app.slots.settingsSection({
+    id: "default-editor",
+    title: "Default editor",
+    description:
+      "Editor plugin opened by the edit icon on file rows. Uses the first available editor by default.",
+    component: DefaultEditorSettings,
   });
 
   app.slots.commandPaletteAction({

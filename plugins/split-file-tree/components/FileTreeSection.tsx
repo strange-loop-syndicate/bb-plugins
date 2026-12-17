@@ -1,13 +1,20 @@
 import { useEffect, useRef } from "react";
-import { useBbContext } from "@get-bb/plugin-sdk/app";
+import { useBbContext, useSdk, useSettings } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { FileContextMenu } from "@/components/FileContextMenu";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { Icon } from "@/components/ui/icon";
 import { useWorkspaceTree } from "@/hooks/useWorkspaceTree";
-import type { EditorPluginOpener } from "@/lib/editor-plugins";
+import {
+  resolveDefaultEditor,
+  type EditorPluginOpener,
+} from "@/lib/editor-plugins";
 import { expandedScopeKey } from "@/lib/expanded-store";
-import { openInBuiltInPreview, previewFailureMessage } from "@/lib/open-file";
+import {
+  openInBuiltInPreview,
+  openInEditorPlugin,
+  previewFailureMessage,
+} from "@/lib/open-file";
 import { getSurfaceHandle } from "@/lib/surface-bridge";
 import { cn } from "@/lib/utils";
 import type { TreeEntry, Workspace } from "../contract";
@@ -21,6 +28,7 @@ function TreeRow({
   tree,
   editorOpeners,
   editorsLoading,
+  defaultEditorKey,
   onContextMenuOpen,
 }: {
   entry: TreeEntry;
@@ -29,13 +37,18 @@ function TreeRow({
   tree: TreeModel;
   editorOpeners: readonly EditorPluginOpener[];
   editorsLoading: boolean;
+  defaultEditorKey: string;
   onContextMenuOpen: () => void;
 }) {
   const { threadId } = useBbContext();
+  const sdk = useSdk();
   const isDir = entry.kind === "directory";
   const isOpen = isDir && tree.expanded.has(entry.relativePath);
   const isSelected = tree.selected === entry.relativePath;
   const childState = tree.dirs[entry.relativePath];
+  const defaultEditor = isDir
+    ? null
+    : resolveDefaultEditor(editorOpeners, entry.name, defaultEditorKey);
 
   const onActivate = () => {
     tree.setSelected(entry.relativePath);
@@ -50,6 +63,21 @@ function TreeRow({
     }
   };
 
+  const onOpenDefaultEditor = (opener: EditorPluginOpener) => {
+    tree.setSelected(entry.relativePath);
+    const surface = getSurfaceHandle(threadId);
+    void openInEditorPlugin({
+      sdk,
+      panel: surface?.panel ?? null,
+      threadId,
+      workspace,
+      relativePath: entry.relativePath,
+      opener,
+    }).then((result) => {
+      if (!result.ok) toast.error(result.message);
+    });
+  };
+
   return (
     <div>
       <FileContextMenu
@@ -61,35 +89,56 @@ function TreeRow({
         editorsLoading={editorsLoading}
         onContextMenuOpen={onContextMenuOpen}
       >
-        <button
-          type="button"
-          onClick={onActivate}
-          title={entry.relativePath}
+        <div
           className={cn(
-            "flex w-full items-center gap-1 rounded-md py-0.5 pr-2 text-left text-xs leading-5",
-            "hover:bg-state-hover",
+            "group/row flex w-full items-center rounded-md hover:bg-state-hover",
             isSelected && "bg-state-active font-medium",
           )}
-          style={{ paddingLeft: 4 + depth * 10 }}
         >
-          <span className="flex size-3 shrink-0 items-center justify-center text-muted-foreground">
+          <button
+            type="button"
+            onClick={onActivate}
+            title={entry.relativePath}
+            className="flex flex-1 items-center gap-1 py-0.5 pr-1 text-left text-xs leading-5"
+            style={{ paddingLeft: 4 + depth * 10 }}
+          >
+            <span className="flex size-3 shrink-0 items-center justify-center text-muted-foreground">
+              {isDir ? (
+                <Icon
+                  name={isOpen ? "ChevronDown" : "ChevronRight"}
+                  className="size-2.5"
+                />
+              ) : null}
+            </span>
             {isDir ? (
               <Icon
-                name={isOpen ? "ChevronDown" : "ChevronRight"}
-                className="size-2.5"
+                name={isOpen ? "FolderOpen" : "Folder"}
+                className="size-3 shrink-0 text-muted-foreground"
               />
-            ) : null}
-          </span>
-          {isDir ? (
-            <Icon
-              name={isOpen ? "FolderOpen" : "Folder"}
-              className="size-3 shrink-0 text-muted-foreground"
-            />
-          ) : (
-            <FileTypeIcon name={entry.name} className="size-3" />
-          )}
-          <span className="whitespace-nowrap">{entry.name}</span>
-        </button>
+            ) : (
+              <FileTypeIcon name={entry.name} className="size-3" />
+            )}
+            <span className="whitespace-nowrap">{entry.name}</span>
+          </button>
+          {defaultEditor ? (
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenDefaultEditor(defaultEditor);
+              }}
+              aria-label={`Open ${entry.name} with ${defaultEditor.title}`}
+              title={`Open with ${defaultEditor.title}`}
+              className={cn(
+                "sticky right-0 ml-1 mr-0.5 flex size-5 shrink-0 items-center justify-center rounded bg-sidebar/90 text-muted-foreground transition-opacity hover:bg-state-hover hover:text-foreground",
+                "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
+                isSelected && "opacity-100",
+              )}
+            >
+              <Icon name="FilePenLine" className="size-3" />
+            </button>
+          ) : null}
+        </div>
       </FileContextMenu>
 
       {isOpen && childState?.status === "loading" ? (
@@ -118,6 +167,7 @@ function TreeRow({
               tree={tree}
               editorOpeners={editorOpeners}
               editorsLoading={editorsLoading}
+              defaultEditorKey={defaultEditorKey}
               onContextMenuOpen={onContextMenuOpen}
             />
           ))
@@ -164,6 +214,9 @@ export function FileTreeSection({
   onContextMenuOpen: () => void;
 }) {
   const { threadId } = useBbContext();
+  const { values } = useSettings();
+  const defaultEditorKey =
+    typeof values?.defaultEditor === "string" ? values.defaultEditor : "";
   const persistenceKey =
     root === null
       ? null
@@ -242,6 +295,7 @@ export function FileTreeSection({
                   tree={tree}
                   editorOpeners={editorOpeners}
                   editorsLoading={editorsLoading}
+                  defaultEditorKey={defaultEditorKey}
                   onContextMenuOpen={onContextMenuOpen}
                 />
               ))}

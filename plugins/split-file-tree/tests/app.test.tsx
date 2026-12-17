@@ -14,12 +14,14 @@ const settingsState: Record<string, unknown> = {
   showThreadHeaderButton: true,
   showNewThreadButton: true,
   showSidebarFooterButton: true,
+  defaultEditor: "",
 };
 
 const rpcCall = vi.fn();
 const tabsGet = vi.fn();
 const tabsUpdate = vi.fn();
 const pluginsList = vi.fn();
+const updateSettings = vi.fn(async () => ({}));
 const openFilePreview = vi.fn(() => true);
 const selectTab = vi.fn(() => true);
 
@@ -32,7 +34,7 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   useRealtime: () => undefined,
   useRealtimeConnectionState: () => "disconnected",
   useSdk: () => ({
-    plugins: { list: pluginsList },
+    plugins: { list: pluginsList, updateSettings },
     threads: { tabs: { get: tabsGet, update: tabsUpdate } },
     subscribe: () => () => undefined,
   }),
@@ -41,6 +43,7 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   experimental_Icon: ({ name }: { name: string }) => <span data-icon={name} />,
 }));
 
+import { DefaultEditorSettings } from "../components/DefaultEditorSettings";
 import { NewThreadFileTreeAction } from "../components/NewThreadFileTreeAction";
 import { SplitFileTreeRail } from "../components/SplitFileTreeRail";
 import { clearEditorPluginCacheForTests } from "../lib/editor-plugins";
@@ -73,6 +76,7 @@ describe("SplitFileTreeRail", () => {
     contextState.projectId = "proj_alpha";
     settingsState.showTitleBarButton = true;
     settingsState.showNewThreadButton = true;
+    settingsState.defaultEditor = "";
 
     unregisterA = registerSurfaceHandle("thr_alpha", {
       navigate: { experimental_openFilePreview: openFilePreview } as never,
@@ -352,5 +356,53 @@ describe("SplitFileTreeRail", () => {
     contextState.projectId = "proj_alpha";
     rerender(<SplitFileTreeRail />);
     expect(await screen.findByRole("button", { name: "nested.ts" })).toBeTruthy();
+  });
+
+  it("opens the default editor via the row icon button and respects the defaultEditor setting", async () => {
+    const { rerender } = render(<SplitFileTreeRail />);
+
+    const defaultEditBtn = await screen.findByRole("button", {
+      name: "Open notes.md with File Editor",
+    });
+    fireEvent.click(defaultEditBtn);
+
+    await waitFor(() => {
+      expect(tabsUpdate).toHaveBeenCalledTimes(1);
+    });
+    expect(openFilePreview).not.toHaveBeenCalled();
+    expect(tabsUpdate.mock.calls[0][0].tabs[0]).toMatchObject({
+      pluginId: "monaco-editor",
+      actionId: "file-opener:monaco",
+    });
+
+    // Switch default editor setting to Markdown PRO.
+    settingsState.defaultEditor = "md-editor/md-pro";
+    rerender(<SplitFileTreeRail />);
+
+    const mdEditBtn = await screen.findByRole("button", {
+      name: "Open notes.md with Markdown PRO",
+    });
+    fireEvent.click(mdEditBtn);
+
+    await waitFor(() => {
+      expect(tabsUpdate).toHaveBeenCalledTimes(2);
+    });
+    expect(tabsUpdate.mock.calls[1][0].tabs[0]).toMatchObject({
+      pluginId: "md-editor",
+      actionId: "file-opener:md-pro",
+    });
+  });
+
+  it("lets the user pick the default editor plugin in DefaultEditorSettings", async () => {
+    render(<DefaultEditorSettings />);
+    const mdProOption = await screen.findByRole("button", { name: /Markdown PRO/i });
+    fireEvent.click(mdProOption);
+
+    await waitFor(() => {
+      expect(updateSettings).toHaveBeenCalledWith({
+        pluginId: "split-file-tree",
+        values: { defaultEditor: "md-editor/md-pro" },
+      });
+    });
   });
 });

@@ -10,6 +10,7 @@ A [BB](https://getbb.app) plugin adapted from [bb-plugin-file-tree](https://gith
 - **Search:** type in the search bar (or run `Split file tree: find a file`) to search files across both Thread and Project panels.
 - **Follows thread switches:** both panels update automatically whenever you switch threads.
 - **Click a file:** opens the file in BB's built-in read-only preview.
+- **Edit icon on a file row:** opens the file in the default editor plugin configured in Settings (defaults to the first available editor plugin for that file).
 - **Right-click a file:** lists available running editor plugins that support that file (for example File Editor, Markdown PRO, Office Viewer) alongside Open in preview and path copy actions.
 - **Resizable layout:** drag the left edge to resize the rail width and drag the horizontal divider between Thread and Project panels (double-click either handle to reset).
 - **Live updates:** expanded folders watch for filesystem changes and refresh automatically.

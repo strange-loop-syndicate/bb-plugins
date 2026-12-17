@@ -47,6 +47,13 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       label: "Show toggle button in sidebar footer",
       default: true,
     },
+    defaultEditor: {
+      type: "string",
+      label: "Default editor plugin",
+      description:
+        "Preferred editor plugin key (<pluginId>/<openerId>) for the file row edit button. Leave empty to select the first available editor.",
+      default: "",
+    },
   });
 
   settings.onChange((next, previous) => {

@@ -4,6 +4,7 @@ import {
   discoverRunningEditorPlugins,
   matchingEditorPlugins,
   parsePluginFileOpeners,
+  resolveDefaultEditor,
 } from "../lib/editor-plugins";
 
 describe("parsePluginFileOpeners", () => {
@@ -112,6 +113,16 @@ describe("matchingEditorPlugins", () => {
     expect(matchingEditorPlugins(openers, "Dockerfile").map((o) => o.title)).toEqual([
       "File Editor",
     ]);
+  });
+
+  it("picks configured default editor when supported and falls back to first matching editor", () => {
+    expect(resolveDefaultEditor(openers, "notes.md", "")?.title).toBe("File Editor");
+    expect(resolveDefaultEditor(openers, "notes.md", "md-editor/md-pro")?.title).toBe(
+      "Markdown PRO",
+    );
+    // Configured Markdown PRO does not handle .ts -> falls back to 1st matching editor.
+    expect(resolveDefaultEditor(openers, "app.ts", "md-editor/md-pro")?.title).toBe("File Editor");
+    expect(resolveDefaultEditor(openers, "archive.bin", "md-editor/md-pro")).toBeNull();
   });
 });
 
