@@ -1,0 +1,46 @@
+# Split File Tree
+
+A [BB](https://getbb.app) plugin adapted from [bb-plugin-file-tree](https://github.com/fzrx-ego/bb-plugin-file-tree) that shows two vertically split file panels and follows the active thread automatically.
+
+## What it does
+
+- **Top panel (Thread):** shows the open thread's storage directory.
+- **Bottom panel (Project):** shows the open thread's workspace checkout, or the project's default folder when the thread has no checkout.
+- **Follows thread switches:** both panels update automatically whenever you switch threads.
+- **Click a file:** opens the file in BB's built-in read-only preview.
+- **Right-click a file:** lists available running editor plugins that support that file (for example File Editor, Markdown PRO, Office Viewer) alongside Open in preview and path copy actions.
+- **Resizable layout:** drag the left edge to resize the rail width and drag the horizontal divider between Thread and Project panels (double-click either handle to reset).
+- **Live updates:** expanded folders watch for filesystem changes and refresh automatically.
+
+## Install
+
+```sh
+cd plugins/split-file-tree
+npm ci --include=dev
+npm run build
+bb plugin install .
+```
+
+## Settings
+
+- **Show the split file tree when BB opens** (`openByDefault`, default `true`)
+- **Show hidden and ignored folders** (`showSkipped`, default `false`)
+
+---
+
+🤖 **For maintainers and agents — architecture and verification**
+
+## Layout
+
+- `server.ts` + `src/workspaces.ts`: resolves the active thread's storage root (`threads.storageLocation`) and project/workspace root (`environments.get` with fallback to `projects.list` sources), registers bounded opaque `rootId`s, and relays `thread:changed` invalidations.
+- `host.ts` + `src/host-listing.ts` + `src/directory-watch.ts`: runs on the owning host daemon for directory listings (treating a missing thread storage root as empty) and non-recursive leased `fs.watch` updates.
+- `app.tsx` + `components/SplitFileTreeRail.tsx`: renders the right-rail overlay, registers a hidden `fileOpener` (`builtin-preview`, `extensions: []`) that delegates to `Original` so left-click always opens BB's built-in preview, and mounts an invisible composer bridge (`SurfaceBridge`) to access each thread's `useBbNavigate()` and `experimental_useAppPanel()`.
+- `lib/editor-plugins.ts` + `lib/open-file.ts`: discovers running editor plugins via `sdk.plugins.list()` and opens files in the chosen editor tab via `sdk.threads.tabs.get/update` and `panel.selectTab`.
+
+## Checks
+
+```sh
+npm run typecheck
+npm test
+npm run build
+```

@@ -7,6 +7,7 @@ Plugins for [BB](https://getbb.app), the agentic IDE. Each one gives your agents
 | Plugin | What you get | Needs |
 |---|---|---|
 | [Todo Queue](plugins/todo-queue/README.md) | Agents file what they need from you as short todos with a recommended answer. You answer with a click, in the thread or on one page for all threads. | BB 0.51 or newer |
+| [Split File Tree](plugins/split-file-tree/README.md) | Vertical two-panel file tree that follows the active thread: thread files on top, project files below, built-in preview on click, available editor plugins on right-click. | BB 0.52 or newer |
 | [Google Drive](plugins/google-drive/README.md) | Agents read, create and update Docs, Sheets and Slides in the Google accounts you connect. | BB 0.47 or newer, your own Google OAuth client |
 
 ![The Todo Queue page: todos from every thread, with filters, counts and one todo selected](plugins/todo-queue/docs/screenshots/todos-page.png)
@@ -80,6 +81,7 @@ Run these in the plugin's folder after `npm ci --include=dev`.
 | Plugin | Typecheck | Tests | Build |
 |---|---|---|---|
 | `todo-queue` | `npm run typecheck` | `npm test` | `npm run build` |
+| `split-file-tree` | `npm run typecheck` | `npm test` | `npm run build` |
 | `google-drive` | `npm run typecheck` | `npm test` | `npm run build` |
 
 `npm run build` calls `bb plugin build`, so it needs BB on the machine. The typecheck and the tests do not.

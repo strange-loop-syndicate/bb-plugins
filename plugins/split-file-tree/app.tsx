@@ -1,0 +1,65 @@
+import {
+  definePluginApp,
+  experimental_THREAD_ACTION_GROUPS,
+} from "@get-bb/plugin-sdk/app";
+import { NewThreadFileTreeAction } from "@/components/NewThreadFileTreeAction";
+import { SplitFileTreeRail } from "@/components/SplitFileTreeRail";
+import { SurfaceBridge } from "@/components/SurfaceBridge";
+import { PREVIEW_OPENER_ID } from "@/lib/open-file";
+import { toggleRailOpen } from "@/lib/rail-state";
+
+export default definePluginApp((app) => {
+  // Hidden opener (empty extensions) so left-click always renders BB's built-in
+  // read-only preview even when editor plugins are enabled for the same file type.
+  app.slots.fileOpener({
+    id: PREVIEW_OPENER_ID,
+    title: "Built-in preview",
+    extensions: [],
+    component: ({ Original }) => <Original />,
+  });
+
+  app.slots.experimental_appOverlay({
+    id: "split-file-tree",
+    component: SplitFileTreeRail,
+  });
+
+  app.slots.experimental_threadAction({
+    id: "split-file-tree-toggle",
+    title: "Files",
+    icon: "FolderTree",
+    group: experimental_THREAD_ACTION_GROUPS.open,
+    placement: "header",
+    item: () => ({
+      label: "Files",
+      icon: "FolderTree",
+      run: () => {
+        toggleRailOpen();
+      },
+    }),
+  });
+
+  app.slots.sidebarFooterAction({
+    id: "split-file-tree-toggle",
+    title: "Split file tree",
+    icon: "FolderTree",
+    run: toggleRailOpen,
+  });
+
+  app.composer.customize({
+    id: "split-file-tree-surface",
+    scopes: ["thread", "new-thread"],
+    banners: [{ id: "surface-bridge", chrome: "bare", component: SurfaceBridge }],
+  });
+
+  app.composer.customize({
+    id: "new-thread-split-file-tree",
+    scopes: ["new-thread"],
+    actions: [{ id: "open-split-file-tree", component: NewThreadFileTreeAction }],
+  });
+
+  app.slots.commandPaletteAction({
+    id: "toggle-split-file-tree",
+    title: "Split file tree: toggle",
+    run: toggleRailOpen,
+  });
+});

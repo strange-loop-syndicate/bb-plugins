@@ -1,0 +1,248 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const contextState = {
+  threadId: "thr_alpha" as string | null,
+  projectId: "proj_alpha" as string | null,
+};
+
+const rpcCall = vi.fn();
+const tabsGet = vi.fn();
+const tabsUpdate = vi.fn();
+const pluginsList = vi.fn();
+const openFilePreview = vi.fn(() => true);
+const selectTab = vi.fn(() => true);
+
+vi.mock("@get-bb/plugin-sdk/app", () => ({
+  useBbContext: () => ({ ...contextState }),
+  useSettings: () => ({ values: { openByDefault: true, showSkipped: false }, isLoading: false }),
+  useRpc: () => ({ call: rpcCall }),
+  useRealtime: () => undefined,
+  useRealtimeConnectionState: () => "disconnected",
+  useSdk: () => ({
+    plugins: { list: pluginsList },
+    threads: { tabs: { get: tabsGet, update: tabsUpdate } },
+    subscribe: () => () => undefined,
+  }),
+  experimental_usePluginId: () => "split-file-tree",
+  experimental_copyToClipboard: vi.fn(async () => true),
+  experimental_Icon: ({ name }: { name: string }) => <span data-icon={name} />,
+}));
+
+import { SplitFileTreeRail } from "../components/SplitFileTreeRail";
+import { clearEditorPluginCacheForTests } from "../lib/editor-plugins";
+import { PREVIEW_OPENER_ID } from "../lib/open-file";
+import { registerSurfaceHandle } from "../lib/surface-bridge";
+
+describe("SplitFileTreeRail", () => {
+  let unregisterA: (() => void) | null = null;
+  let unregisterB: (() => void) | null = null;
+
+  beforeEach(() => {
+    localStorage.clear();
+    clearEditorPluginCacheForTests();
+    vi.clearAllMocks();
+
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    contextState.threadId = "thr_alpha";
+    contextState.projectId = "proj_alpha";
+
+    unregisterA = registerSurfaceHandle("thr_alpha", {
+      navigate: { experimental_openFilePreview: openFilePreview } as never,
+      panel: { selectTab } as never,
+    });
+    unregisterB = registerSurfaceHandle("thr_beta", {
+      navigate: { experimental_openFilePreview: openFilePreview } as never,
+      panel: { selectTab } as never,
+    });
+
+    pluginsList.mockResolvedValue({
+      plugins: [
+        {
+          id: "monaco-editor",
+          name: "File Editor",
+          enabled: true,
+          status: "running",
+          app: { hasApp: true, bundle: { compatible: true, hash: "h1", jsUrl: "/monaco.js" } },
+        },
+        {
+          id: "md-editor",
+          name: "Markdown PRO",
+          enabled: true,
+          status: "running",
+          app: { hasApp: true, bundle: { compatible: true, hash: "h2", jsUrl: "/md.js" } },
+        },
+      ],
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) => {
+        const href = String(url);
+        if (href.includes("monaco")) {
+          return new Response(
+            `e.slots.fileOpener({id:"monaco",title:"File Editor",extensions:["md","ts"],component:C})`,
+          );
+        }
+        return new Response(
+          `e.slots.fileOpener({id:"md-pro",title:"Markdown PRO",extensions:["md"],component:M})`,
+        );
+      }),
+    );
+
+    tabsGet.mockResolvedValue({ revision: 1, tabs: [] });
+    tabsUpdate.mockResolvedValue({ revision: 2, tabs: [] });
+
+    rpcCall.mockImplementation(async (method: string, input: Record<string, unknown>) => {
+      if (method === "threadRoots") {
+        if (input.threadId === "thr_alpha") {
+          return {
+            threadRoot: {
+              kind: "thread-storage",
+              threadId: "thr_alpha",
+              environmentId: "env_alpha",
+              projectId: "proj_alpha",
+              hostId: "host_1",
+              rootPath: "/srv/thread-storage/thr_alpha",
+              rootName: "thr_alpha",
+              rootId: "root_thr_alpha",
+            },
+            projectRoot: {
+              kind: "workspace",
+              threadId: "thr_alpha",
+              environmentId: "env_alpha",
+              projectId: "proj_alpha",
+              hostId: "host_1",
+              rootPath: "/srv/alpha",
+              rootName: "alpha",
+              rootId: "root_proj_alpha",
+            },
+            threadLabel: "Alpha task",
+            projectLabel: "Alpha Project",
+            threadError: null,
+            projectError: null,
+          };
+        }
+        return {
+          threadRoot: {
+            kind: "thread-storage",
+            threadId: "thr_beta",
+            environmentId: "env_beta",
+            projectId: "proj_beta",
+            hostId: "host_1",
+            rootPath: "/srv/thread-storage/thr_beta",
+            rootName: "thr_beta",
+            rootId: "root_thr_beta",
+          },
+          projectRoot: {
+            kind: "workspace",
+            threadId: "thr_beta",
+            environmentId: "env_beta",
+            projectId: "proj_beta",
+            hostId: "host_1",
+            rootPath: "/srv/beta",
+            rootName: "beta",
+            rootId: "root_proj_beta",
+          },
+          threadLabel: "Beta task",
+          projectLabel: "Beta Project",
+          threadError: null,
+          projectError: null,
+        };
+      }
+      if (method === "listDir") {
+        if (input.rootId === "root_thr_alpha") {
+          return { entries: [{ name: "notes.md", relativePath: "notes.md", kind: "file" }] };
+        }
+        if (input.rootId === "root_proj_alpha") {
+          return { entries: [{ name: "index.ts", relativePath: "index.ts", kind: "file" }] };
+        }
+        if (input.rootId === "root_thr_beta") {
+          return { entries: [{ name: "beta-plan.md", relativePath: "beta-plan.md", kind: "file" }] };
+        }
+        if (input.rootId === "root_proj_beta") {
+          return { entries: [{ name: "server.ts", relativePath: "server.ts", kind: "file" }] };
+        }
+      }
+      return { entries: [] };
+    });
+  });
+
+  afterEach(() => {
+    unregisterA?.();
+    unregisterB?.();
+    vi.unstubAllGlobals();
+    cleanup();
+  });
+
+  it("renders top thread panel and bottom project panel, opens preview on click, and follows thread switches", async () => {
+    const { rerender } = render(<SplitFileTreeRail />);
+
+    const threadFile = await screen.findByRole("button", { name: "notes.md" });
+    const projectFile = await screen.findByRole("button", { name: "index.ts" });
+
+    expect(screen.getByRole("separator", { name: /Resize thread and project panels/i })).toBeTruthy();
+
+    fireEvent.click(threadFile);
+    expect(openFilePreview).toHaveBeenCalledWith({
+      target: { kind: "thread-storage", threadId: "thr_alpha", path: "notes.md" },
+      location: null,
+      opener: PREVIEW_OPENER_ID,
+    });
+
+    fireEvent.click(projectFile);
+    expect(openFilePreview).toHaveBeenCalledWith({
+      target: { kind: "workspace", environmentId: "env_alpha", path: "index.ts" },
+      location: null,
+      opener: PREVIEW_OPENER_ID,
+    });
+
+    // Switch active thread -> both panels update automatically.
+    contextState.threadId = "thr_beta";
+    contextState.projectId = "proj_beta";
+    rerender(<SplitFileTreeRail />);
+
+    expect(await screen.findByRole("button", { name: "beta-plan.md" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "server.ts" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "notes.md" })).toBeNull();
+  });
+
+  it("shows available editor plugins on right-click and opens the file in the chosen editor", async () => {
+    render(<SplitFileTreeRail />);
+
+    const mdFile = await screen.findByRole("button", { name: "notes.md" });
+    fireEvent.contextMenu(mdFile);
+
+    expect(await screen.findByText("Open in preview")).toBeTruthy();
+    const mdProItem = await screen.findByText("Markdown PRO");
+    expect(await screen.findByText("File Editor")).toBeTruthy();
+
+    fireEvent.click(mdProItem);
+
+    await waitFor(() => {
+      expect(tabsUpdate).toHaveBeenCalledTimes(1);
+    });
+    const updateArg = tabsUpdate.mock.calls[0][0];
+    expect(updateArg.threadId).toBe("thr_alpha");
+    expect(updateArg.tabs[0]).toMatchObject({
+      kind: "plugin-panel",
+      pluginId: "md-editor",
+      actionId: "file-opener:md-pro",
+      title: "notes.md",
+    });
+    expect(selectTab).toHaveBeenCalledWith(updateArg.tabs[0].id);
+  });
+});
