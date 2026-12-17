@@ -4,6 +4,7 @@
   "name": "strange-loop-syndicate",
   "plugins": [
     { "name": "google-drive", "source": "./plugins/google-drive" },
+    { "name": "split-file-tree", "source": "./plugins/split-file-tree" },
     { "name": "todo-queue", "source": "./plugins/todo-queue" }
   ]
 }
