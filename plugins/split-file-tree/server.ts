@@ -1,16 +1,19 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { rpcContract, type SearchHit } from "./contract";
+import { DEFAULT_EDITOR_CHANGED, rpcContract, type SearchHit } from "./contract";
 import { hostContract, hostSignals } from "./host-contract";
 import { invalidateListings, listDir } from "./src/listing";
 import { canonicalRelative, rootRules } from "./src/paths";
-import { resolveRoot } from "./src/roots";
+import { hydrateRoots, resolveRoot } from "./src/roots";
 import { syncSidebarFooterButton } from "./src/sidebar-footer";
 import { resolveThreadRoots } from "./src/workspaces";
+
+const DEFAULT_EDITOR_KV_KEY = "default-editor";
 
 export { rpcContract } from "./contract";
 
 export default async function plugin(bb: BbPluginApi): Promise<void> {
   bb.log.info("loaded");
+  await hydrateRoots(bb.storage.kv);
   const host = bb.hosts.experimental_client({
     contract: hostContract,
     experimental_signals: hostSignals,
@@ -46,13 +49,6 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       type: "boolean",
       label: "Show toggle button in sidebar footer",
       default: true,
-    },
-    defaultEditor: {
-      type: "string",
-      label: "Default editor plugin",
-      description:
-        "Preferred editor plugin key (<pluginId>/<openerId>) for the file row edit button. Leave empty to select the first available editor.",
-      default: "",
     },
   });
 
@@ -184,6 +180,20 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         { ...input, relativePaths, rootPath: root.rootPath },
         { hostId: root.hostId },
       );
+    },
+    getDefaultEditor: async () => {
+      const stored = await bb.storage.kv.get<unknown>(DEFAULT_EDITOR_KV_KEY);
+      return { defaultEditor: typeof stored === "string" ? stored.trim() : "" };
+    },
+    setDefaultEditor: async ({ defaultEditor }) => {
+      const normalized = defaultEditor.trim();
+      if (normalized.length === 0) {
+        await bb.storage.kv.delete(DEFAULT_EDITOR_KV_KEY);
+      } else {
+        await bb.storage.kv.set(DEFAULT_EDITOR_KV_KEY, normalized);
+      }
+      bb.realtime.publish(DEFAULT_EDITOR_CHANGED, { defaultEditor: normalized });
+      return { defaultEditor: normalized };
     },
   });
 

@@ -32,6 +32,7 @@ bb plugin install .
 - **Show Files button in thread header** (`showThreadHeaderButton`, default `true`)
 - **Show toggle button in New Thread composer** (`showNewThreadButton`, default `true`)
 - **Show toggle button in sidebar footer** (`showSidebarFooterButton`, default `true`)
+- **Default editor** (plugin selector dropdown in Settings, defaults to the first available editor plugin)
 
 ---
 

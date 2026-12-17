@@ -84,14 +84,6 @@ export default definePluginApp((app) => {
     },
   });
 
-  app.slots.settingsSection({
-    id: "default-editor",
-    title: "Default editor",
-    description:
-      "Editor plugin opened by the edit icon on file rows. Uses the first available editor by default.",
-    component: DefaultEditorSettings,
-  });
-
   app.slots.commandPaletteAction({
     id: "toggle-split-file-tree",
     title: "Split file tree: toggle",

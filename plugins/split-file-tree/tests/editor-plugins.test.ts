@@ -65,6 +65,37 @@ describe("parsePluginFileOpeners", () => {
       },
     ]);
   });
+
+  it("expands spread arrays and decodes unicode escapes in opener titles", () => {
+    const bundle = `
+      var af=["csv","tsv"],
+          Ug=["xlsx","xls",...af],
+          zx=["png","jpg"],
+          Hx=["mp4"],
+          Ux=[...zx,...Hx];
+      e.slots.fileOpener({id:"spreadsheet",title:"Office Viewer",extensions:Ug,component:S});
+      e.slots.fileOpener({id:"media",title:"Office Viewer \\u2014 media",extensions:Ux,component:M});
+    `;
+    const openers = parsePluginFileOpeners("office-viewer", "Office Viewer", bundle);
+    expect(openers).toEqual([
+      {
+        pluginId: "office-viewer",
+        pluginName: "Office Viewer",
+        openerId: "spreadsheet",
+        title: "Office Viewer",
+        extensions: ["xlsx", "xls", "csv", "tsv"],
+        filenames: [],
+      },
+      {
+        pluginId: "office-viewer",
+        pluginName: "Office Viewer",
+        openerId: "media",
+        title: "Office Viewer — media",
+        extensions: ["png", "jpg", "mp4"],
+        filenames: [],
+      },
+    ]);
+  });
 });
 
 describe("matchingEditorPlugins", () => {

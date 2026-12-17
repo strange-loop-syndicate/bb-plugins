@@ -57,6 +57,8 @@ export const searchHitSchema = z.object({
 });
 export type SearchHit = z.infer<typeof searchHitSchema>;
 
+export const DEFAULT_EDITOR_CHANGED = "defaultEditorChanged";
+
 export const rpcContract = defineRpcContract({
   threadRoots: {
     input: z.object({
@@ -92,5 +94,13 @@ export const rpcContract = defineRpcContract({
       reset: z.boolean(),
       blocked: z.array(z.string()).max(256),
     }),
+  },
+  getDefaultEditor: {
+    input: z.object({}).strict(),
+    output: z.object({ defaultEditor: z.string() }),
+  },
+  setDefaultEditor: {
+    input: z.object({ defaultEditor: z.string().max(256) }).strict(),
+    output: z.object({ defaultEditor: z.string() }),
   },
 });

@@ -11,6 +11,24 @@ export interface EditorPluginOpener {
   filenames: readonly string[];
 }
 
+function decodeStringEscapes(inner: string): string {
+  return inner.replace(
+    /\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(["'`\\nrt]))/gu,
+    (match, codePoint?: string, hex4?: string, hex2?: string, simple?: string) => {
+      if (codePoint !== undefined) {
+        const value = Number.parseInt(codePoint, 16);
+        return value <= 0x10ffff ? String.fromCodePoint(value) : match;
+      }
+      if (hex4 !== undefined) return String.fromCharCode(Number.parseInt(hex4, 16));
+      if (hex2 !== undefined) return String.fromCharCode(Number.parseInt(hex2, 16));
+      if (simple === "n") return "\n";
+      if (simple === "r") return "\r";
+      if (simple === "t") return "\t";
+      return simple ?? match;
+    },
+  );
+}
+
 function unquoteString(raw: string): string | null {
   const trimmed = raw.trim();
   if (trimmed.length < 2) return null;
@@ -20,7 +38,7 @@ function unquoteString(raw: string): string | null {
   }
   const inner = trimmed.slice(1, -1);
   if (quote === "`" && inner.includes("${")) return null;
-  return inner.replace(/\\(["'`\\])/gu, "$1");
+  return decodeStringEscapes(inner);
 }
 
 function skipString(source: string, start: number): number {
@@ -126,13 +144,23 @@ function findTopLevelColon(entry: string): number {
   return -1;
 }
 
-function parseStringArrayLiteral(raw: string): string[] | null {
+function parseStringArrayLiteral(
+  source: string,
+  raw: string,
+  depth: number,
+): string[] | null {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return null;
   const inner = trimmed.slice(1, -1).trim();
   if (inner === "") return [];
   const values: string[] = [];
   for (const item of splitTopLevel(inner)) {
+    if (item.startsWith("...")) {
+      const spread = resolveStringList(source, item.slice(3).trim(), depth + 1);
+      if (spread === null) return null;
+      values.push(...spread);
+      continue;
+    }
     const unquoted = unquoteString(item);
     if (unquoted === null) return null;
     values.push(unquoted.toLowerCase());
@@ -174,9 +202,9 @@ function resolveStringValue(source: string, raw: string | undefined): string | n
 }
 
 function resolveStringList(source: string, raw: string | undefined, depth = 0): string[] | null {
-  if (raw === undefined || depth > 3) return null;
+  if (raw === undefined || depth > 4) return null;
   const trimmed = raw.trim();
-  const directArray = parseStringArrayLiteral(trimmed);
+  const directArray = parseStringArrayLiteral(source, trimmed, depth);
   if (directArray !== null) return directArray;
 
   const keysMatch = /^Object\.keys\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)/u.exec(trimmed);

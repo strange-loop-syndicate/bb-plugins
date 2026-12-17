@@ -14,18 +14,20 @@ const settingsState: Record<string, unknown> = {
   showThreadHeaderButton: true,
   showNewThreadButton: true,
   showSidebarFooterButton: true,
-  defaultEditor: "",
 };
+
+let storedDefaultEditor = "";
 
 const rpcCall = vi.fn();
 const tabsGet = vi.fn();
 const tabsUpdate = vi.fn();
 const pluginsList = vi.fn();
-const updateSettings = vi.fn(async () => ({}));
 const openFilePreview = vi.fn(() => true);
 const selectTab = vi.fn(() => true);
 
 vi.mock("@get-bb/plugin-sdk/app", () => ({
+  definePluginApp: (factory: unknown) => factory,
+  experimental_THREAD_ACTION_GROUPS: { open: "open" },
   useBbContext: () => ({ ...contextState }),
   useSettings: () => ({ values: { ...settingsState }, isLoading: false }),
   useBbNavigate: () => ({ experimental_openFilePreview: openFilePreview }),
@@ -34,7 +36,7 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   useRealtime: () => undefined,
   useRealtimeConnectionState: () => "disconnected",
   useSdk: () => ({
-    plugins: { list: pluginsList, updateSettings },
+    plugins: { list: pluginsList },
     threads: { tabs: { get: tabsGet, update: tabsUpdate } },
     subscribe: () => () => undefined,
   }),
@@ -43,9 +45,11 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   experimental_Icon: ({ name }: { name: string }) => <span data-icon={name} />,
 }));
 
+import pluginApp from "../app";
 import { DefaultEditorSettings } from "../components/DefaultEditorSettings";
 import { NewThreadFileTreeAction } from "../components/NewThreadFileTreeAction";
 import { SplitFileTreeRail } from "../components/SplitFileTreeRail";
+import { resetDefaultEditorForTests } from "../hooks/useDefaultEditor";
 import { clearEditorPluginCacheForTests } from "../lib/editor-plugins";
 import { PREVIEW_OPENER_ID } from "../lib/open-file";
 import { registerSurfaceHandle } from "../lib/surface-bridge";
@@ -57,6 +61,7 @@ describe("SplitFileTreeRail", () => {
   beforeEach(() => {
     localStorage.clear();
     clearEditorPluginCacheForTests();
+    resetDefaultEditorForTests();
     vi.clearAllMocks();
 
     Object.defineProperty(window, "matchMedia", {
@@ -76,7 +81,7 @@ describe("SplitFileTreeRail", () => {
     contextState.projectId = "proj_alpha";
     settingsState.showTitleBarButton = true;
     settingsState.showNewThreadButton = true;
-    settingsState.defaultEditor = "";
+    storedDefaultEditor = "";
 
     unregisterA = registerSurfaceHandle("thr_alpha", {
       navigate: { experimental_openFilePreview: openFilePreview } as never,
@@ -198,6 +203,13 @@ describe("SplitFileTreeRail", () => {
             },
           ],
         };
+      }
+      if (method === "getDefaultEditor") {
+        return { defaultEditor: storedDefaultEditor };
+      }
+      if (method === "setDefaultEditor") {
+        storedDefaultEditor = String(input.defaultEditor ?? "").trim();
+        return { defaultEditor: storedDefaultEditor };
       }
       if (method === "listDir") {
         if (input.rootId === "root_thr_alpha") {
@@ -358,8 +370,42 @@ describe("SplitFileTreeRail", () => {
     expect(await screen.findByRole("button", { name: "nested.ts" })).toBeTruthy();
   });
 
-  it("opens the default editor via the row icon button and respects the defaultEditor setting", async () => {
-    const { rerender } = render(<SplitFileTreeRail />);
+  it("registers every app slot with a unique id", () => {
+    const seen = new Map<string, Set<string>>();
+    const record = (slotType: string) => (def: { id: string }) => {
+      const ids = seen.get(slotType) ?? new Set<string>();
+      if (ids.has(def.id)) {
+        throw new Error(`Duplicate ${slotType} id "${def.id}"`);
+      }
+      ids.add(def.id);
+      seen.set(slotType, ids);
+    };
+
+    (pluginApp as unknown as (app: unknown) => void)({
+      slots: {
+        fileOpener: record("fileOpener"),
+        experimental_appOverlay: record("appOverlay"),
+        experimental_threadAction: record("threadAction"),
+        sidebarFooterAction: record("sidebarFooterAction"),
+        settingsSection: record("settingsSection"),
+        commandPaletteAction: record("commandPaletteAction"),
+      },
+      composer: {
+        customize: record("composerCustomize"),
+      },
+    });
+
+    expect(seen.get("settingsSection")).toEqual(new Set(["default-editor"]));
+    expect(seen.get("appOverlay")).toEqual(new Set(["split-file-tree"]));
+  });
+
+  it("opens the default editor via the row icon button and updates when changed in the selector", async () => {
+    render(
+      <>
+        <SplitFileTreeRail />
+        <DefaultEditorSettings />
+      </>,
+    );
 
     const defaultEditBtn = await screen.findByRole("button", {
       name: "Open notes.md with File Editor",
@@ -375,9 +421,15 @@ describe("SplitFileTreeRail", () => {
       actionId: "file-opener:monaco",
     });
 
-    // Switch default editor setting to Markdown PRO.
-    settingsState.defaultEditor = "md-editor/md-pro";
-    rerender(<SplitFileTreeRail />);
+    const select = await screen.findByRole("combobox", { name: "Default editor plugin" });
+    await screen.findByRole("option", { name: "Markdown PRO (md-editor)" });
+    fireEvent.change(select, { target: { value: "md-editor/md-pro" } });
+
+    await waitFor(() => {
+      expect(rpcCall).toHaveBeenCalledWith("setDefaultEditor", {
+        defaultEditor: "md-editor/md-pro",
+      });
+    });
 
     const mdEditBtn = await screen.findByRole("button", {
       name: "Open notes.md with Markdown PRO",
@@ -390,19 +442,6 @@ describe("SplitFileTreeRail", () => {
     expect(tabsUpdate.mock.calls[1][0].tabs[0]).toMatchObject({
       pluginId: "md-editor",
       actionId: "file-opener:md-pro",
-    });
-  });
-
-  it("lets the user pick the default editor plugin in DefaultEditorSettings", async () => {
-    render(<DefaultEditorSettings />);
-    const mdProOption = await screen.findByRole("button", { name: /Markdown PRO/i });
-    fireEvent.click(mdProOption);
-
-    await waitFor(() => {
-      expect(updateSettings).toHaveBeenCalledWith({
-        pluginId: "split-file-tree",
-        values: { defaultEditor: "md-editor/md-pro" },
-      });
     });
   });
 });

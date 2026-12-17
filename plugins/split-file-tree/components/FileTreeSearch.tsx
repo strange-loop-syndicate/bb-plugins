@@ -1,13 +1,18 @@
 import { useEffect, useRef } from "react";
-import { useBbContext } from "@get-bb/plugin-sdk/app";
+import { useBbContext, useSdk } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { FileContextMenu } from "@/components/FileContextMenu";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { useDefaultEditor } from "@/hooks/useDefaultEditor";
 import type { useSplitSearch } from "@/hooks/useSplitSearch";
-import type { EditorPluginOpener } from "@/lib/editor-plugins";
-import { openInBuiltInPreview, previewFailureMessage } from "@/lib/open-file";
+import { resolveDefaultEditor, type EditorPluginOpener } from "@/lib/editor-plugins";
+import {
+  openInBuiltInPreview,
+  openInEditorPlugin,
+  previewFailureMessage,
+} from "@/lib/open-file";
 import { subscribeSearchFocus } from "@/lib/search-focus-bus";
 import { getSurfaceHandle } from "@/lib/surface-bridge";
 import { cn } from "@/lib/utils";
@@ -136,6 +141,8 @@ export function FileTreeSearchResults({
   onContextMenuOpen: () => void;
 }) {
   const { threadId } = useBbContext();
+  const sdk = useSdk();
+  const defaultEditorKey = useDefaultEditor();
 
   const openHit = (hit: SearchHit) => {
     const workspace = workspaceForHit(hit, threadRoot, projectRoot);
@@ -145,6 +152,22 @@ export function FileTreeSearchResults({
     if (!opened) {
       toast.error(previewFailureMessage(surface?.navigate ?? null, threadId));
     }
+  };
+
+  const openHitInDefaultEditor = (hit: SearchHit, opener: EditorPluginOpener) => {
+    const workspace = workspaceForHit(hit, threadRoot, projectRoot);
+    if (workspace === null) return;
+    const surface = getSurfaceHandle(threadId);
+    void openInEditorPlugin({
+      sdk,
+      panel: surface?.panel ?? null,
+      threadId,
+      workspace,
+      relativePath: hit.relativePath,
+      opener,
+    }).then((result) => {
+      if (!result.ok) toast.error(result.message);
+    });
   };
 
   return (
@@ -161,6 +184,11 @@ export function FileTreeSearchResults({
           if (workspace === null) return null;
           const parent = parentFolderOf(hit.relativePath);
           const active = index === search.activeIndex;
+          const defaultEditor = resolveDefaultEditor(
+            editorOpeners,
+            hit.name,
+            defaultEditorKey,
+          );
           return (
             <FileContextMenu
               key={`${hit.section}:${hit.rootId}:${hit.relativePath}`}
@@ -172,33 +200,55 @@ export function FileTreeSearchResults({
               editorsLoading={editorsLoading}
               onContextMenuOpen={onContextMenuOpen}
             >
-              <button
-                type="button"
-                role="option"
-                aria-selected={active}
-                onClick={() => {
-                  search.setActiveIndex(index);
-                  openHit(hit);
-                }}
-                onMouseEnter={() => search.setActiveIndex(index)}
-                title={hit.relativePath}
+              <div
                 className={cn(
-                  "flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs leading-tight",
-                  "hover:bg-state-hover",
+                  "group/row flex w-full min-w-0 items-center rounded-md hover:bg-state-hover",
                   active && "bg-state-active",
                 )}
               >
-                <FileTypeIcon name={hit.name} className="size-3.5 shrink-0" />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-medium">{hit.name}</span>
-                  {parent ? (
-                    <span className="truncate text-[10px] text-muted-foreground">{parent}</span>
-                  ) : null}
-                </span>
-                <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-                  {hit.section === "thread" ? "Thread" : "Project"}
-                </span>
-              </button>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => {
+                    search.setActiveIndex(index);
+                    openHit(hit);
+                  }}
+                  onMouseEnter={() => search.setActiveIndex(index)}
+                  title={hit.relativePath}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 py-1 text-left text-xs leading-tight"
+                >
+                  <FileTypeIcon name={hit.name} className="size-3.5 shrink-0" />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate font-medium">{hit.name}</span>
+                    {parent ? (
+                      <span className="truncate text-[10px] text-muted-foreground">{parent}</span>
+                    ) : null}
+                  </span>
+                  <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
+                    {hit.section === "thread" ? "Thread" : "Project"}
+                  </span>
+                </button>
+                {defaultEditor ? (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      search.setActiveIndex(index);
+                      openHitInDefaultEditor(hit, defaultEditor);
+                    }}
+                    aria-label={`Open ${hit.name} with ${defaultEditor.title}`}
+                    title={`Open with ${defaultEditor.title}`}
+                    className={cn(
+                      "mr-1 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-state-hover hover:text-foreground",
+                      "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100",
+                      active && "opacity-100",
+                    )}
+                  >
+                    <Icon name="FilePenLine" className="size-3" />
+                  </button>
+                ) : null}
+              </div>
             </FileContextMenu>
           );
         })

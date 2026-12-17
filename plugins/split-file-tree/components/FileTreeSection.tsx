@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
-import { useBbContext, useSdk, useSettings } from "@get-bb/plugin-sdk/app";
+import { useBbContext, useSdk } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { FileContextMenu } from "@/components/FileContextMenu";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { Icon } from "@/components/ui/icon";
+import { useDefaultEditor } from "@/hooks/useDefaultEditor";
 import { useWorkspaceTree } from "@/hooks/useWorkspaceTree";
 import {
   resolveDefaultEditor,
@@ -214,9 +215,7 @@ export function FileTreeSection({
   onContextMenuOpen: () => void;
 }) {
   const { threadId } = useBbContext();
-  const { values } = useSettings();
-  const defaultEditorKey =
-    typeof values?.defaultEditor === "string" ? values.defaultEditor : "";
+  const defaultEditorKey = useDefaultEditor();
   const persistenceKey =
     root === null
       ? null

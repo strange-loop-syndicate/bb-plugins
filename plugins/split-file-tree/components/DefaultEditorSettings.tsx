@@ -1,33 +1,22 @@
 import { useState } from "react";
-import {
-  experimental_usePluginId,
-  useSdk,
-  useSettings,
-} from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { useDefaultEditor, useSetDefaultEditor } from "@/hooks/useDefaultEditor";
 import { useEditorPlugins } from "@/hooks/useEditorPlugins";
 import { editorOpenerKey } from "@/lib/editor-plugins";
-import { cn } from "@/lib/utils";
 
 export function DefaultEditorSettings() {
-  const sdk = useSdk();
-  const selfPluginId = experimental_usePluginId();
-  const { values } = useSettings();
-  const { openers, loading } = useEditorPlugins(true);
+  const selectedKey = useDefaultEditor();
+  const setDefaultEditor = useSetDefaultEditor();
+  const { openers, loading, refresh } = useEditorPlugins(true);
   const [saving, setSaving] = useState(false);
 
-  const selectedKey =
-    typeof values?.defaultEditor === "string" ? values.defaultEditor.trim() : "";
-
-  const selectEditor = async (nextKey: string) => {
+  const onChange = async (nextKey: string) => {
     if (nextKey === selectedKey || saving) return;
     setSaving(true);
     try {
-      await sdk.plugins.updateSettings({
-        pluginId: selfPluginId,
-        values: { defaultEditor: nextKey },
-      });
+      await setDefaultEditor(nextKey);
     } catch (cause) {
       toast.error(
         cause instanceof Error ? cause.message : "Could not save default editor.",
@@ -38,68 +27,55 @@ export function DefaultEditorSettings() {
   };
 
   const firstTitle = openers[0]?.title ?? null;
+  const hasSavedMissing =
+    selectedKey.length > 0 &&
+    !openers.some((opener) => editorOpenerKey(opener) === selectedKey);
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <button
-        type="button"
-        disabled={saving}
-        aria-pressed={selectedKey === ""}
-        onClick={() => void selectEditor("")}
-        className={cn(
-          "flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs transition-colors",
-          selectedKey === ""
-            ? "border-ring bg-state-active font-medium text-foreground"
-            : "border-border bg-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground",
-        )}
-      >
-        <span className="flex min-w-0 flex-col">
-          <span>
-            First available (default)
-            {firstTitle ? ` — ${firstTitle}` : ""}
-          </span>
-          <span className="text-[11px] font-normal text-muted-foreground">
-            Automatically picks the first running editor plugin that supports the file.
-          </span>
-        </span>
-        {selectedKey === "" ? <Icon name="Check" className="size-3.5 shrink-0" /> : null}
-      </button>
-
-      {loading && openers.length === 0 ? (
-        <p className="px-1 text-xs text-muted-foreground">Loading running editor plugins…</p>
-      ) : openers.length === 0 ? (
-        <p className="px-1 text-xs text-muted-foreground">
-          No running editor plugins detected. Enable an editor plugin such as File Editor or Markdown PRO.
-        </p>
-      ) : (
-        openers.map((opener) => {
-          const key = editorOpenerKey(opener);
-          const isSelected = selectedKey === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              disabled={saving}
-              aria-pressed={isSelected}
-              onClick={() => void selectEditor(key)}
-              className={cn(
-                "flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-left text-xs transition-colors",
-                isSelected
-                  ? "border-ring bg-state-active font-medium text-foreground"
-                  : "border-border bg-transparent text-muted-foreground hover:bg-state-hover hover:text-foreground",
-              )}
-            >
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate">{opener.title}</span>
-                <span className="truncate text-[11px] font-normal text-muted-foreground">
-                  {key}
-                </span>
-              </span>
-              {isSelected ? <Icon name="Check" className="size-3.5 shrink-0" /> : null}
-            </button>
-          );
-        })
-      )}
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <select
+          id="split-file-tree-default-editor"
+          aria-label="Default editor plugin"
+          value={selectedKey}
+          disabled={saving}
+          onChange={(event) => void onChange(event.target.value)}
+          className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs text-foreground shadow-xs focus:border-ring focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <option value="">
+            First available (default){firstTitle ? ` — ${firstTitle}` : ""}
+          </option>
+          {openers.map((opener) => {
+            const key = editorOpenerKey(opener);
+            return (
+              <option key={key} value={key}>
+                {opener.title} ({opener.pluginId})
+              </option>
+            );
+          })}
+          {hasSavedMissing ? (
+            <option value={selectedKey}>{selectedKey} (not currently running)</option>
+          ) : null}
+        </select>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          disabled={loading}
+          aria-label="Refresh running editor plugins"
+          className="size-8 shrink-0"
+          onClick={refresh}
+        >
+          <Icon name="RotateCcw" className="size-3.5" />
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {loading && openers.length === 0
+          ? "Detecting running editor plugins…"
+          : openers.length === 0
+            ? "No running editor plugins detected. Enable an editor plugin such as File Editor or Markdown PRO."
+            : `${openers.length} editor ${openers.length === 1 ? "option" : "options"} available. Files unsupported by the chosen editor fall back to the first matching editor.`}
+      </p>
     </div>
   );
 }
