@@ -200,7 +200,15 @@ describe("SplitFileTreeRail", () => {
           return { entries: [{ name: "notes.md", relativePath: "notes.md", kind: "file" }] };
         }
         if (input.rootId === "root_proj_alpha") {
-          return { entries: [{ name: "index.ts", relativePath: "index.ts", kind: "file" }] };
+          if (input.relativePath === "src") {
+            return { entries: [{ name: "nested.ts", relativePath: "src/nested.ts", kind: "file" }] };
+          }
+          return {
+            entries: [
+              { name: "src", relativePath: "src", kind: "directory" },
+              { name: "index.ts", relativePath: "index.ts", kind: "file" },
+            ],
+          };
         }
         if (input.rootId === "root_thr_beta") {
           return { entries: [{ name: "beta-plan.md", relativePath: "beta-plan.md", kind: "file" }] };
@@ -324,5 +332,25 @@ describe("SplitFileTreeRail", () => {
     settingsState.showNewThreadButton = true;
     rerender(<NewThreadFileTreeAction />);
     expect(screen.getByRole("button", { name: "Show split file tree" })).toBeTruthy();
+  });
+
+  it("memorizes expanded folders per thread across thread switches", async () => {
+    const { rerender } = render(<SplitFileTreeRail />);
+
+    const srcDir = await screen.findByRole("button", { name: "src" });
+    fireEvent.click(srcDir);
+    expect(await screen.findByRole("button", { name: "nested.ts" })).toBeTruthy();
+
+    // Switch to thread beta, then back to thread alpha -> src stays expanded.
+    contextState.threadId = "thr_beta";
+    contextState.projectId = "proj_beta";
+    rerender(<SplitFileTreeRail />);
+    expect(await screen.findByRole("button", { name: "server.ts" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "nested.ts" })).toBeNull();
+
+    contextState.threadId = "thr_alpha";
+    contextState.projectId = "proj_alpha";
+    rerender(<SplitFileTreeRail />);
+    expect(await screen.findByRole("button", { name: "nested.ts" })).toBeTruthy();
   });
 });

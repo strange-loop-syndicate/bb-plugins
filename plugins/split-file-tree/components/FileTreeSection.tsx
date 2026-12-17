@@ -6,6 +6,7 @@ import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { Icon } from "@/components/ui/icon";
 import { useWorkspaceTree } from "@/hooks/useWorkspaceTree";
 import type { EditorPluginOpener } from "@/lib/editor-plugins";
+import { expandedScopeKey } from "@/lib/expanded-store";
 import { openInBuiltInPreview, previewFailureMessage } from "@/lib/open-file";
 import { getSurfaceHandle } from "@/lib/surface-bridge";
 import { cn } from "@/lib/utils";
@@ -162,9 +163,20 @@ export function FileTreeSection({
   editorsLoading: boolean;
   onContextMenuOpen: () => void;
 }) {
+  const { threadId } = useBbContext();
+  const persistenceKey =
+    root === null
+      ? null
+      : expandedScopeKey({
+          threadId,
+          sectionId,
+          hostId: root.hostId,
+          rootPath: root.rootPath,
+        });
   const tree = useWorkspaceTree(root, {
     enabled: enabled && !collapsed,
     allowMissingRoot,
+    persistenceKey,
   });
   const reloadRef = useRef(tree.reload);
   reloadRef.current = tree.reload;

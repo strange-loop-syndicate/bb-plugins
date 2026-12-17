@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRpc, useSettings } from "@get-bb/plugin-sdk/app";
+import { readExpandedPaths, writeExpandedPaths } from "@/lib/expanded-store";
 import { visibleDirectories } from "@/lib/visible-directories";
 import type { rpcContract, TreeEntry, Workspace } from "../contract";
 import { useLiveDirectories } from "./useLiveDirectories";
@@ -13,9 +14,9 @@ export type DirState =
 
 export function useWorkspaceTree(
   root: Workspace | null,
-  options: { enabled: boolean; allowMissingRoot?: boolean },
+  options: { enabled: boolean; allowMissingRoot?: boolean; persistenceKey?: string | null },
 ) {
-  const { enabled, allowMissingRoot = false } = options;
+  const { enabled, allowMissingRoot = false, persistenceKey = null } = options;
   const rpc = useRpc<typeof rpcContract>();
   const { values, isLoading: settingsLoading } = useSettings();
   const showSkipped = values?.showSkipped === true;
@@ -23,11 +24,15 @@ export function useWorkspaceTree(
   const [dirs, setDirs] = useState<Record<string, DirState>>({});
   const dirsRef = useRef(dirs);
   dirsRef.current = dirs;
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set([""]));
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() =>
+    readExpandedPaths(persistenceKey),
+  );
   const [selected, setSelected] = useState<string | null>(null);
 
   const rootRef = useRef(root);
   rootRef.current = root;
+  const persistenceKeyRef = useRef(persistenceKey);
+  persistenceKeyRef.current = persistenceKey;
   const rootKey = root === null ? "" : `${root.rootId}\n${root.hostId}\n${root.rootPath}`;
   const stateKey = `${rootKey}\n${showSkipped}\n${allowMissingRoot}`;
   const stateKeyRef = useRef(stateKey);
@@ -40,9 +45,9 @@ export function useWorkspaceTree(
   );
 
   useEffect(() => {
-    setExpanded(new Set([""]));
+    setExpanded(readExpandedPaths(persistenceKey));
     setSelected(null);
-  }, [rootKey]);
+  }, [persistenceKey, rootKey]);
 
   useEffect(() => {
     dirsRef.current = {};
@@ -139,6 +144,7 @@ export function useWorkspaceTree(
         const next = new Set(prev);
         if (next.has(relativePath)) next.delete(relativePath);
         else next.add(relativePath);
+        writeExpandedPaths(persistenceKeyRef.current, next);
         return next;
       });
     },
@@ -150,18 +156,19 @@ export function useWorkspaceTree(
     visibleDirectories(expanded),
     enabled && !settingsLoading && root !== null,
     (blocked) => {
-      setExpanded(
-        (prev) =>
-          new Set(
-            [...prev].filter(
-              (pathItem) =>
-                !blocked.some(
-                  (parent) =>
-                    parent === "" || pathItem === parent || pathItem.startsWith(`${parent}/`),
-                ),
-            ),
+      setExpanded((prev) => {
+        const next = new Set(
+          [...prev].filter(
+            (pathItem) =>
+              !blocked.some(
+                (parent) =>
+                  parent === "" || pathItem === parent || pathItem.startsWith(`${parent}/`),
+              ),
           ),
-      );
+        );
+        writeExpandedPaths(persistenceKeyRef.current, next);
+        return next;
+      });
       setDirs((prev) => {
         const next = { ...prev };
         for (const pathItem of blocked) {
