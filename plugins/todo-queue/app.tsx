@@ -25,6 +25,7 @@ import type {
 import { Icon } from "@/components/ui/icon";
 import { KeyboardSettings } from "@/components/keyboard-settings";
 import { SwitchList } from "@/components/switch-settings";
+import { ProjectNotifyList } from "@/components/project-notify-settings";
 import { QueueView } from "@/components/queue-view";
 import { TodoRequestOverlay } from "@/components/todo-request-card";
 import { useQueueSummary } from "@/hooks/use-todos";
@@ -263,6 +264,15 @@ export default definePluginApp((app) => {
           ? () => <KeyboardSettings switches={section.switches} />
           : () => <SwitchList switches={section.switches} />,
     });
+    if (section.id === "notify") {
+      app.slots.settingsSection({
+        id: "notify-projects",
+        title: "Notifications by project",
+        description:
+          "Off: a project's todos send no notifications at all. On: the switches above decide.",
+        component: () => <ProjectNotifyList />,
+      });
+    }
   }
   app.slots.experimental_threadContextSegment({
     id: "todos",

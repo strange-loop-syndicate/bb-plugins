@@ -98,7 +98,7 @@ BB lists these settings first, without headings, so each name starts with its gr
 | Answers | Delivery to a busy thread | Auto | How an answer reaches a thread that is mid-turn |
 | Links | Reference links | Empty | One rule per line, `PREFIX=URL with {key}`, e.g. `M=https://linear.app/acme/issue/{key}` |
 
-**Switches for notifications, screens and menus.** All are on except a push for every high or normal todo. They sit below BB's list, under five headings of their own, and are saved as soon as you flip one. The plugin keeps them itself, so `bb plugin config` does not list them. Notifications go through the Push Notifications plugin. A turn that updates or reopens a todo and then replies to it sends one notification, not two.
+**Switches for notifications, screens and menus.** All are on except a push for every high or normal todo. They sit below BB's list, under six headings of their own, and are saved as soon as you flip one. The plugin keeps them itself, so `bb plugin config` does not list them. Notifications go through the Push Notifications plugin. A turn that updates or reopens a todo and then replies to it sends one notification, not two.
 
 | Heading | Switch | Off means |
 |---|---|---|
@@ -107,6 +107,7 @@ BB lists these settings first, without headings, so each name starts with its gr
 | Notifications | An agent updates a todo | No push for an update |
 | Notifications | A todo comes back | No push when an agent reopens a todo or a deferred todo is due |
 | Notifications | An agent replies | No push for the agent's chat reply to your answer or note |
+| Notifications by project | One switch per project, named as in BB | No push of any kind for that project's todos. "Personal" is threads outside a project |
 | Where todos show | Count on the sidebar's Todos icon | No number next to Todos. The page stays |
 | Where todos show | Todos tab in a thread | No tab in the thread's side panel |
 | Where todos show | Count above the composer | No chip above the message box |
@@ -208,6 +209,7 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `shared/keymap.ts`, `hooks/use-keymap.ts`, `components/keyboard-settings.tsx` | The keys of the shortcuts: defaults, matching, the line under the list, and the settings section that changes them |
 | `lib/draft-store.ts` | Keeps an unsent answer in the browser |
 | `lib/section-store.ts` | Remembers which todos have Details or History open |
+| `components/project-notify-settings.tsx` | The Notifications by project section: one switch per project; the server keeps the muted projects |
 | `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message or a selected passage, and the text the agent reads for it |
 | `shared/ui-settings.ts`, `hooks/use-ui-prefs.ts`, `components/switch-settings.tsx` | The switches for screens and menus: their sections on the settings page, their storage on the server, and how the app reads them |
 | `components/todo-request-card.tsx` | The note card behind Create a todo |

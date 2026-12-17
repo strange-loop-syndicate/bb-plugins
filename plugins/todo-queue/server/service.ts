@@ -68,6 +68,8 @@ export interface NotifyPolicy {
   reopened: boolean;
   /** The agent's chat reply to an answer or note reaches a todo's history. */
   replied: boolean;
+  /** Projects whose todos never send a notification, whatever the event. */
+  mutedProjects: readonly string[];
 }
 
 /** What happened to a todo, in the first word of its notification. */
@@ -172,9 +174,9 @@ export class TodoService {
     });
     this.deps.changed();
     if (todo.priority === "urgent") {
-      if (policy.notify.urgent) this.pushUrgent(todo);
+      if (policy.notify.urgent) this.pushUrgent(todo, policy.notify);
     } else if (policy.notify.created) {
-      this.push(todo, "New", todo.recommendation ?? "");
+      this.push(todo, "New", todo.recommendation ?? "", policy.notify);
     }
     return {
       todo,
@@ -229,9 +231,9 @@ export class TodoService {
     const becameUrgent =
       updated.priority === "urgent" && current.priority !== "urgent";
     if (becameUrgent && policy.notify.urgent) {
-      this.pushUrgent(updated);
+      this.pushUrgent(updated, policy.notify);
     } else if (policy.notify.updated) {
-      this.push(updated, "Updated", note);
+      this.push(updated, "Updated", note, policy.notify);
     }
     return updated;
   }
@@ -353,10 +355,10 @@ export class TodoService {
     }
     this.deps.changed();
     if (reopened.priority === "urgent" && policy.notify.urgent) {
-      this.pushUrgent(reopened);
+      this.pushUrgent(reopened, policy.notify);
     } else if (policy.notify.reopened) {
       // The user had closed it: they would not look for it on their own.
-      this.push(reopened, "Reopened", note);
+      this.push(reopened, "Reopened", note, policy.notify);
     }
     return { todo: reopened, earlierAnswer };
   }
@@ -541,7 +543,7 @@ export class TodoService {
     const policy = await this.deps.policy();
     if (policy.notify.reopened) {
       for (const todo of due) {
-        this.push(todo, "Back", todo.recommendation ?? "");
+        this.push(todo, "Back", todo.recommendation ?? "", policy.notify);
       }
     }
     return due.length;
@@ -584,7 +586,7 @@ export class TodoService {
       // user, and the reply is in the todo's history when they open it.
       if (alreadyNotifiedThisTurn(todo, notify)) continue;
       const reply = todo.history.at(-1);
-      this.push(todo, "Reply", reply?.text ?? "");
+      this.push(todo, "Reply", reply?.text ?? "", notify);
     }
   }
 
@@ -759,17 +761,18 @@ export class TodoService {
     return delivered;
   }
 
-  private pushUrgent(todo: Todo): void {
-    this.push(todo, "Urgent", todo.recommendation ?? "");
+  private pushUrgent(todo: Todo, notify: NotifyPolicy): void {
+    this.push(todo, "Urgent", todo.recommendation ?? "", notify);
   }
 
   /**
    * Fire a notification without holding the caller up on it. The title is
    * the todo's; the text starts with the project and what happened, as in
    * "[Ops, Updated]", then the detail. Without a project name it says only
-   * what happened.
+   * what happened. A project the user muted sends nothing.
    */
-  private push(todo: Todo, action: NotifyAction, text: string): void {
+  private push(todo: Todo, action: NotifyAction, text: string, notify: NotifyPolicy): void {
+    if (notify.mutedProjects.includes(todo.projectId)) return;
     void this.sendPush(todo, action, text).catch((cause: unknown) => {
       const reason = cause instanceof Error ? cause.message : String(cause);
       this.deps.warn(`Todo #${todo.id}: notification failed: ${reason}`);

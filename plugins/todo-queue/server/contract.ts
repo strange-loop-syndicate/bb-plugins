@@ -17,6 +17,17 @@ const todoId = z.number().int().positive();
 const storedKeymapSchema = z.record(z.string().max(40), z.string().max(40));
 const uiPrefsSchema = z.record(z.string().max(40), z.boolean());
 
+const projectNotifySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  /** BB's implicit project for threads outside any project. */
+  personal: z.boolean(),
+  /** False when the user muted the project's notifications. */
+  on: z.boolean(),
+});
+
+export type ProjectNotifyDto = z.infer<typeof projectNotifySchema>;
+
 const count = z.number().int().nonnegative();
 
 const threadCountsSchema = z.object({
@@ -138,6 +149,16 @@ export const rpcContract = defineRpcContract({
   setUiPrefs: {
     input: z.object({ prefs: uiPrefsSchema }).strict(),
     output: z.object({ prefs: uiPrefsSchema }),
+  },
+  /** Every project, and whether its todos send notifications. */
+  projectNotify: {
+    input: z.null(),
+    output: z.object({ projects: z.array(projectNotifySchema) }),
+  },
+  /** Turn one project's notifications on or off. */
+  setProjectNotify: {
+    input: z.object({ projectId: z.string().min(1).max(200), on: z.boolean() }).strict(),
+    output: z.object({ projects: z.array(projectNotifySchema) }),
   },
 });
 

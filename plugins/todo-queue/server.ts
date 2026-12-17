@@ -32,6 +32,8 @@ import { readKeymap, storeKeymap, type StoredKeymap } from "./shared/keymap";
 /** Where the user's keys for the list shortcuts are kept. */
 const KEYMAP_KEY = "keymap";
 const UI_PREFS_KEY = "uiPrefs";
+/** The ids of the projects whose todos send no notifications. */
+const MUTED_PROJECTS_KEY = "mutedProjects";
 import {
   BREVITY_LEVELS,
   BREVITY_PRESETS,
@@ -42,12 +44,19 @@ import {
   TODOS_CHANGED,
   KEYMAP_CHANGED,
   UI_PREFS_CHANGED,
+  PROJECT_NOTIFY_CHANGED,
   singleLine,
   todoDraftSchema,
   todoPatchSchema,
   type Delivery,
   type Todo,
 } from "./shared/model";
+
+function readMuted(stored: unknown): string[] {
+  return Array.isArray(stored)
+    ? stored.filter((id): id is string => typeof id === "string")
+    : [];
+}
 
 const DELIVERY_MODES = ["auto", "steer-if-active", "queue-if-active"] as const;
 
@@ -199,9 +208,22 @@ export default async function plugin(bb: BbPluginApi) {
         updated: prefs.notifyUpdate,
         reopened: prefs.notifyReopen,
         replied: prefs.notifyReply,
+        mutedProjects: readMuted(await bb.storage.kv.get<unknown>(MUTED_PROJECTS_KEY)),
       },
       allowReopen: values.allowReopen,
     };
+  }
+
+  /** Every project in BB's order, with its notification switch. */
+  async function listProjectNotify() {
+    const muted = new Set(readMuted(await bb.storage.kv.get<unknown>(MUTED_PROJECTS_KEY)));
+    const projects = await bb.sdk.projects.list({ includePersonal: true });
+    return projects.map((project) => ({
+      id: project.id,
+      name: project.name,
+      personal: project.kind === "personal",
+      on: !muted.has(project.id),
+    }));
   }
 
   const requests = new RequestStore(bb.storage.kv);
@@ -543,6 +565,15 @@ export default async function plugin(bb: BbPluginApi) {
       await bb.storage.kv.set(UI_PREFS_KEY, next);
       bb.realtime.publish(UI_PREFS_CHANGED, {});
       return { prefs: next };
+    },
+    projectNotify: async () => ({ projects: await listProjectNotify() }),
+    setProjectNotify: async ({ projectId, on }) => {
+      const muted = new Set(readMuted(await bb.storage.kv.get<unknown>(MUTED_PROJECTS_KEY)));
+      if (on) muted.delete(projectId);
+      else muted.add(projectId);
+      await bb.storage.kv.set(MUTED_PROJECTS_KEY, [...muted]);
+      bb.realtime.publish(PROJECT_NOTIFY_CHANGED, {});
+      return { projects: await listProjectNotify() };
     },
   });
 
