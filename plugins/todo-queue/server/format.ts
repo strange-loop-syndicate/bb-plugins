@@ -163,6 +163,17 @@ export function replyMarkerAsk(todo: Pick<Todo, "id">): string {
   return `End your reply in chat with the line ${replyMarker(todo.id)}, alone on its line after a blank line, so that it is saved to this todo.`;
 }
 
+/**
+ * Fences what the user wrote off from the plugin's own lines, so the user's
+ * words stand apart in the chat. The blank lines keep Markdown from turning
+ * the line before the rule into a heading.
+ */
+export const USER_TEXT_RULE = "---";
+
+export function fenceUserText(lines: readonly string[]): string[] {
+  return ["", USER_TEXT_RULE, "", ...lines, "", USER_TEXT_RULE, ""];
+}
+
 export const NOTE_FOLLOW_UP =
   "The todo stays open: the user wants to follow this in the todo. Put the outcome into it with user_todo_update (they are notified), or close it with user_todo_close when nothing more is needed from them.";
 
@@ -171,18 +182,22 @@ export function formatNoteMessage(
   todo: Todo,
   answers: readonly (TodoAnswer | null)[],
 ): string {
-  const lines = [`[Todo #${todo.id} note] ${todo.type}: ${quote(todo.title)}`];
+  const body: string[] = [];
   const titled = asksInTitle(todo);
   const indent = titled ? "" : "  ";
   const counter = { next: 1 };
   todo.questions.forEach((question, index) => {
     const answer = answers[index] ?? null;
     if (answer === null) return;
-    if (!titled) lines.push(`Q${index + 1}. ${question.ask ?? todo.title}`);
-    lines.push(...formatChoice(question, answer, indent, counter));
+    if (!titled) body.push(`Q${index + 1}. ${question.ask ?? todo.title}`);
+    body.push(...formatChoice(question, answer, indent, counter));
   });
-  lines.push(NOTE_FOLLOW_UP, replyMarkerAsk(todo));
-  return lines.join("\n");
+  return [
+    `[Todo #${todo.id} note] ${todo.type}: ${quote(todo.title)}`,
+    ...fenceUserText(body),
+    NOTE_FOLLOW_UP,
+    replyMarkerAsk(todo),
+  ].join("\n");
 }
 
 /** The same message rebuilt from the history, to send a failed one again. */
@@ -193,7 +208,7 @@ export function formatNoteMessageFromHistory(
 ): string {
   return [
     `[Todo #${todo.id} note] ${todo.type}: ${quote(todo.title)}`,
-    text,
+    ...fenceUserText([text]),
     ...(imageCount > 0
       ? [`The user attached ${countImages(imageCount)} to this message.`]
       : []),
@@ -239,23 +254,24 @@ function formatChoice(
 
 /** The message a thread gets when the user answers one of its todos. */
 export function formatAnswerMessage(todo: Todo): string {
-  const lines = [
-    `[Todo #${todo.id} answered] ${todo.type}: ${quote(todo.title)}`,
-  ];
+  const body: string[] = [];
   const titled = asksInTitle(todo);
   const indent = titled ? "" : "  ";
   const counter = { next: 1 };
   todo.questions.forEach((question, index) => {
-    if (!titled) lines.push(`Q${index + 1}. ${question.ask ?? todo.title}`);
+    if (!titled) body.push(`Q${index + 1}. ${question.ask ?? todo.title}`);
     const answer = todo.answers?.[index];
     if (answer === undefined) {
-      lines.push(`${indent}No answer.`);
+      body.push(`${indent}No answer.`);
       return;
     }
-    lines.push(...formatChoice(question, answer, indent, counter));
+    body.push(...formatChoice(question, answer, indent, counter));
   });
-  lines.push(replyMarkerAsk(todo));
-  return lines.join("\n");
+  return [
+    `[Todo #${todo.id} answered] ${todo.type}: ${quote(todo.title)}`,
+    ...fenceUserText(body),
+    replyMarkerAsk(todo),
+  ].join("\n");
 }
 
 const CLOSED_AS: Record<Exclude<Todo["status"], "open">, string> = {
@@ -276,7 +292,7 @@ export function formatQuestionMessage(todo: Todo, text: string): string {
     status === "open"
       ? "The user asks about this todo, which is still open and waits for their answer:"
       : `The user asks about this todo, which is ${CLOSED_AS[status]} and stays closed:`,
-    text,
+    ...fenceUserText([text]),
     open
       ? "Answer in chat. If your answer changes what you ask, update the todo with user_todo_update."
       : "Answer in chat. Reopen the todo only if you need the user again on it.",
@@ -290,8 +306,10 @@ export function formatDismissMessage(todo: Todo): string {
     `[Todo #${todo.id} dismissed] ${todo.type}: ${quote(todo.title)}`,
     "The user closed this todo without answering it. Do not wait for an answer.",
   ];
-  if (todo.closeReason !== null) lines.push(`Note: ${todo.closeReason}`);
-  return lines.join("\n");
+  if (todo.closeReason !== null) {
+    lines.push(...fenceUserText([`Note: ${todo.closeReason}`]));
+  }
+  return lines.join("\n").trimEnd();
 }
 
 export function formatProblems(action: string, problems: string[]): string {
