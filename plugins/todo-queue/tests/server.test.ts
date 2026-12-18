@@ -364,8 +364,10 @@ describe("answering", () => {
     expect(sent[0]?.input[0]?.text).toBe(
       [
         '[Todo #1 answered] decide: "Pick the queue backend"',
+        "", "---", "",
         'Choice: option 2, "BullMQ" (not your recommendation; you recommended option 1, "pg-boss")',
         "Note: Use the shared Redis cluster",
+        "", "---", "",
         MARKER_ASK,
       ].join("\n"),
     );
@@ -394,7 +396,7 @@ describe("answering", () => {
       { option: null, optionLabel: null, text: "stage.example.com" },
     ]);
     expect(sent[0]?.input[0]?.text).toBe(
-      `[Todo #1 answered] ask: "Name the staging domain"\nAnswer: stage.example.com\n${MARKER_ASK}`,
+      `[Todo #1 answered] ask: "Name the staging domain"\n\n---\n\nAnswer: stage.example.com\n\n---\n\n${MARKER_ASK}`,
     );
   });
 
@@ -515,7 +517,9 @@ describe("answering", () => {
       [
         '[Todo #1 dismissed] decide: "Pick the queue backend"',
         "The user closed this todo without answering it. Do not wait for an answer.",
+        "", "---", "",
         "Note: Not now",
+        "", "---",
       ].join("\n"),
     );
   });
@@ -675,8 +679,10 @@ describe("sending without closing", () => {
     expect(sent[0]?.input[0]?.text).toBe(
       [
         '[Todo #1 note] decide: "Pick the queue backend"',
+        "", "---", "",
         'Choice: option 1, "pg-boss" (your recommendation)',
         "Note: Go ahead, and tell me when it is live",
+        "", "---", "",
         "The todo stays open: the user wants to follow this in the todo. Put the outcome into it with user_todo_update (they are notified), or close it with user_todo_close when nothing more is needed from them.",
         MARKER_ASK,
       ].join("\n"),
@@ -1458,11 +1464,13 @@ describe("several questions in one todo", () => {
     expect(sent[0]?.input[0]?.text).toBe(
       [
         '[Todo #1 answered] decide: "Pricing page launch"',
+        "", "---", "",
         "Q1. Which plan goes live first?",
         '  Choice: option 1, "Pro" (your recommendation)',
         "Q2. When do we ship?",
         '  Choice: option 1, "Tuesday" (not your recommendation; you recommended option 2, "After the audit")',
         "  Note: The audit can follow",
+        "", "---", "",
         MARKER_ASK,
       ].join("\n"),
     );
@@ -1499,10 +1507,12 @@ describe("several questions in one todo", () => {
     expect(sent[0]?.input[0]?.text).toBe(
       [
         '[Todo #1 answered] ask: "Staging setup"',
+        "", "---", "",
         "Q1. Which domain?",
         "  Answer: stage.example.com",
         "Q2. Which region?",
         '  Choice: option 2, "us-east-1" (not your recommendation; you recommended option 1, "eu-west-1")',
+        "", "---", "",
         MARKER_ASK,
       ].join("\n"),
     );
