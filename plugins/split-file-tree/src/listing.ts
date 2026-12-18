@@ -2,7 +2,7 @@ import type { TreeEntry } from "../contract";
 import { canonicalRelative, resolveUnderRoot, rootRules } from "./paths";
 import { resolveRoot } from "./roots";
 
-const LIST_TTL_MS = 8_000;
+const LIST_TTL_MS = 30_000;
 const MAX_CACHED_DIRECTORIES = 500;
 type Listing = { entries: TreeEntry[] };
 type Pending = { invalidated: boolean; result: Promise<Listing> };

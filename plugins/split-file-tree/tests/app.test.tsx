@@ -50,8 +50,10 @@ import { DefaultEditorSettings } from "../components/DefaultEditorSettings";
 import { NewThreadFileTreeAction } from "../components/NewThreadFileTreeAction";
 import { SplitFileTreeRail } from "../components/SplitFileTreeRail";
 import { resetDefaultEditorForTests } from "../hooks/useDefaultEditor";
+import { clearDirCacheForTests } from "../lib/dir-cache";
 import { clearEditorPluginCacheForTests } from "../lib/editor-plugins";
 import { PREVIEW_OPENER_ID } from "../lib/open-file";
+import { clearRootsCacheForTests } from "../lib/roots-cache";
 import { registerSurfaceHandle } from "../lib/surface-bridge";
 
 describe("SplitFileTreeRail", () => {
@@ -60,6 +62,8 @@ describe("SplitFileTreeRail", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    clearDirCacheForTests();
+    clearRootsCacheForTests();
     clearEditorPluginCacheForTests();
     resetDefaultEditorForTests();
     vi.clearAllMocks();
@@ -443,5 +447,103 @@ describe("SplitFileTreeRail", () => {
       pluginId: "md-editor",
       actionId: "file-opener:md-pro",
     });
+  });
+
+  it("renders cached folder contents immediately when switching threads without showing Loading, then revalidates", async () => {
+    const { rerender } = render(<SplitFileTreeRail />);
+
+    const srcDir = await screen.findByRole("button", { name: "src" });
+    fireEvent.click(srcDir);
+    expect(await screen.findByRole("button", { name: "nested.ts" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "notes.md" })).toBeTruthy();
+
+    // Switch to thread beta and wait for it to load.
+    contextState.threadId = "thr_beta";
+    contextState.projectId = "proj_beta";
+    rerender(<SplitFileTreeRail />);
+    expect(await screen.findByRole("button", { name: "beta-plan.md" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "server.ts" })).toBeTruthy();
+
+    // Defer subsequent threadRoots and listDir RPC calls to simulate slow network/host I/O.
+    const pendingRoots: Array<(value: unknown) => void> = [];
+    const pendingAlphaThreadList: Array<(value: unknown) => void> = [];
+    const baseImpl = rpcCall.getMockImplementation()!;
+    rpcCall.mockImplementation((method: string, input: Record<string, unknown>) => {
+      if (method === "threadRoots") {
+        return new Promise((resolve) => {
+          pendingRoots.push(resolve);
+        });
+      }
+      if (method === "listDir" && input.rootId === "root_thr_alpha") {
+        return new Promise((resolve) => {
+          pendingAlphaThreadList.push(resolve);
+        });
+      }
+      if (method === "listDir") {
+        return new Promise(() => undefined);
+      }
+      return baseImpl(method, input);
+    });
+
+    // Switch back to thread alpha: cached roots and folder contents render immediately.
+    contextState.threadId = "thr_alpha";
+    contextState.projectId = "proj_alpha";
+    rerender(<SplitFileTreeRail />);
+
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(screen.getByRole("button", { name: "notes.md" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "index.ts" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "nested.ts" })).toBeTruthy();
+
+    // Background revalidation updates entries without flashing Loading.
+    await waitFor(() => {
+      expect(pendingAlphaThreadList.length).toBeGreaterThan(0);
+    });
+    pendingAlphaThreadList[0]({
+      entries: [
+        { name: "notes.md", relativePath: "notes.md", kind: "file" },
+        { name: "fresh.md", relativePath: "fresh.md", kind: "file" },
+      ],
+    });
+    expect(await screen.findByRole("button", { name: "fresh.md" })).toBeTruthy();
+    expect(screen.queryByText("Loading…")).toBeNull();
+
+    // Switch to an unvisited thread in the same project: project panel stays cached, thread panel does not leak alpha files.
+    contextState.threadId = "thr_gamma";
+    contextState.projectId = "proj_alpha";
+    rerender(<SplitFileTreeRail />);
+
+    expect(screen.getByRole("button", { name: "index.ts" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "notes.md" })).toBeNull();
+    expect(screen.getAllByText("Loading…")).toHaveLength(1);
+
+    // Resolve any pending root promises so teardown stays clean.
+    for (const resolve of pendingRoots) {
+      resolve(await baseImpl("threadRoots", { threadId: "thr_alpha", projectId: "proj_alpha" }));
+    }
+  });
+
+  it("renders cached children immediately when collapsing and re-expanding a folder", async () => {
+    render(<SplitFileTreeRail />);
+
+    const srcDir = await screen.findByRole("button", { name: "src" });
+    fireEvent.click(srcDir);
+    expect(await screen.findByRole("button", { name: "nested.ts" })).toBeTruthy();
+
+    // Collapse src, then make listDir hang so only cached entries can appear synchronously.
+    fireEvent.click(srcDir);
+    expect(screen.queryByRole("button", { name: "nested.ts" })).toBeNull();
+
+    const baseImpl = rpcCall.getMockImplementation()!;
+    rpcCall.mockImplementation((method: string, input: Record<string, unknown>) => {
+      if (method === "listDir" && input.relativePath === "src") {
+        return new Promise(() => undefined);
+      }
+      return baseImpl(method, input);
+    });
+
+    fireEvent.click(srcDir);
+    expect(screen.getByRole("button", { name: "nested.ts" })).toBeTruthy();
+    expect(screen.queryByText("…")).toBeNull();
   });
 });
