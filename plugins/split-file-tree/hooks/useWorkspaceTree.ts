@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRpc, useSettings } from "@get-bb/plugin-sdk/app";
+import {
+  dirCacheScopeKey,
+  evictCachedDir,
+  evictCachedSubtree,
+  readCachedScopeDirs,
+  writeCachedDir,
+} from "@/lib/dir-cache";
 import { readExpandedPaths, writeExpandedPaths } from "@/lib/expanded-store";
 import { visibleDirectories } from "@/lib/visible-directories";
 import type { rpcContract, TreeEntry, Workspace } from "../contract";
@@ -12,6 +19,21 @@ export type DirState =
   | { status: "ready"; entries: TreeEntry[] }
   | { status: "error"; message: string; blocked?: boolean };
 
+function areEntriesEqual(a: readonly TreeEntry[], b: readonly TreeEntry[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].name !== b[i].name ||
+      a[i].relativePath !== b[i].relativePath ||
+      a[i].kind !== b[i].kind
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function useWorkspaceTree(
   root: Workspace | null,
   options: { enabled: boolean; allowMissingRoot?: boolean; persistenceKey?: string | null },
@@ -21,23 +43,54 @@ export function useWorkspaceTree(
   const { values, isLoading: settingsLoading } = useSettings();
   const showSkipped = values?.showSkipped === true;
 
-  const [dirs, setDirs] = useState<Record<string, DirState>>({});
+  const rootKey = root === null ? "" : `${root.rootId}\n${root.hostId}\n${root.rootPath}`;
+  const stateKey = `${rootKey}\n${showSkipped}\n${allowMissingRoot}`;
+  const cacheScope =
+    root === null ? null : dirCacheScopeKey(root, showSkipped, allowMissingRoot);
+  const expandedScope = `${persistenceKey ?? ""}\n${rootKey}`;
+
+  const [dirState, setDirState] = useState<{ scope: string; dirs: Record<string, DirState> }>(() => ({
+    scope: stateKey,
+    dirs: readCachedScopeDirs(cacheScope),
+  }));
+  const [expandedState, setExpandedState] = useState<{
+    key: string;
+    paths: ReadonlySet<string>;
+  }>(() => ({
+    key: expandedScope,
+    paths: readExpandedPaths(persistenceKey),
+  }));
+  const [selectedState, setSelectedState] = useState<{ key: string; path: string | null }>({
+    key: expandedScope,
+    path: null,
+  });
+
+  // Derive synchronously when scope changes so cached trees render on frame 0 without stale flash.
+  const dirs = dirState.scope === stateKey ? dirState.dirs : readCachedScopeDirs(cacheScope);
+  const expanded =
+    expandedState.key === expandedScope ? expandedState.paths : readExpandedPaths(persistenceKey);
+  const selected = selectedState.key === expandedScope ? selectedState.path : null;
+
   const dirsRef = useRef(dirs);
   dirsRef.current = dirs;
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() =>
-    readExpandedPaths(persistenceKey),
-  );
-  const [selected, setSelected] = useState<string | null>(null);
-
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
   const rootRef = useRef(root);
   rootRef.current = root;
   const persistenceKeyRef = useRef(persistenceKey);
   persistenceKeyRef.current = persistenceKey;
-  const rootKey = root === null ? "" : `${root.rootId}\n${root.hostId}\n${root.rootPath}`;
-  const stateKey = `${rootKey}\n${showSkipped}\n${allowMissingRoot}`;
+  const expandedScopeRef = useRef(expandedScope);
+  expandedScopeRef.current = expandedScope;
+  const cacheScopeRef = useRef(cacheScope);
+  cacheScopeRef.current = cacheScope;
+
   const stateKeyRef = useRef(stateKey);
   const stateEpoch = useRef(0);
-  if (stateKeyRef.current !== stateKey) stateEpoch.current += 1;
+  const revalidatedPaths = useRef(new Set<string>());
+  if (stateKeyRef.current !== stateKey) {
+    stateEpoch.current += 1;
+    revalidatedPaths.current = new Set();
+  }
   stateKeyRef.current = stateKey;
 
   const inFlight = useRef(
@@ -45,18 +98,45 @@ export function useWorkspaceTree(
   );
 
   useEffect(() => {
-    setExpanded(readExpandedPaths(persistenceKey));
-    setSelected(null);
-  }, [persistenceKey, rootKey]);
+    setExpandedState((prev) =>
+      prev.key === expandedScope
+        ? prev
+        : { key: expandedScope, paths: readExpandedPaths(persistenceKey) },
+    );
+    setSelectedState((prev) =>
+      prev.key === expandedScope ? prev : { key: expandedScope, path: null },
+    );
+  }, [expandedScope, persistenceKey]);
 
   useEffect(() => {
-    dirsRef.current = {};
-    setDirs({});
-  }, [stateKey]);
+    setDirState((prev) =>
+      prev.scope === stateKey ? prev : { scope: stateKey, dirs: readCachedScopeDirs(cacheScope) },
+    );
+  }, [cacheScope, stateKey]);
 
   useEffect(
     () => () => {
       stateEpoch.current += 1;
+    },
+    [],
+  );
+
+  const setSelected = useCallback((path: string | null) => {
+    setSelectedState({ key: expandedScopeRef.current, path });
+  }, []);
+
+  const updateDirsForScope = useCallback(
+    (
+      scope: string,
+      dirScope: string,
+      updater: (prev: Record<string, DirState>) => Record<string, DirState>,
+    ) => {
+      setDirState((prev) => {
+        const base = prev.scope === scope ? prev.dirs : readCachedScopeDirs(dirScope);
+        const next = updater(base);
+        if (prev.scope === scope && next === prev.dirs) return prev;
+        return { scope, dirs: next };
+      });
     },
     [],
   );
@@ -70,6 +150,7 @@ export function useWorkspaceTree(
     ): Promise<void> => {
       const scope = `${workspace.rootId}\n${workspace.hostId}\n${workspace.rootPath}\n${showSkipped}\n${allowMissingRoot}`;
       if (stateKeyRef.current !== scope) return Promise.resolve();
+      const dirScope = dirCacheScopeKey(workspace, showSkipped, allowMissingRoot);
       const epoch = stateEpoch.current;
       const loadKey = `${scope}\n${relativePath}`;
       const pending = inFlight.current.get(loadKey);
@@ -89,7 +170,7 @@ export function useWorkspaceTree(
         let keepEntries = background;
         do {
           request.queued = undefined;
-          setDirs((prev) =>
+          updateDirsForScope(scope, dirScope, (prev) =>
             keepEntries && prev[relativePath]?.status === "ready"
               ? prev
               : { ...prev, [relativePath]: { status: "loading" } },
@@ -103,11 +184,19 @@ export function useWorkspaceTree(
               ...(allowMissingRoot ? { allowMissingRoot: true } : {}),
               fresh: request.reason === "refresh",
             });
+            writeCachedDir(dirScope, relativePath, entries);
             if (!isCurrent()) return;
-            setDirs((prev) => ({ ...prev, [relativePath]: { status: "ready", entries } }));
+            updateDirsForScope(scope, dirScope, (prev) => {
+              const existing = prev[relativePath];
+              if (existing?.status === "ready" && areEntriesEqual(existing.entries, entries)) {
+                return prev;
+              }
+              return { ...prev, [relativePath]: { status: "ready", entries } };
+            });
           } catch (cause) {
+            evictCachedDir(dirScope, relativePath);
             if (!isCurrent()) return;
-            setDirs((prev) => ({
+            updateDirsForScope(scope, dirScope, (prev) => ({
               ...prev,
               [relativePath]: {
                 status: "error",
@@ -122,33 +211,46 @@ export function useWorkspaceTree(
       });
       return request.promise;
     },
-    [allowMissingRoot, rpc, showSkipped],
+    [allowMissingRoot, rpc, showSkipped, updateDirsForScope],
   );
 
   useEffect(() => {
     if (!enabled || settingsLoading || root === null) return;
     for (const pathItem of visibleDirectories(expanded)) {
       const current = dirsRef.current[pathItem];
-      if (current?.status === "ready" || current?.status === "loading") continue;
-      void loadDir(root, pathItem);
+      if (current?.status === "loading" || current?.status === "error") continue;
+      if (current?.status === "ready") {
+        if (revalidatedPaths.current.has(pathItem)) continue;
+        revalidatedPaths.current.add(pathItem);
+        void loadDir(root, pathItem, "load", true);
+        continue;
+      }
+      revalidatedPaths.current.add(pathItem);
+      void loadDir(root, pathItem, "load", false);
     }
   }, [enabled, expanded, loadDir, root, settingsLoading, stateKey]);
 
   const toggleDir = useCallback(
     (relativePath: string) => {
       const current = rootRef.current;
-      if (!expanded.has(relativePath) && current !== null) {
-        void loadDir(current, relativePath);
+      const scopeKey = expandedScopeRef.current;
+      const wasExpanded = expandedRef.current.has(relativePath);
+      if (!wasExpanded && current !== null) {
+        const cached = dirsRef.current[relativePath];
+        revalidatedPaths.current.add(relativePath);
+        void loadDir(current, relativePath, "load", cached?.status === "ready");
       }
-      setExpanded((prev) => {
-        const next = new Set(prev);
+      setExpandedState((prev) => {
+        const base =
+          prev.key === scopeKey ? prev.paths : readExpandedPaths(persistenceKeyRef.current);
+        const next = new Set(base);
         if (next.has(relativePath)) next.delete(relativePath);
         else next.add(relativePath);
         writeExpandedPaths(persistenceKeyRef.current, next);
-        return next;
+        return { key: scopeKey, paths: next };
       });
     },
-    [expanded, loadDir],
+    [loadDir],
   );
 
   useLiveDirectories(
@@ -156,9 +258,17 @@ export function useWorkspaceTree(
     visibleDirectories(expanded),
     enabled && !settingsLoading && root !== null,
     (blocked) => {
-      setExpanded((prev) => {
+      const scopeKey = expandedScopeRef.current;
+      const currentDirScope = cacheScopeRef.current;
+      const currentStateKey = stateKeyRef.current;
+      for (const pathItem of blocked) {
+        evictCachedSubtree(currentDirScope, pathItem);
+      }
+      setExpandedState((prev) => {
+        const base =
+          prev.key === scopeKey ? prev.paths : readExpandedPaths(persistenceKeyRef.current);
         const next = new Set(
-          [...prev].filter(
+          [...base].filter(
             (pathItem) =>
               !blocked.some(
                 (parent) =>
@@ -167,26 +277,29 @@ export function useWorkspaceTree(
           ),
         );
         writeExpandedPaths(persistenceKeyRef.current, next);
-        return next;
+        return { key: scopeKey, paths: next };
       });
-      setDirs((prev) => {
-        const next = { ...prev };
-        for (const pathItem of blocked) {
-          next[pathItem] = {
-            status: "error",
-            blocked: true,
-            message: "Folder unavailable.",
-          };
-        }
-        return next;
-      });
+      if (currentDirScope !== null) {
+        updateDirsForScope(currentStateKey, currentDirScope, (prev) => {
+          const next = { ...prev };
+          for (const pathItem of blocked) {
+            next[pathItem] = {
+              status: "error",
+              blocked: true,
+              message: "Folder unavailable.",
+            };
+          }
+          return next;
+        });
+      }
     },
     (paths, reconcile) => {
       const current = rootRef.current;
       if (current === null) return;
-      const visible = new Set(visibleDirectories(expanded));
+      const visible = new Set(visibleDirectories(expandedRef.current));
       for (const pathItem of paths) {
         if (visible.has(pathItem)) {
+          revalidatedPaths.current.add(pathItem);
           void loadDir(current, pathItem, reconcile ? "refresh" : "changed", true);
         }
       }
@@ -196,11 +309,18 @@ export function useWorkspaceTree(
   const reload = useCallback(() => {
     const current = rootRef.current;
     if (current === null) return;
-    if (!expanded.has("")) setExpanded(new Set([""]));
-    for (const pathItem of visibleDirectories(expanded)) {
-      void loadDir(current, pathItem, "refresh");
+    const scopeKey = expandedScopeRef.current;
+    const currentExpanded = expandedRef.current;
+    const targetExpanded = currentExpanded.has("") ? currentExpanded : new Set([""]);
+    if (!currentExpanded.has("")) {
+      setExpandedState({ key: scopeKey, paths: targetExpanded });
     }
-  }, [expanded, loadDir]);
+    for (const pathItem of visibleDirectories(targetExpanded)) {
+      revalidatedPaths.current.add(pathItem);
+      const isReady = dirsRef.current[pathItem]?.status === "ready";
+      void loadDir(current, pathItem, "refresh", isReady);
+    }
+  }, [loadDir]);
 
   return {
     settingsLoading,

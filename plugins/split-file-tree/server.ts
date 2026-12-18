@@ -90,8 +90,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       const changes = event.changes ?? [];
       if (
         changes.includes("storage-changed") ||
-        changes.includes("environment-changed") ||
-        changes.includes("title-changed")
+        changes.includes("environment-changed")
       ) {
         invalidateListings();
         bb.realtime.publish("threadRootsChanged", {
