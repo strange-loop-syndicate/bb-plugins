@@ -210,7 +210,8 @@ Use Node 24 and BB 0.51 with plugin SDK 0.6.216. In this directory, run `npm ci 
 | `shared/keymap.ts`, `hooks/use-keymap.ts`, `components/keyboard-settings.tsx` | The keys of the shortcuts: defaults, matching, the line under the list, and the settings section that changes them |
 | `lib/draft-store.ts` | Keeps an unsent answer in the browser |
 | `lib/section-store.ts` | Remembers which todos have Details or History open |
-| `components/project-notify-settings.tsx` | The Notifications by project section: one switch per project; the server keeps the muted projects |
+| `components/project-notify-settings.tsx` | The Notifications by project section: one switch per project; the server keeps the muted projects. The last list read stays in memory, so the section shows it at once when Settings opens again |
+| `hooks/use-todos.ts` | Reads the todo lists and the summary. The last rows of each list stay in memory for the browser session: a view that opens again shows them at once while a fresh read runs. A thread never read on its own gets its rows from the list of every thread |
 | `shared/request.ts`, `server/requests.ts` | A request to file a todo about a chat message or a selected passage, and the text the agent reads for it |
 | `shared/ui-settings.ts`, `hooks/use-ui-prefs.ts`, `components/switch-settings.tsx` | The switches for screens and menus: their sections on the settings page, their storage on the server, and how the app reads them |
 | `components/todo-request-card.tsx` | The note card behind Create a todo |

@@ -11,9 +11,24 @@ function reason(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+// The last list read, kept for this browser session, so the section shows it
+// at once when Settings opens again while a fresh read runs.
+let cachedProjects: ProjectNotifyDto[] | null = null;
+
+/** Forget the cached list between tests. */
+export function resetProjectNotifyCacheForTests(): void {
+  cachedProjects = null;
+}
+
 export function ProjectNotifyList() {
   const rpc = useRpc<typeof rpcContract>();
-  const [projects, setProjects] = useState<ProjectNotifyDto[] | null>(null);
+  const [projects, setProjectsState] = useState<ProjectNotifyDto[] | null>(
+    () => cachedProjects,
+  );
+  const setProjects = useCallback((next: ProjectNotifyDto[]) => {
+    cachedProjects = next;
+    setProjectsState(next);
+  }, []);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -22,7 +37,7 @@ export function ProjectNotifyList() {
       .call("projectNotify")
       .then((result) => setProjects(result.projects))
       .catch((cause: unknown) => setProblem(`Projects not loaded: ${reason(cause)}`));
-  }, [rpc]);
+  }, [rpc, setProjects]);
   useEffect(load, [load]);
   useRealtime(PROJECT_NOTIFY_CHANGED, load);
 

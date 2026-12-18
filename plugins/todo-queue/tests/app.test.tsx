@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { resetQueueSummaryForTests } from "../hooks/use-todos";
+import { resetProjectNotifyCacheForTests } from "../components/project-notify-settings";
 import { resetKeymapForTests } from "../hooks/use-keymap";
 import { resetUiPrefsForTests } from "../hooks/use-ui-prefs";
 import { requestStore } from "../lib/request-store";
@@ -219,11 +220,60 @@ function cardTitles(container: HTMLElement): string[] {
 beforeEach(() => {
   window.localStorage.clear();
   resetQueueSummaryForTests();
+  resetProjectNotifyCacheForTests();
   resetKeymapForTests();
   resetUiPrefsForTests();
   requestStore.close();
 });
 afterEach(cleanup);
+
+describe("cached rows", () => {
+  const second = makeTodo({ id: 2, threadId: "thr_b", title: "Pick a region" });
+
+  it("shows the rows of the last read at once when a view mounts again", async () => {
+    const first = renderPage([makeTodo(), second]).slot;
+    await first.findByText("Pick the queue backend");
+    cleanup();
+
+    // Before the new read returns, the cached rows stand in for a loading notice.
+    const again = renderPage([makeTodo(), second]);
+    expect(again.slot.queryByText("Loading todos…")).toBeNull();
+    again.slot.getByText("Pick a region");
+    // The fresh read still runs.
+    await waitFor(() => expect(again.backend.listInputs.length).toBeGreaterThan(0));
+  });
+
+  it("cuts a thread's rows from the cached list of every thread", async () => {
+    const first = renderPage([makeTodo(), second]).slot;
+    await first.findByText("Pick the queue backend");
+    cleanup();
+
+    const tab = renderWith(
+      threadTab as never,
+      { threadId: "thr_a", environment: null },
+      [makeTodo(), second],
+    ).slot;
+    expect(tab.queryByText("Loading todos…")).toBeNull();
+    tab.getByText("Pick the queue backend");
+    expect(tab.queryByText("Pick a region")).toBeNull();
+  });
+
+  it("shows a loading notice when nothing is cached yet", () => {
+    const { slot } = renderPage([makeTodo()]);
+    slot.getByText("Loading todos…");
+  });
+
+  it("shows the cached project list at once when Settings opens again", async () => {
+    const byProject = app.settingsSections.find((entry) => entry.id === "notify-projects")!;
+    const first = renderWith(byProject as never, {}, []).slot;
+    await first.findByRole("switch", { name: "Ops" });
+    cleanup();
+
+    const again = renderWith(byProject as never, {}, []).slot;
+    expect(again.queryByText("Loading projects…")).toBeNull();
+    again.getByRole("switch", { name: "Ops" });
+  });
+});
 
 describe("registrations", () => {
   it("adds the page, the thread tab, the composer chip and the row marker", () => {

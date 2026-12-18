@@ -1,6 +1,13 @@
 // Data hooks for the queue: one list read per surface, and one shared summary
 // for the badge, the thread markers and the tab's visibility.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   useRealtime,
   useRealtimeConnectionState,
@@ -38,6 +45,33 @@ export interface TodoListState {
   rpc: Rpc;
 }
 
+interface ListResult {
+  todos: Todo[];
+  truncated: boolean;
+}
+
+// The last rows each view read, kept for this browser session. A view that
+// mounts again (a tab switch, another thread, another filter) shows them at
+// once while its fresh read runs, instead of a loading notice.
+const listCache = new Map<string, ListResult>();
+
+function listKey(threadId: string | undefined, status: StatusScope): string {
+  return `${threadId ?? "*"}:${status}`;
+}
+
+/**
+ * The cached rows for a view. A thread never read on its own is cut from the
+ * list of every thread, when that list holds every row.
+ */
+function cachedList(threadId: string | undefined, status: StatusScope): ListResult | null {
+  const own = listCache.get(listKey(threadId, status));
+  if (own !== undefined) return own;
+  if (threadId === undefined) return null;
+  const all = listCache.get(listKey(undefined, status));
+  if (all === undefined || all.truncated) return null;
+  return { todos: all.todos.filter((todo) => todo.threadId === threadId), truncated: false };
+}
+
 /** The todos of one thread, or of every thread, kept current. */
 export function useTodoList(input: {
   threadId?: string;
@@ -47,14 +81,10 @@ export function useTodoList(input: {
 }): TodoListState {
   const { threadId, status, enabled = true } = input;
   const rpc = useRpc<typeof rpcContract>();
-  const [result, setResult] = useState<{
-    key: string;
-    todos: Todo[];
-    truncated: boolean;
-  } | null>(null);
+  const [result, setResult] = useState<({ key: string } & ListResult) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const latestRequest = useRef(0);
-  const key = `${threadId ?? "*"}:${status}`;
+  const key = listKey(threadId, status);
 
   const refetch = useCallback(() => {
     if (!enabled) return;
@@ -65,6 +95,7 @@ export function useTodoList(input: {
         (next) => {
           // A slower, older read must not overwrite a newer one.
           if (request !== latestRequest.current) return;
+          listCache.set(key, next);
           setResult({ key, ...next });
           setError(null);
         },
@@ -81,8 +112,11 @@ export function useTodoList(input: {
   useRealtime(TODOS_CHANGED, refetch);
   useRefreshOnReconnect(refetch);
 
-  // Rows of another status or thread are not this view's rows.
-  const current = result !== null && result.key === key ? result : null;
+  // Rows of another status or thread are not this view's rows. Until this
+  // view's own read returns, the cached rows stand in.
+  // The cut is made once per view, so its rows keep one identity per render.
+  const cached = useMemo(() => cachedList(threadId, status), [threadId, status]);
+  const current = result !== null && result.key === key ? result : cached;
   return {
     todos: current?.todos ?? null,
     truncated: current?.truncated ?? false,
@@ -143,8 +177,9 @@ export function useQueueSummary(): QueueSummaryDto | null {
   return useSyncExternalStore(subscribe, () => summary);
 }
 
-/** Forget the shared summary between tests. */
+/** Forget the shared summary and the cached lists between tests. */
 export function resetQueueSummaryForTests(): void {
+  listCache.clear();
   summary = null;
   inFlight = false;
   staleWhileInFlight = false;
