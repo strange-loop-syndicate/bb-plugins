@@ -37,6 +37,7 @@ export type Segment =
 const PATH_ROOTS =
   "Users|home|tmp|var|opt|etc|srv|private|Volumes|mnt|root|usr|data|workspace";
 const PATH_BODY = `/(?:${PATH_ROOTS})(?:/[\\w.@+~%=,-]+)+/?`;
+const FILE_ROOT = new RegExp(`^/(?:${PATH_ROOTS})/[^\\n]`, "u");
 const URL_PATTERN = "https?://[^\\s<>\\[\\]]+";
 const THREAD_PATTERN = "\\bthr_[A-Za-z0-9_-]{6,}\\b";
 // Not inside a longer path, URL or word.
@@ -136,32 +137,37 @@ export function segmentText(text: string, rules: readonly LinkRule[]): Segment[]
   return segments;
 }
 
-// BB's Markdown keeps a link's destination as it is written but cannot open
-// a file from it, so file links carry this prefix and the card opens them.
-const FILE_HREF_PREFIX = "/__todo-file__/";
-
+// A file link's destination is the file's own absolute path, with `#L12` for
+// a line. The card opens it on the todo's machine. In a thread BB shows such
+// a link as a file link with a file:// address, so both forms are read back.
+// If something else takes the click, such as a drag into the composer, it
+// still gets the real path.
 export function fileHref(path: string, line: number | null): string {
-  const encoded = encodeURIComponent(path)
-    .replaceAll("(", "%28")
-    .replaceAll(")", "%29");
-  return `${FILE_HREF_PREFIX}${encoded}${line === null ? "" : `?line=${line}`}`;
+  const encoded = path
+    .split("/")
+    .map((part) =>
+      encodeURIComponent(part).replaceAll("(", "%28").replaceAll(")", "%29"),
+    )
+    .join("/");
+  return `${encoded}${line === null ? "" : `#L${line}`}`;
 }
 
-/** The file a link made by `fileHref` points at, or null for any other link. */
+/** The file a link points at, or null when it is not a link to a file. */
 export function parseFileHref(
   href: string,
 ): { path: string; line: number | null } | null {
-  if (!href.startsWith(FILE_HREF_PREFIX)) return null;
-  const [encoded = "", query = ""] = href.slice(FILE_HREF_PREFIX.length).split("?");
-  const line = /^line=(\d+)$/u.exec(query)?.[1];
+  const rest = href.startsWith("file:///") ? href.slice("file://".length) : href;
+  const [encoded = "", hash = ""] = rest.split("#");
+  const line = /^L(\d+)$/u.exec(hash)?.[1];
+  let path: string;
   try {
-    return {
-      path: decodeURIComponent(encoded),
-      line: line === undefined ? null : Number(line),
-    };
+    path = decodeURIComponent(encoded);
   } catch {
     return null;
   }
+  // Only a path under a machine root: app routes such as /plugins/x are not files.
+  if (!FILE_ROOT.test(path) || path.endsWith("/")) return null;
+  return { path, line: line === undefined ? null : Number(line) };
 }
 
 /**
