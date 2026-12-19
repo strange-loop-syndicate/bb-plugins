@@ -157,10 +157,22 @@ describe("SplitFileTreeRail", () => {
               rootName: "alpha",
               rootId: "root_proj_alpha",
             },
+            homeRoot: {
+              kind: "host",
+              threadId: "thr_alpha",
+              environmentId: null,
+              projectId: "proj_alpha",
+              hostId: "host_1",
+              rootPath: "/Users/claude",
+              rootName: "claude",
+              rootId: "root_home_1",
+            },
             threadLabel: "Alpha task",
             projectLabel: "Alpha Project",
+            homeLabel: "claude",
             threadError: null,
             projectError: null,
+            homeError: null,
           };
         }
         return {
@@ -184,10 +196,22 @@ describe("SplitFileTreeRail", () => {
             rootName: "beta",
             rootId: "root_proj_beta",
           },
+          homeRoot: {
+            kind: "host",
+            threadId: "thr_beta",
+            environmentId: null,
+            projectId: "proj_beta",
+            hostId: "host_1",
+            rootPath: "/Users/claude",
+            rootName: "claude",
+            rootId: "root_home_1",
+          },
           threadLabel: "Beta task",
           projectLabel: "Beta Project",
+          homeLabel: "claude",
           threadError: null,
           projectError: null,
+          homeError: null,
         };
       }
       if (method === "searchFiles") {
@@ -235,6 +259,9 @@ describe("SplitFileTreeRail", () => {
         }
         if (input.rootId === "root_proj_beta") {
           return { entries: [{ name: "server.ts", relativePath: "server.ts", kind: "file" }] };
+        }
+        if (input.rootId === "root_home_1") {
+          return { entries: [{ name: "AGENTS.md", relativePath: "AGENTS.md", kind: "file" }] };
         }
       }
       return { entries: [] };
@@ -545,5 +572,36 @@ describe("SplitFileTreeRail", () => {
     fireEvent.click(srcDir);
     expect(screen.getByRole("button", { name: "nested.ts" })).toBeTruthy();
     expect(screen.queryByText("…")).toBeNull();
+  });
+
+  it("renders the Home panel as a third collapsible section and opens its files via host target", async () => {
+    render(<SplitFileTreeRail />);
+
+    const homeFile = await screen.findByRole("button", { name: "AGENTS.md" });
+    expect(screen.getByText("claude")).toBeTruthy();
+    expect(
+      screen.getByRole("separator", { name: /Resize thread and project panels/i }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("separator", { name: /Resize project and home panels/i }),
+    ).toBeTruthy();
+
+    fireEvent.click(homeFile);
+    expect(openFilePreview).toHaveBeenCalledWith({
+      target: { kind: "host", hostId: "host_1", path: "/Users/claude/AGENTS.md" },
+      location: null,
+      opener: PREVIEW_OPENER_ID,
+    });
+
+    const homeHeader = screen.getByRole("button", { name: /Home/i });
+    fireEvent.click(homeHeader);
+    expect(homeHeader.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: "AGENTS.md" })).toBeNull();
+    expect(
+      screen.queryByRole("separator", { name: /Resize project and home panels/i }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("separator", { name: /Resize thread and project panels/i }),
+    ).toBeTruthy();
   });
 });

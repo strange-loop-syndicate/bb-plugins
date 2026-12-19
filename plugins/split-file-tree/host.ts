@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { hostContract, hostSignals } from "./host-contract";
 import { createDirectoryWatchManager } from "./src/directory-watch";
@@ -14,6 +15,7 @@ export default experimental_defineHostEntry({
   },
   contract: hostContract,
   handlers: {
+    getHomeDirectory: async () => ({ homePath: homedir() }),
     listDirectory: ({ rootPath, relativePath, showSkipped, allowMissingRoot }) =>
       listHostDirectory(rootPath, relativePath, showSkipped, allowMissingRoot === true),
     searchDirectory: (input) => searchHostDirectory(input),

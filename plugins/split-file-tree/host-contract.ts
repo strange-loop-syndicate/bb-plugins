@@ -7,6 +7,10 @@ export const hostSignals = {
 };
 
 export const hostContract = defineRpcContract({
+  getHomeDirectory: {
+    input: z.object({}).strict(),
+    output: z.object({ homePath: z.string() }).strict(),
+  },
   listDirectory: {
     input: z.object({
       rootPath: z.string().min(1),

@@ -24,8 +24,17 @@ function workspaceForHit(
   hit: SearchHit,
   threadRoot: Workspace | null,
   projectRoot: Workspace | null,
+  homeRoot: Workspace | null,
 ): Workspace | null {
-  return hit.section === "thread" ? threadRoot : projectRoot;
+  if (hit.section === "thread") return threadRoot;
+  if (hit.section === "project") return projectRoot;
+  return homeRoot;
+}
+
+function sectionBadgeLabel(section: SearchHit["section"]): string {
+  if (section === "thread") return "Thread";
+  if (section === "project") return "Project";
+  return "Home";
 }
 
 function parentFolderOf(relativePath: string): string | null {
@@ -37,10 +46,12 @@ export function FileTreeSearchBox({
   search,
   threadRoot,
   projectRoot,
+  homeRoot,
 }: {
   search: SearchModel;
   threadRoot: Workspace | null;
   projectRoot: Workspace | null;
+  homeRoot: Workspace | null;
 }) {
   const { threadId } = useBbContext();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -55,7 +66,7 @@ export function FileTreeSearchBox({
   );
 
   const openHit = (hit: SearchHit) => {
-    const workspace = workspaceForHit(hit, threadRoot, projectRoot);
+    const workspace = workspaceForHit(hit, threadRoot, projectRoot, homeRoot);
     if (workspace === null) return;
     const surface = getSurfaceHandle(threadId);
     const opened = openInBuiltInPreview(surface?.navigate ?? null, workspace, hit.relativePath);
@@ -129,6 +140,7 @@ export function FileTreeSearchResults({
   search,
   threadRoot,
   projectRoot,
+  homeRoot,
   editorOpeners,
   editorsLoading,
   onContextMenuOpen,
@@ -136,6 +148,7 @@ export function FileTreeSearchResults({
   search: SearchModel;
   threadRoot: Workspace | null;
   projectRoot: Workspace | null;
+  homeRoot: Workspace | null;
   editorOpeners: readonly EditorPluginOpener[];
   editorsLoading: boolean;
   onContextMenuOpen: () => void;
@@ -145,7 +158,7 @@ export function FileTreeSearchResults({
   const defaultEditorKey = useDefaultEditor();
 
   const openHit = (hit: SearchHit) => {
-    const workspace = workspaceForHit(hit, threadRoot, projectRoot);
+    const workspace = workspaceForHit(hit, threadRoot, projectRoot, homeRoot);
     if (workspace === null) return;
     const surface = getSurfaceHandle(threadId);
     const opened = openInBuiltInPreview(surface?.navigate ?? null, workspace, hit.relativePath);
@@ -155,7 +168,7 @@ export function FileTreeSearchResults({
   };
 
   const openHitInDefaultEditor = (hit: SearchHit, opener: EditorPluginOpener) => {
-    const workspace = workspaceForHit(hit, threadRoot, projectRoot);
+    const workspace = workspaceForHit(hit, threadRoot, projectRoot, homeRoot);
     if (workspace === null) return;
     const surface = getSurfaceHandle(threadId);
     void openInEditorPlugin({
@@ -180,7 +193,7 @@ export function FileTreeSearchResults({
         <p className="px-1.5 py-2 text-[11px] text-muted-foreground">No matching files.</p>
       ) : (
         search.hits.map((hit, index) => {
-          const workspace = workspaceForHit(hit, threadRoot, projectRoot);
+          const workspace = workspaceForHit(hit, threadRoot, projectRoot, homeRoot);
           if (workspace === null) return null;
           const parent = parentFolderOf(hit.relativePath);
           const active = index === search.activeIndex;
@@ -226,7 +239,7 @@ export function FileTreeSearchResults({
                     ) : null}
                   </span>
                   <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
-                    {hit.section === "thread" ? "Thread" : "Project"}
+                    {sectionBadgeLabel(hit.section)}
                   </span>
                 </button>
                 {defaultEditor ? (

@@ -196,7 +196,7 @@ export function FileTreeSection({
   editorsLoading,
   onContextMenuOpen,
 }: {
-  sectionId: "thread" | "project";
+  sectionId: "thread" | "project" | "home";
   title: string;
   subtitle: string | null;
   icon: string;

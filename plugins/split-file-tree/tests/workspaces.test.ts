@@ -158,5 +158,71 @@ describe("resolveThreadRoots", () => {
 
     expect(result.threadRoot).toBeNull();
     expect(result.projectRoot).toBeNull();
+    expect(result.homeRoot).toBeNull();
+  });
+
+  it("resolves the active host home folder as the third root", async () => {
+    const bb = makeBb();
+    const getHome = vi.fn(async () => "/Users/claude");
+    const result = await resolveThreadRoots(
+      bb,
+      { threadId: "thr_1", projectId: "proj_ops" },
+      getHome,
+    );
+
+    expect(getHome).toHaveBeenCalledWith("host_1");
+    expect(result.homeError).toBeNull();
+    expect(result.homeLabel).toBe("claude");
+    expect(result.homeRoot).toMatchObject({
+      kind: "host",
+      threadId: "thr_1",
+      environmentId: null,
+      projectId: "proj_ops",
+      hostId: "host_1",
+      rootPath: "/Users/claude",
+      rootName: "claude",
+    });
+  });
+
+  it("falls back to a connected persistent host for Home when no thread or project is open", async () => {
+    const bb = makeBb();
+    (bb.sdk as unknown as Record<string, unknown>).hosts = {
+      list: vi.fn(async () => [
+        { id: "host_off", status: "disconnected", type: "persistent" },
+        { id: "host_live", status: "connected", type: "persistent" },
+      ]),
+    };
+    const getHome = vi.fn(async () => "/home/dev");
+    const result = await resolveThreadRoots(
+      bb,
+      { threadId: null, projectId: null },
+      getHome,
+    );
+
+    expect(getHome).toHaveBeenCalledWith("host_live");
+    expect(result.homeRoot).toMatchObject({
+      kind: "host",
+      hostId: "host_live",
+      rootPath: "/home/dev",
+      rootName: "dev",
+    });
+    expect(result.homeLabel).toBe("dev");
+  });
+
+  it("isolates home folder resolution errors so thread and project trees still load", async () => {
+    const bb = makeBb();
+    const getHome = vi.fn(async () => {
+      throw new Error("host offline");
+    });
+    const result = await resolveThreadRoots(
+      bb,
+      { threadId: "thr_1", projectId: "proj_ops" },
+      getHome,
+    );
+
+    expect(result.homeRoot).toBeNull();
+    expect(result.homeError).toBe("host offline");
+    expect(result.threadRoot?.rootPath).toBe("/srv/thread-storage/thr_1");
+    expect(result.projectRoot?.rootPath).toBe("/srv/workspace");
   });
 });

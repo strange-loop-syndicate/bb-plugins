@@ -9,9 +9,10 @@ const EMPTY_HITS: SearchHit[] = [];
 export function useSplitSearch(args: {
   threadRoot: Workspace | null;
   projectRoot: Workspace | null;
+  homeRoot: Workspace | null;
   enabled: boolean;
 }) {
-  const { threadRoot, projectRoot, enabled } = args;
+  const { threadRoot, projectRoot, homeRoot, enabled } = args;
   const rpc = useRpc<typeof rpcContract>();
   const rpcRef = useRef(rpc);
   rpcRef.current = rpc;
@@ -27,6 +28,7 @@ export function useSplitSearch(args: {
 
   const threadRootId = threadRoot?.rootId ?? null;
   const projectRootId = projectRoot?.rootId ?? null;
+  const homeRootId = homeRoot?.rootId ?? null;
   const trimmed = query.trim();
   const isActive = trimmed.length > 0;
 
@@ -36,7 +38,11 @@ export function useSplitSearch(args: {
 
   useEffect(() => {
     const seq = ++seqRef.current;
-    if (!enabled || !isActive || (threadRootId === null && projectRootId === null)) {
+    if (
+      !enabled ||
+      !isActive ||
+      (threadRootId === null && projectRootId === null && homeRootId === null)
+    ) {
       setHits((prev) => (prev.length === 0 ? prev : EMPTY_HITS));
       setLoading(false);
       setError(null);
@@ -50,6 +56,7 @@ export function useSplitSearch(args: {
         .call("searchFiles", {
           threadRootId,
           projectRootId,
+          homeRootId,
           query: trimmed,
           showSkipped,
           limit: SEARCH_LIMIT,
@@ -71,7 +78,7 @@ export function useSplitSearch(args: {
     return () => {
       clearTimeout(timer);
     };
-  }, [enabled, isActive, projectRootId, showSkipped, threadRootId, trimmed]);
+  }, [enabled, homeRootId, isActive, projectRootId, showSkipped, threadRootId, trimmed]);
 
   const clear = useCallback(() => {
     setQuery("");

@@ -3,15 +3,19 @@ import type { ThreadRoots, Workspace } from "../contract";
 export const ROOTS_CACHE_STORAGE_KEY = "bb-plugin-split-file-tree:roots-cache:v1";
 const MAX_CACHED_ROUTES = 200;
 const MAX_CACHED_PROJECTS = 100;
+const MAX_CACHED_HOMES = 50;
 const PERSIST_DEBOUNCE_MS = 200;
 
 export const EMPTY_ROOTS: ThreadRoots = {
   threadRoot: null,
   projectRoot: null,
+  homeRoot: null,
   threadLabel: null,
   projectLabel: null,
+  homeLabel: null,
   threadError: null,
   projectError: null,
+  homeError: null,
 };
 
 interface CachedProjectRoot {
@@ -19,8 +23,14 @@ interface CachedProjectRoot {
   projectLabel: string | null;
 }
 
+interface CachedHomeRoot {
+  homeRoot: Workspace;
+  homeLabel: string | null;
+}
+
 const rootsByRoute = new Map<string, ThreadRoots>();
 const projectById = new Map<string, CachedProjectRoot>();
+const homeByHostId = new Map<string, CachedHomeRoot>();
 let hydrated = false;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -45,17 +55,42 @@ function isValidWorkspace(value: unknown): value is Workspace {
   );
 }
 
-function isValidThreadRoots(value: unknown): value is ThreadRoots {
-  if (typeof value !== "object" || value === null) return false;
+function normalizeThreadRoots(value: unknown): ThreadRoots | null {
+  if (typeof value !== "object" || value === null) return null;
   const candidate = value as Partial<ThreadRoots>;
-  return (
-    (candidate.threadRoot === null || isValidWorkspace(candidate.threadRoot)) &&
-    (candidate.projectRoot === null || isValidWorkspace(candidate.projectRoot)) &&
-    (candidate.threadLabel === null || typeof candidate.threadLabel === "string") &&
-    (candidate.projectLabel === null || typeof candidate.projectLabel === "string") &&
-    (candidate.threadError === null || typeof candidate.threadError === "string") &&
-    (candidate.projectError === null || typeof candidate.projectError === "string")
-  );
+  const threadRoot = candidate.threadRoot ?? null;
+  const projectRoot = candidate.projectRoot ?? null;
+  const homeRoot = candidate.homeRoot ?? null;
+  const threadLabel = candidate.threadLabel ?? null;
+  const projectLabel = candidate.projectLabel ?? null;
+  const homeLabel = candidate.homeLabel ?? null;
+  const threadError = candidate.threadError ?? null;
+  const projectError = candidate.projectError ?? null;
+  const homeError = candidate.homeError ?? null;
+  if (
+    (threadRoot !== null && !isValidWorkspace(threadRoot)) ||
+    (projectRoot !== null && !isValidWorkspace(projectRoot)) ||
+    (homeRoot !== null && !isValidWorkspace(homeRoot)) ||
+    (threadLabel !== null && typeof threadLabel !== "string") ||
+    (projectLabel !== null && typeof projectLabel !== "string") ||
+    (homeLabel !== null && typeof homeLabel !== "string") ||
+    (threadError !== null && typeof threadError !== "string") ||
+    (projectError !== null && typeof projectError !== "string") ||
+    (homeError !== null && typeof homeError !== "string")
+  ) {
+    return null;
+  }
+  return {
+    threadRoot,
+    projectRoot,
+    homeRoot,
+    threadLabel,
+    projectLabel,
+    homeLabel,
+    threadError,
+    projectError,
+    homeError,
+  };
 }
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
@@ -77,12 +112,17 @@ function ensureHydrated(): void {
     if (!raw) return;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return;
-    const { routes, projects } = parsed as { routes?: unknown; projects?: unknown };
+    const { routes, projects, homes } = parsed as {
+      routes?: unknown;
+      projects?: unknown;
+      homes?: unknown;
+    };
     if (Array.isArray(routes)) {
       for (const item of routes) {
         if (!Array.isArray(item) || item.length !== 2) continue;
-        const [key, roots] = item;
-        if (typeof key === "string" && isValidThreadRoots(roots)) {
+        const [key, rawRoots] = item;
+        const roots = normalizeThreadRoots(rawRoots);
+        if (typeof key === "string" && roots !== null) {
           setBounded(rootsByRoute, key, roots, MAX_CACHED_ROUTES);
         }
       }
@@ -104,6 +144,23 @@ function ensureHydrated(): void {
         }
       }
     }
+    if (Array.isArray(homes)) {
+      for (const item of homes) {
+        if (!Array.isArray(item) || item.length !== 2) continue;
+        const [hostId, value] = item;
+        if (
+          typeof hostId === "string" &&
+          typeof value === "object" &&
+          value !== null &&
+          isValidWorkspace((value as Partial<CachedHomeRoot>).homeRoot) &&
+          ((value as Partial<CachedHomeRoot>).homeLabel === null ||
+            typeof (value as Partial<CachedHomeRoot>).homeLabel === "string")
+        ) {
+          const entry = value as CachedHomeRoot;
+          setBounded(homeByHostId, hostId, entry, MAX_CACHED_HOMES);
+        }
+      }
+    }
   } catch {
     // Corrupt or unavailable storage starts empty.
   }
@@ -116,6 +173,7 @@ function persistNow(): void {
     const payload = {
       routes: [...rootsByRoute.entries()].slice(-MAX_CACHED_ROUTES),
       projects: [...projectById.entries()].slice(-MAX_CACHED_PROJECTS),
+      homes: [...homeByHostId.entries()].slice(-MAX_CACHED_HOMES),
     };
     localStorage.setItem(ROOTS_CACHE_STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -129,14 +187,19 @@ function schedulePersist(): void {
 }
 
 /**
- * Reuse a cached project root as a read-safe host workspace for an unvisited thread
- * in the same project so file actions never target another thread's environmentId.
+ * Reuse a cached root as a read-safe host workspace for an unvisited thread
+ * so file actions never target another thread's environmentId.
  */
-function asProjectFallback(workspace: Workspace, threadId: string | null): Workspace {
+function asHostFallback(
+  workspace: Workspace,
+  threadId: string | null,
+  projectId: string | null,
+): Workspace {
   return {
     ...workspace,
     kind: "host",
     threadId,
+    projectId: workspace.projectId ?? projectId,
     environmentId: null,
   };
 }
@@ -145,9 +208,6 @@ export function readCachedThreadRoots(
   threadId: string | null,
   projectId: string | null,
 ): { roots: ThreadRoots; exact: boolean } {
-  if (threadId === null && projectId === null) {
-    return { roots: EMPTY_ROOTS, exact: true };
-  }
   ensureHydrated();
   const key = rootsRouteKey(threadId, projectId);
   const exactHit = rootsByRoute.get(key);
@@ -161,11 +221,19 @@ export function readCachedThreadRoots(
     if (projectHit !== undefined) {
       projectById.delete(projectId);
       projectById.set(projectId, projectHit);
+      const homeHit = homeByHostId.get(projectHit.projectRoot.hostId);
+      if (homeHit !== undefined) {
+        homeByHostId.delete(projectHit.projectRoot.hostId);
+        homeByHostId.set(projectHit.projectRoot.hostId, homeHit);
+      }
       return {
         roots: {
           ...EMPTY_ROOTS,
-          projectRoot: asProjectFallback(projectHit.projectRoot, threadId),
+          projectRoot: asHostFallback(projectHit.projectRoot, threadId, projectId),
           projectLabel: projectHit.projectLabel,
+          homeRoot:
+            homeHit === undefined ? null : asHostFallback(homeHit.homeRoot, threadId, projectId),
+          homeLabel: homeHit?.homeLabel ?? null,
         },
         exact: false,
       };
@@ -177,12 +245,13 @@ export function readCachedThreadRoots(
 export function writeCachedThreadRoots(
   threadId: string | null,
   projectId: string | null,
-  roots: ThreadRoots,
+  rawRoots: ThreadRoots,
 ): void {
-  if (threadId === null && projectId === null) return;
   ensureHydrated();
+  const roots = normalizeThreadRoots(rawRoots);
+  if (roots === null) return;
   let changed = false;
-  if (roots.threadError === null && roots.projectError === null) {
+  if (roots.threadError === null && roots.projectError === null && roots.homeError === null) {
     setBounded(rootsByRoute, rootsRouteKey(threadId, projectId), roots, MAX_CACHED_ROUTES);
     changed = true;
   }
@@ -197,6 +266,15 @@ export function writeCachedThreadRoots(
       );
       changed = true;
     }
+  }
+  if (roots.homeError === null && roots.homeRoot !== null) {
+    setBounded(
+      homeByHostId,
+      roots.homeRoot.hostId,
+      { homeRoot: roots.homeRoot, homeLabel: roots.homeLabel },
+      MAX_CACHED_HOMES,
+    );
+    changed = true;
   }
   if (changed) schedulePersist();
 }
@@ -220,10 +298,13 @@ export function areThreadRootsEqual(a: ThreadRoots, b: ThreadRoots): boolean {
   return (
     areWorkspacesEqual(a.threadRoot, b.threadRoot) &&
     areWorkspacesEqual(a.projectRoot, b.projectRoot) &&
+    areWorkspacesEqual(a.homeRoot, b.homeRoot) &&
     a.threadLabel === b.threadLabel &&
     a.projectLabel === b.projectLabel &&
+    a.homeLabel === b.homeLabel &&
     a.threadError === b.threadError &&
-    a.projectError === b.projectError
+    a.projectError === b.projectError &&
+    a.homeError === b.homeError
   );
 }
 
@@ -241,5 +322,6 @@ export function clearRootsCacheForTests(): void {
   }
   rootsByRoute.clear();
   projectById.clear();
+  homeByHostId.clear();
   hydrated = false;
 }

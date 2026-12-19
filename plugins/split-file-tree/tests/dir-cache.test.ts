@@ -42,13 +42,27 @@ const threadRootA: Workspace = {
   rootId: "root_thr_alpha",
 };
 
+const homeRootA: Workspace = {
+  kind: "host",
+  threadId: "thr_alpha",
+  environmentId: null,
+  projectId: "proj_ops",
+  hostId: "host_1",
+  rootPath: "/Users/claude",
+  rootName: "claude",
+  rootId: "root_home_1",
+};
+
 const rootsA: ThreadRoots = {
   threadRoot: threadRootA,
   projectRoot: workspaceA,
+  homeRoot: homeRootA,
   threadLabel: "Alpha",
   projectLabel: "Ops",
+  homeLabel: "claude",
   threadError: null,
   projectError: null,
+  homeError: null,
 };
 
 describe("dir-cache", () => {
@@ -160,6 +174,15 @@ describe("roots-cache", () => {
       hostId: "host_1",
       rootPath: "/srv/workspace",
       rootId: "root_ws",
+    });
+    expect(fallback.roots.homeLabel).toBe("claude");
+    expect(fallback.roots.homeRoot).toMatchObject({
+      kind: "host",
+      threadId: "thr_new",
+      environmentId: null,
+      hostId: "host_1",
+      rootPath: "/Users/claude",
+      rootId: "root_home_1",
     });
   });
 
