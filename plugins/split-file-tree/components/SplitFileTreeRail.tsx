@@ -118,7 +118,7 @@ export function SplitFileTreeRail() {
           : target.sectionId === "project"
             ? (roots.projectRoot?.rootId ?? null)
             : (roots.homeRoot?.rootId ?? null);
-      search.clear();
+      if (search.hasQuery) search.suspend();
       expandPanel(target.sectionId);
       revealSeqRef.current += 1;
       setRevealRequest({

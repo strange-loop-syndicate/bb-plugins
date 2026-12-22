@@ -21,8 +21,9 @@ export function useSplitSearch(args: {
   rpcRef.current = rpc;
   const { showHidden: showSkipped } = useShowHidden();
 
-  const [query, setQuery] = useState("");
+  const [query, setQueryState] = useState("");
   const [scope, setScope] = useState<SearchScopeFilter>("all");
+  const [suspended, setSuspended] = useState(false);
   const [hits, setHits] = useState<SearchHit[]>(EMPTY_HITS);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +34,22 @@ export function useSplitSearch(args: {
   const projectRootId = projectRoot?.rootId ?? null;
   const homeRootId = homeRoot?.rootId ?? null;
   const trimmed = query.trim();
-  const isActive = trimmed.length > 0;
+  const hasQuery = trimmed.length > 0;
+  const isActive = hasQuery && !suspended;
+  const isSuspended = hasQuery && suspended;
+
+  const setQuery = useCallback((next: string) => {
+    setQueryState(next);
+    setSuspended(false);
+  }, []);
+
+  const suspend = useCallback(() => {
+    setSuspended(true);
+  }, []);
+
+  const resume = useCallback(() => {
+    setSuspended(false);
+  }, []);
 
   const visibleHits = useMemo(
     () => (scope === "all" ? hits : hits.filter((hit) => hit.section === scope)),
@@ -48,7 +64,7 @@ export function useSplitSearch(args: {
     const seq = ++seqRef.current;
     if (
       !enabled ||
-      !isActive ||
+      !hasQuery ||
       (threadRootId === null && projectRootId === null && homeRootId === null)
     ) {
       setHits((prev) => (prev.length === 0 ? prev : EMPTY_HITS));
@@ -86,11 +102,12 @@ export function useSplitSearch(args: {
     return () => {
       clearTimeout(timer);
     };
-  }, [enabled, homeRootId, isActive, projectRootId, showSkipped, threadRootId, trimmed]);
+  }, [enabled, hasQuery, homeRootId, projectRootId, showSkipped, threadRootId, trimmed]);
 
   const clear = useCallback(() => {
-    setQuery("");
+    setQueryState("");
     setScope("all");
+    setSuspended(false);
     setHits(EMPTY_HITS);
     setError(null);
     setActiveIndex(0);
@@ -111,7 +128,11 @@ export function useSplitSearch(args: {
     setQuery,
     scope,
     setScope,
+    hasQuery,
     isActive,
+    isSuspended,
+    suspend,
+    resume,
     hits,
     visibleHits,
     loading,

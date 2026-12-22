@@ -681,11 +681,19 @@ describe("SplitFileTreeRail", () => {
     expect(screen.getByRole("option", { name: /AGENTS\.md/i })).toBeTruthy();
     expect(screen.queryByRole("option", { name: /^src$/i })).toBeNull();
 
-    // Switch back to All and click the folder hit -> clears search and expands src in the tree.
+    // Switch back to All and click the folder hit -> reveals src in tree while preserving search.
     fireEvent.click(screen.getByRole("tab", { name: /All/i }));
     fireEvent.click(await screen.findByRole("option", { name: /^src$/i }));
 
     expect(await screen.findByRole("button", { name: "nested.ts" })).toBeTruthy();
+    expect((searchInput as HTMLInputElement).value).toBe("src");
+
+    // Clicking "Back to search results" restores the previous results without re-typing.
+    const backBtn = screen.getByRole("button", { name: /Back to search results/i });
+    fireEvent.click(backBtn);
+    expect(await screen.findByRole("option", { name: /AGENTS\.md/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect((searchInput as HTMLInputElement).value).toBe("");
   });
 

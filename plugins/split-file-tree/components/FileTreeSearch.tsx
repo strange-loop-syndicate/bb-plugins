@@ -93,10 +93,13 @@ export function FileTreeSearchBox({
 }) {
   const { threadId } = useBbContext();
   const inputRef = useRef<HTMLInputElement>(null);
+  const resumeRef = useRef(search.resume);
+  resumeRef.current = search.resume;
 
   useEffect(
     () =>
       subscribeSearchFocus(() => {
+        resumeRef.current();
         inputRef.current?.focus();
         inputRef.current?.select();
       }),
@@ -145,18 +148,28 @@ export function FileTreeSearchBox({
           type="text"
           value={search.query}
           onChange={(event) => search.setQuery(event.target.value)}
+          onClick={() => {
+            if (search.isSuspended) search.resume();
+          }}
           onKeyDown={(event) => {
             if (event.key === "ArrowDown") {
               event.preventDefault();
+              if (search.isSuspended) search.resume();
               search.moveSelection(1);
               return;
             }
             if (event.key === "ArrowUp") {
               event.preventDefault();
+              if (search.isSuspended) search.resume();
               search.moveSelection(-1);
               return;
             }
             if (event.key === "Enter") {
+              if (search.isSuspended) {
+                event.preventDefault();
+                search.resume();
+                return;
+              }
               const hit = search.visibleHits[search.activeIndex];
               if (hit) {
                 event.preventDefault();
@@ -174,7 +187,7 @@ export function FileTreeSearchBox({
           aria-label="Search files"
           className="h-7 w-full rounded-md border border-sidebar-border bg-background/60 pl-7 pr-6 text-xs text-sidebar-foreground placeholder:text-muted-foreground focus:border-ring focus:outline-none"
         />
-        {search.isActive ? (
+        {search.hasQuery ? (
           <Button
             type="button"
             variant="ghost"
@@ -190,6 +203,20 @@ export function FileTreeSearchBox({
           </Button>
         ) : null}
       </div>
+
+      {search.isSuspended ? (
+        <button
+          type="button"
+          onClick={search.resume}
+          className="flex h-6 w-full items-center gap-1.5 rounded-md bg-muted/60 px-2 text-left text-[11px] font-medium text-sidebar-foreground transition-colors hover:bg-state-hover"
+        >
+          <Icon name="ChevronLeft" className="size-3 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">Back to search results</span>
+          <span className="shrink-0 rounded bg-background/80 px-1 text-[10px] text-muted-foreground">
+            {search.visibleHits.length}
+          </span>
+        </button>
+      ) : null}
 
       {search.isActive && availableScopes.length > 2 ? (
         <div
