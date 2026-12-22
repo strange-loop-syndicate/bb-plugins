@@ -4,6 +4,9 @@ import { isAbsolute, rootName } from "./paths";
 import { registerRoot } from "./roots";
 
 type ProjectSummary = Awaited<ReturnType<BbPluginApi["sdk"]["projects"]["list"]>>[number];
+type HostSummary = Awaited<ReturnType<BbPluginApi["sdk"]["hosts"]["list"]>>[number];
+
+export type HostHomeResolver = (hostId: string) => Promise<string | null>;
 
 function normalizePathForCompare(value: string): string {
   return value.replace(/[\\/]+$/u, "");
@@ -23,25 +26,40 @@ function pickProjectSource(project: ProjectSummary | undefined, preferredHostId:
   return valid.find((source) => source.isDefault) ?? valid[0];
 }
 
+function pickFallbackHostId(hosts: readonly HostSummary[]): string | null {
+  const connectedPersistent = hosts.find(
+    (host) => host.status === "connected" && host.type === "persistent",
+  );
+  if (connectedPersistent !== undefined) return connectedPersistent.id;
+  const connected = hosts.find((host) => host.status === "connected");
+  if (connected !== undefined) return connected.id;
+  return hosts[0]?.id ?? null;
+}
+
 /**
- * Resolve both roots for the active BB route:
+ * Resolve all three roots for the active BB route:
  * - Top panel (`threadRoot`): current thread's storage directory.
- * - Bottom panel (`projectRoot`): the thread's project folder (`project.sources`),
+ * - Middle panel (`projectRoot`): the thread's project folder (`project.sources`),
  *   keeping `kind: "workspace"` when the thread's environment points to the same
  *   path, and falling back to the environment only when the project has no sources.
+ * - Bottom panel (`homeRoot`): the active host's home directory (`os.homedir()`).
  */
 export async function resolveThreadRoots(
   bb: Pick<BbPluginApi, "sdk" | "log">,
   input: { threadId: string | null; projectId: string | null },
+  getHostHomeDir?: HostHomeResolver,
 ): Promise<ThreadRoots> {
   const { threadId } = input;
   let effectiveProjectId = input.projectId;
   let threadRoot: Workspace | null = null;
   let projectRoot: Workspace | null = null;
+  let homeRoot: Workspace | null = null;
   let threadLabel: string | null = null;
   let projectLabel: string | null = null;
+  let homeLabel: string | null = null;
   let threadError: string | null = null;
   let projectError: string | null = null;
+  let homeError: string | null = null;
 
   let projects: ProjectSummary[] = [];
   try {
@@ -146,12 +164,51 @@ export async function resolveThreadRoots(
     projectLabel ??= rootName(environment.path);
   }
 
+  let homeHostId = projectRoot?.hostId ?? threadRoot?.hostId ?? null;
+  if (
+    homeHostId === null &&
+    getHostHomeDir !== undefined &&
+    typeof bb.sdk.hosts?.list === "function"
+  ) {
+    try {
+      const hosts = await bb.sdk.hosts.list();
+      homeHostId = pickFallbackHostId(hosts);
+    } catch (cause) {
+      bb.log.warn(`Could not list hosts: ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  }
+
+  if (homeHostId !== null && getHostHomeDir !== undefined) {
+    try {
+      const homePath = await getHostHomeDir(homeHostId);
+      if (homePath !== null && isAbsolute(homePath)) {
+        homeRoot = {
+          kind: "host",
+          threadId,
+          environmentId: null,
+          projectId: effectiveProjectId,
+          hostId: homeHostId,
+          rootPath: homePath,
+          rootName: rootName(homePath),
+          rootId: registerRoot(homeHostId, homePath),
+        };
+        homeLabel = rootName(homePath);
+      }
+    } catch (cause) {
+      homeError = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+
   return {
     threadRoot,
     projectRoot,
+    homeRoot,
+    environmentPath: environment?.path ?? null,
     threadLabel,
     projectLabel,
+    homeLabel,
     threadError,
     projectError,
+    homeError,
   };
 }

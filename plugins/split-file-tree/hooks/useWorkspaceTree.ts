@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRpc, useSettings } from "@get-bb/plugin-sdk/app";
+import { useRpc } from "@get-bb/plugin-sdk/app";
 import {
   dirCacheScopeKey,
   evictCachedDir,
@@ -8,6 +8,8 @@ import {
   writeCachedDir,
 } from "@/lib/dir-cache";
 import { readExpandedPaths, writeExpandedPaths } from "@/lib/expanded-store";
+import { useShowHidden } from "@/lib/hidden-files-state";
+import { ancestorDirectoriesOf } from "@/lib/reveal-file";
 import { visibleDirectories } from "@/lib/visible-directories";
 import type { rpcContract, TreeEntry, Workspace } from "../contract";
 import { useLiveDirectories } from "./useLiveDirectories";
@@ -40,8 +42,7 @@ export function useWorkspaceTree(
 ) {
   const { enabled, allowMissingRoot = false, persistenceKey = null } = options;
   const rpc = useRpc<typeof rpcContract>();
-  const { values, isLoading: settingsLoading } = useSettings();
-  const showSkipped = values?.showSkipped === true;
+  const { showHidden: showSkipped, settingsLoading } = useShowHidden();
 
   const rootKey = root === null ? "" : `${root.rootId}\n${root.hostId}\n${root.rootPath}`;
   const stateKey = `${rootKey}\n${showSkipped}\n${allowMissingRoot}`;
@@ -322,6 +323,30 @@ export function useWorkspaceTree(
     }
   }, [loadDir]);
 
+  const revealPath = useCallback(
+    (relativePath: string, revealOptions?: { expandSelf?: boolean }) => {
+      const scopeKey = expandedScopeRef.current;
+      const ancestors = ancestorDirectoriesOf(relativePath, revealOptions?.expandSelf === true);
+      setExpandedState((prev) => {
+        const base =
+          prev.key === scopeKey ? prev.paths : readExpandedPaths(persistenceKeyRef.current);
+        let changed = prev.key !== scopeKey;
+        const next = new Set(base);
+        for (const dir of ancestors) {
+          if (!next.has(dir)) {
+            next.add(dir);
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        writeExpandedPaths(persistenceKeyRef.current, next);
+        return { key: scopeKey, paths: next };
+      });
+      setSelectedState({ key: scopeKey, path: relativePath });
+    },
+    [],
+  );
+
   return {
     settingsLoading,
     active: root,
@@ -330,6 +355,7 @@ export function useWorkspaceTree(
     selected,
     setSelected,
     toggleDir,
+    revealPath,
     reload,
   };
 }

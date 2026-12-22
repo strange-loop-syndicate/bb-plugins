@@ -32,7 +32,7 @@ function writeStore(store: StoredMap): void {
 
 export function expandedScopeKey(args: {
   threadId: string | null;
-  sectionId: "thread" | "project";
+  sectionId: "thread" | "project" | "home";
   hostId: string;
   rootPath: string;
 }): string {

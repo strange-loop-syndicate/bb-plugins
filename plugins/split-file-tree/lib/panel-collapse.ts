@@ -5,11 +5,13 @@ export const COLLAPSED_STORAGE_KEY = "bb-plugin-split-file-tree:collapsed";
 export interface PanelCollapseState {
   thread: boolean;
   project: boolean;
+  home: boolean;
 }
 
 const DEFAULT_COLLAPSED: PanelCollapseState = {
   thread: false,
   project: false,
+  home: false,
 };
 
 export function readCollapsedState(): PanelCollapseState {
@@ -20,6 +22,7 @@ export function readCollapsedState(): PanelCollapseState {
     return {
       thread: parsed.thread === true,
       project: parsed.project === true,
+      home: parsed.home === true,
     };
   } catch {
     return DEFAULT_COLLAPSED;
@@ -45,5 +48,14 @@ export function usePanelCollapse() {
     });
   }, []);
 
-  return { collapsed, toggle };
+  const expand = useCallback((section: keyof PanelCollapseState) => {
+    setCollapsed((prev) => {
+      if (!prev[section]) return prev;
+      const next = { ...prev, [section]: false };
+      writeCollapsedState(next);
+      return next;
+    });
+  }, []);
+
+  return { collapsed, toggle, expand };
 }

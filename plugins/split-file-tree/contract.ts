@@ -42,18 +42,23 @@ export type Workspace = z.infer<typeof workspaceSchema>;
 export const threadRootsSchema = z.object({
   threadRoot: workspaceSchema.nullable(),
   projectRoot: workspaceSchema.nullable(),
+  homeRoot: workspaceSchema.nullable(),
+  environmentPath: z.string().nullable().optional(),
   threadLabel: z.string().nullable(),
   projectLabel: z.string().nullable(),
+  homeLabel: z.string().nullable(),
   threadError: z.string().nullable(),
   projectError: z.string().nullable(),
+  homeError: z.string().nullable(),
 });
 export type ThreadRoots = z.infer<typeof threadRootsSchema>;
 
 export const searchHitSchema = z.object({
-  section: z.enum(["thread", "project"]),
+  section: z.enum(["thread", "project", "home"]),
   rootId: z.string(),
   name: z.string(),
   relativePath: z.string(),
+  kind: z.enum(["file", "directory", "symlink"]).optional(),
 });
 export type SearchHit = z.infer<typeof searchHitSchema>;
 
@@ -81,6 +86,7 @@ export const rpcContract = defineRpcContract({
     input: z.object({
       threadRootId: z.string().min(1).nullable(),
       projectRootId: z.string().min(1).nullable(),
+      homeRootId: z.string().min(1).nullable().optional(),
       query: z.string().trim().min(1).max(256),
       showSkipped: z.boolean(),
       limit: z.number().int().min(1).max(100),

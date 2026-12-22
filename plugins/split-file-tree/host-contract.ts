@@ -7,6 +7,10 @@ export const hostSignals = {
 };
 
 export const hostContract = defineRpcContract({
+  getHomeDirectory: {
+    input: z.object({}).strict(),
+    output: z.object({ homePath: z.string() }).strict(),
+  },
   listDirectory: {
     input: z.object({
       rootPath: z.string().min(1),
@@ -22,6 +26,7 @@ export const hostContract = defineRpcContract({
       query: z.string().trim().min(1).max(256),
       showSkipped: z.boolean(),
       allowMissingRoot: z.boolean().optional(),
+      excludePaths: z.array(z.string().min(1)).max(16).optional(),
       limit: z.number().int().min(1).max(100),
     }).strict(),
     output: z.object({
@@ -29,6 +34,7 @@ export const hostContract = defineRpcContract({
         z.object({
           name: z.string(),
           relativePath: z.string(),
+          kind: z.enum(["file", "directory", "symlink"]),
           score: z.number(),
         }),
       ),

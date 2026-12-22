@@ -1,24 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useRpc, useSettings } from "@get-bb/plugin-sdk/app";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRpc } from "@get-bb/plugin-sdk/app";
+import { useShowHidden } from "@/lib/hidden-files-state";
 import type { rpcContract, SearchHit, Workspace } from "../contract";
 
 const SEARCH_DEBOUNCE_MS = 140;
-const SEARCH_LIMIT = 40;
+const SEARCH_LIMIT_PER_SECTION = 25;
 const EMPTY_HITS: SearchHit[] = [];
+
+export type SearchScopeFilter = "all" | "thread" | "project" | "home";
 
 export function useSplitSearch(args: {
   threadRoot: Workspace | null;
   projectRoot: Workspace | null;
+  homeRoot: Workspace | null;
   enabled: boolean;
 }) {
-  const { threadRoot, projectRoot, enabled } = args;
+  const { threadRoot, projectRoot, homeRoot, enabled } = args;
   const rpc = useRpc<typeof rpcContract>();
   const rpcRef = useRef(rpc);
   rpcRef.current = rpc;
-  const { values } = useSettings();
-  const showSkipped = values?.showSkipped === true;
+  const { showHidden: showSkipped } = useShowHidden();
 
-  const [query, setQuery] = useState("");
+  const [query, setQueryState] = useState("");
+  const [scope, setScope] = useState<SearchScopeFilter>("all");
+  const [suspended, setSuspended] = useState(false);
   const [hits, setHits] = useState<SearchHit[]>(EMPTY_HITS);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,16 +32,41 @@ export function useSplitSearch(args: {
 
   const threadRootId = threadRoot?.rootId ?? null;
   const projectRootId = projectRoot?.rootId ?? null;
+  const homeRootId = homeRoot?.rootId ?? null;
   const trimmed = query.trim();
-  const isActive = trimmed.length > 0;
+  const hasQuery = trimmed.length > 0;
+  const isActive = hasQuery && !suspended;
+  const isSuspended = hasQuery && suspended;
+
+  const setQuery = useCallback((next: string) => {
+    setQueryState(next);
+    setSuspended(false);
+  }, []);
+
+  const suspend = useCallback(() => {
+    setSuspended(true);
+  }, []);
+
+  const resume = useCallback(() => {
+    setSuspended(false);
+  }, []);
+
+  const visibleHits = useMemo(
+    () => (scope === "all" ? hits : hits.filter((hit) => hit.section === scope)),
+    [hits, scope],
+  );
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [hits]);
+  }, [visibleHits]);
 
   useEffect(() => {
     const seq = ++seqRef.current;
-    if (!enabled || !isActive || (threadRootId === null && projectRootId === null)) {
+    if (
+      !enabled ||
+      !hasQuery ||
+      (threadRootId === null && projectRootId === null && homeRootId === null)
+    ) {
       setHits((prev) => (prev.length === 0 ? prev : EMPTY_HITS));
       setLoading(false);
       setError(null);
@@ -50,9 +80,10 @@ export function useSplitSearch(args: {
         .call("searchFiles", {
           threadRootId,
           projectRootId,
+          homeRootId,
           query: trimmed,
           showSkipped,
-          limit: SEARCH_LIMIT,
+          limit: SEARCH_LIMIT_PER_SECTION,
         })
         .then((result) => {
           if (seq !== seqRef.current) return;
@@ -71,10 +102,12 @@ export function useSplitSearch(args: {
     return () => {
       clearTimeout(timer);
     };
-  }, [enabled, isActive, projectRootId, showSkipped, threadRootId, trimmed]);
+  }, [enabled, hasQuery, homeRootId, projectRootId, showSkipped, threadRootId, trimmed]);
 
   const clear = useCallback(() => {
-    setQuery("");
+    setQueryState("");
+    setScope("all");
+    setSuspended(false);
     setHits(EMPTY_HITS);
     setError(null);
     setActiveIndex(0);
@@ -83,18 +116,25 @@ export function useSplitSearch(args: {
   const moveSelection = useCallback(
     (delta: number) => {
       setActiveIndex((prev) => {
-        if (hits.length === 0) return 0;
-        return (prev + delta + hits.length) % hits.length;
+        if (visibleHits.length === 0) return 0;
+        return (prev + delta + visibleHits.length) % visibleHits.length;
       });
     },
-    [hits.length],
+    [visibleHits.length],
   );
 
   return {
     query,
     setQuery,
+    scope,
+    setScope,
+    hasQuery,
     isActive,
+    isSuspended,
+    suspend,
+    resume,
     hits,
+    visibleHits,
     loading,
     error,
     activeIndex,

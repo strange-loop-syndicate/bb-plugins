@@ -27,7 +27,7 @@ export function useThreadRoots(
     return {
       routeKey,
       roots: cached.roots,
-      loading: enabled && !cached.exact && (threadId !== null || projectId !== null),
+      loading: enabled && !cached.exact,
     };
   });
   const [revision, setRevision] = useState(0);
@@ -58,16 +58,6 @@ export function useThreadRoots(
 
   useEffect(() => {
     if (!enabled) return;
-    if (threadId === null && projectId === null) {
-      setState((prev) =>
-        prev.routeKey === routeKey &&
-        areThreadRootsEqual(prev.roots, EMPTY_ROOTS) &&
-        !prev.loading
-          ? prev
-          : { routeKey, roots: EMPTY_ROOTS, loading: false },
-      );
-      return;
-    }
 
     const cached = readCachedThreadRoots(threadId, projectId);
     const seq = ++requestSeq.current;
@@ -83,14 +73,18 @@ export function useThreadRoots(
     void rpc
       .call("threadRoots", { threadId, projectId })
       .then((next) => {
-        writeCachedThreadRoots(threadId, projectId, next);
+        const normalized: ThreadRoots = {
+          ...EMPTY_ROOTS,
+          ...next,
+        };
+        writeCachedThreadRoots(threadId, projectId, normalized);
         if (cancelled || seq !== requestSeq.current) return;
         setState((prev) =>
           prev.routeKey === routeKey &&
-          areThreadRootsEqual(prev.roots, next) &&
+          areThreadRootsEqual(prev.roots, normalized) &&
           !prev.loading
             ? prev
-            : { routeKey, roots: next, loading: false },
+            : { routeKey, roots: normalized, loading: false },
         );
       })
       .catch((cause) => {
@@ -106,6 +100,7 @@ export function useThreadRoots(
               ...EMPTY_ROOTS,
               threadError: message,
               projectError: message,
+              homeError: message,
             },
             loading: false,
           };
@@ -120,10 +115,7 @@ export function useThreadRoots(
   const cachedForRender =
     state.routeKey === routeKey ? null : readCachedThreadRoots(threadId, projectId);
   const roots = cachedForRender !== null ? cachedForRender.roots : state.roots;
-  const loading =
-    cachedForRender !== null
-      ? enabled && !cachedForRender.exact && (threadId !== null || projectId !== null)
-      : state.loading;
+  const loading = cachedForRender !== null ? enabled && !cachedForRender.exact : state.loading;
 
   return { roots, loading, refresh };
 }
