@@ -118,11 +118,6 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
       listDir(input, ({ hostId, ...request }) => host.call("listDirectory", request, { hostId })),
     searchFiles: async ({ threadRootId, projectRootId, homeRootId = null, query, showSkipped, limit }) => {
       type RankedHit = SearchHit & { score: number; dedupeKey: string };
-      const sectionOrder: Record<SearchHit["section"], number> = {
-        thread: 0,
-        project: 1,
-        home: 2,
-      };
       const targets: Array<{
         section: SearchHit["section"];
         rootId: string;
@@ -138,10 +133,22 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         targets.push({ section: "home", rootId: homeRootId, allowMissingRoot: false });
       }
 
+      const threadRootRec = threadRootId !== null ? resolveRoot(threadRootId) : undefined;
+      const projectRootRec = projectRootId !== null ? resolveRoot(projectRootId) : undefined;
+
       const batches = await Promise.all(
         targets.map(async (target): Promise<RankedHit[]> => {
           const root = resolveRoot(target.rootId);
           if (!root) return [];
+          const excludePaths: string[] = [];
+          if (target.section === "home") {
+            if (threadRootRec && threadRootRec.hostId === root.hostId) {
+              excludePaths.push(threadRootRec.rootPath);
+            }
+            if (projectRootRec && projectRootRec.hostId === root.hostId) {
+              excludePaths.push(projectRootRec.rootPath);
+            }
+          }
           try {
             const { hits } = await host.call(
               "searchDirectory",
@@ -150,6 +157,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
                 query,
                 showSkipped,
                 allowMissingRoot: target.allowMissingRoot,
+                ...(excludePaths.length > 0 ? { excludePaths } : {}),
                 limit,
               },
               { hostId: root.hostId },
@@ -159,6 +167,7 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
               rootId: target.rootId,
               name: hit.name,
               relativePath: hit.relativePath,
+              kind: hit.kind,
               score: hit.score,
               dedupeKey: `${root.hostId}\0${joinTreePath(root.rootPath, hit.relativePath)}`,
             }));
@@ -168,28 +177,25 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
         }),
       );
 
-      const sorted = batches
-        .flat()
-        .sort(
-          (a, b) =>
-            b.score - a.score ||
-            sectionOrder[a.section] - sectionOrder[b.section] ||
-            a.relativePath.length - b.relativePath.length ||
-            a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-        );
-
+      // Keep up to `limit` hits per section (in Thread -> Project -> Home order) so a large
+      // Project folder never crowds out Thread or Home results, while deduplicating paths.
       const seen = new Set<string>();
       const merged: SearchHit[] = [];
-      for (const hit of sorted) {
-        if (seen.has(hit.dedupeKey)) continue;
-        seen.add(hit.dedupeKey);
-        merged.push({
-          section: hit.section,
-          rootId: hit.rootId,
-          name: hit.name,
-          relativePath: hit.relativePath,
-        });
-        if (merged.length >= limit) break;
+      for (const batch of batches) {
+        let count = 0;
+        for (const hit of batch) {
+          if (seen.has(hit.dedupeKey)) continue;
+          seen.add(hit.dedupeKey);
+          merged.push({
+            section: hit.section,
+            rootId: hit.rootId,
+            name: hit.name,
+            relativePath: hit.relativePath,
+            kind: hit.kind,
+          });
+          count += 1;
+          if (count >= limit) break;
+        }
       }
 
       return { hits: merged };

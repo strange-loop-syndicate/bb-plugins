@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBbContext, useSettings } from "@get-bb/plugin-sdk/app";
 import { FileTreeSearchBox, FileTreeSearchResults } from "@/components/FileTreeSearch";
-import { FileTreeSection } from "@/components/FileTreeSection";
+import { FileTreeSection, type SectionRevealRequest } from "@/components/FileTreeSection";
 import { RailResizeHandle } from "@/components/RailResizeHandle";
 import { SplitDivider } from "@/components/SplitDivider";
 import { TitleBarFileTreeToggle } from "@/components/TitleBarFileTreeToggle";
@@ -17,7 +17,13 @@ import { usePortalScopeProps } from "@/lib/portal-scope";
 import { acquireRailInset, syncRailInset } from "@/lib/rail-inset";
 import { initializeRailOpen, RAIL_EVENT, writeStoredOpen } from "@/lib/rail-state";
 import { useRailWidthPx } from "@/lib/rail-width";
+import {
+  extractActiveFileFromTabs,
+  resolveRevealTarget,
+  type RevealTarget,
+} from "@/lib/reveal-file";
 import { usePanelRatios, type PanelSectionId } from "@/lib/split-ratio";
+import { useSurfacePanelTabs } from "@/lib/surface-bridge";
 import { cn } from "@/lib/utils";
 import { useWindowFrame } from "@/lib/window-frame";
 
@@ -29,7 +35,8 @@ export function SplitFileTreeRail() {
   const compact = useIsCompactViewport();
   const railWidthPx = useRailWidthPx();
   const panelRatios = usePanelRatios();
-  const { collapsed, toggle: toggleCollapse } = usePanelCollapse();
+  const { collapsed, toggle: toggleCollapse, expand: expandPanel } = usePanelCollapse();
+  const panelTabs = useSurfacePanelTabs(threadId);
   const frame = useWindowFrame();
   const portalScopeProps = usePortalScopeProps();
   const insetHolderId = useRef(
@@ -45,9 +52,11 @@ export function SplitFileTreeRail() {
     home: homePanelRef,
   };
   const initialized = useRef(false);
+  const revealSeqRef = useRef(0);
   const [open, setOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [refreshCount, setRefreshCount] = useState(0);
+  const [revealRequest, setRevealRequest] = useState<SectionRevealRequest | null>(null);
 
   useEffect(() => {
     if (settingsLoading || initialized.current) return;
@@ -94,6 +103,26 @@ export function SplitFileTreeRail() {
     enabled: railOpen,
   });
 
+  const activeFileRevealTarget = useMemo(
+    () => resolveRevealTarget(extractActiveFileFromTabs(panelTabs), roots),
+    [panelTabs, roots],
+  );
+
+  const handleRevealInTree = useCallback(
+    (target: RevealTarget) => {
+      search.clear();
+      expandPanel(target.sectionId);
+      revealSeqRef.current += 1;
+      setRevealRequest({
+        id: revealSeqRef.current,
+        sectionId: target.sectionId,
+        relativePath: target.relativePath,
+        isDir: target.isDir,
+      });
+    },
+    [expandPanel, search],
+  );
+
   const handleRefreshAll = () => {
     refreshRoots();
     refreshEditors();
@@ -111,6 +140,9 @@ export function SplitFileTreeRail() {
     if (idx === -1 || idx + 1 >= expandedPanels.length) return null;
     return expandedPanels[idx + 1];
   };
+
+  const projectSubtitle = roots.projectLabel ?? roots.projectRoot?.rootName ?? null;
+  const homeSubtitle = roots.homeLabel ?? roots.homeRoot?.rootName ?? null;
 
   const panelConfigs: Record<
     PanelSectionId,
@@ -137,7 +169,7 @@ export function SplitFileTreeRail() {
     },
     project: {
       title: "Project",
-      subtitle: roots.projectLabel ?? roots.projectRoot?.rootName ?? null,
+      subtitle: projectSubtitle,
       icon: "FolderGit",
       root: roots.projectRoot,
       rootError: roots.projectError,
@@ -146,7 +178,7 @@ export function SplitFileTreeRail() {
     },
     home: {
       title: "Home",
-      subtitle: roots.homeLabel ?? roots.homeRoot?.rootName ?? null,
+      subtitle: homeSubtitle,
       icon: "Home",
       root: roots.homeRoot,
       rootError: roots.homeError,
@@ -160,6 +192,18 @@ export function SplitFileTreeRail() {
       <span className="min-w-0 flex-1 truncate pl-2 text-xs font-medium text-sidebar-foreground">
         Files
       </span>
+      {activeFileRevealTarget !== null ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0 p-0 text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
+          aria-label="Reveal active file in tree"
+          onClick={() => handleRevealInTree(activeFileRevealTarget)}
+        >
+          <Icon name="Target" className="size-3.5" />
+        </Button>
+      ) : null}
       <Button
         type="button"
         variant="ghost"
@@ -239,6 +283,7 @@ export function SplitFileTreeRail() {
               threadRoot={roots.threadRoot}
               projectRoot={roots.projectRoot}
               homeRoot={roots.homeRoot}
+              onRevealInTree={handleRevealInTree}
             />
 
             {search.isActive ? (
@@ -247,9 +292,12 @@ export function SplitFileTreeRail() {
                 threadRoot={roots.threadRoot}
                 projectRoot={roots.projectRoot}
                 homeRoot={roots.homeRoot}
+                projectLabel={projectSubtitle}
+                homeLabel={homeSubtitle}
                 editorOpeners={editorOpeners}
                 editorsLoading={editorsLoading}
                 onContextMenuOpen={refreshEditors}
+                onRevealInTree={handleRevealInTree}
               />
             ) : (
               <div ref={splitContainerRef} className="flex min-h-0 flex-1 flex-col">
@@ -290,6 +338,7 @@ export function SplitFileTreeRail() {
                           onToggleCollapse={() => toggleCollapse(sectionId)}
                           allowMissingRoot={cfg.allowMissingRoot}
                           refreshCount={refreshCount}
+                          revealRequest={revealRequest}
                           editorOpeners={editorOpeners}
                           editorsLoading={editorsLoading}
                           onContextMenuOpen={refreshEditors}

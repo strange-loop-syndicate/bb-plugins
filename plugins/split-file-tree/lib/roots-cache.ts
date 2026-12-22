@@ -10,6 +10,7 @@ export const EMPTY_ROOTS: ThreadRoots = {
   threadRoot: null,
   projectRoot: null,
   homeRoot: null,
+  environmentPath: null,
   threadLabel: null,
   projectLabel: null,
   homeLabel: null,
@@ -61,6 +62,7 @@ function normalizeThreadRoots(value: unknown): ThreadRoots | null {
   const threadRoot = candidate.threadRoot ?? null;
   const projectRoot = candidate.projectRoot ?? null;
   const homeRoot = candidate.homeRoot ?? null;
+  const environmentPath = candidate.environmentPath ?? null;
   const threadLabel = candidate.threadLabel ?? null;
   const projectLabel = candidate.projectLabel ?? null;
   const homeLabel = candidate.homeLabel ?? null;
@@ -71,6 +73,7 @@ function normalizeThreadRoots(value: unknown): ThreadRoots | null {
     (threadRoot !== null && !isValidWorkspace(threadRoot)) ||
     (projectRoot !== null && !isValidWorkspace(projectRoot)) ||
     (homeRoot !== null && !isValidWorkspace(homeRoot)) ||
+    (environmentPath !== null && typeof environmentPath !== "string") ||
     (threadLabel !== null && typeof threadLabel !== "string") ||
     (projectLabel !== null && typeof projectLabel !== "string") ||
     (homeLabel !== null && typeof homeLabel !== "string") ||
@@ -84,6 +87,7 @@ function normalizeThreadRoots(value: unknown): ThreadRoots | null {
     threadRoot,
     projectRoot,
     homeRoot,
+    ...(candidate.environmentPath !== undefined ? { environmentPath } : {}),
     threadLabel,
     projectLabel,
     homeLabel,
@@ -299,6 +303,7 @@ export function areThreadRootsEqual(a: ThreadRoots, b: ThreadRoots): boolean {
     areWorkspacesEqual(a.threadRoot, b.threadRoot) &&
     areWorkspacesEqual(a.projectRoot, b.projectRoot) &&
     areWorkspacesEqual(a.homeRoot, b.homeRoot) &&
+    (a.environmentPath ?? null) === (b.environmentPath ?? null) &&
     a.threadLabel === b.threadLabel &&
     a.projectLabel === b.projectLabel &&
     a.homeLabel === b.homeLabel &&

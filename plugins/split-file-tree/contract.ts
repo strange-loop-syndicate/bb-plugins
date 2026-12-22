@@ -43,6 +43,7 @@ export const threadRootsSchema = z.object({
   threadRoot: workspaceSchema.nullable(),
   projectRoot: workspaceSchema.nullable(),
   homeRoot: workspaceSchema.nullable(),
+  environmentPath: z.string().nullable().optional(),
   threadLabel: z.string().nullable(),
   projectLabel: z.string().nullable(),
   homeLabel: z.string().nullable(),
@@ -57,6 +58,7 @@ export const searchHitSchema = z.object({
   rootId: z.string(),
   name: z.string(),
   relativePath: z.string(),
+  kind: z.enum(["file", "directory", "symlink"]).optional(),
 });
 export type SearchHit = z.infer<typeof searchHitSchema>;
 

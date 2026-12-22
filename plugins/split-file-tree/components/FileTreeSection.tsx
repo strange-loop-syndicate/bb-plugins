@@ -20,6 +20,13 @@ import { getSurfaceHandle } from "@/lib/surface-bridge";
 import { cn } from "@/lib/utils";
 import type { TreeEntry, Workspace } from "../contract";
 
+export interface SectionRevealRequest {
+  id: number;
+  sectionId: "thread" | "project" | "home";
+  relativePath: string;
+  isDir?: boolean;
+}
+
 type TreeModel = ReturnType<typeof useWorkspaceTree>;
 
 function TreeRow({
@@ -91,6 +98,7 @@ function TreeRow({
         onContextMenuOpen={onContextMenuOpen}
       >
         <div
+          data-tree-path={entry.relativePath}
           className={cn(
             "group/row flex w-full items-center rounded-md hover:bg-state-hover",
             isSelected && "bg-state-active font-medium",
@@ -136,7 +144,7 @@ function TreeRow({
                 isSelected && "opacity-100",
               )}
             >
-              <Icon name="FilePenLine" className="size-3" />
+              <Icon name="Edit" className="size-3" />
             </button>
           ) : null}
         </div>
@@ -192,6 +200,7 @@ export function FileTreeSection({
   onToggleCollapse,
   allowMissingRoot = false,
   refreshCount,
+  revealRequest,
   editorOpeners,
   editorsLoading,
   onContextMenuOpen,
@@ -210,12 +219,16 @@ export function FileTreeSection({
   onToggleCollapse: () => void;
   allowMissingRoot?: boolean;
   refreshCount: number;
+  revealRequest?: SectionRevealRequest | null;
   editorOpeners: readonly EditorPluginOpener[];
   editorsLoading: boolean;
   onContextMenuOpen: () => void;
 }) {
   const { threadId } = useBbContext();
   const defaultEditorKey = useDefaultEditor();
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const pendingRevealPathRef = useRef<string | null>(null);
+  const lastRevealIdRef = useRef<number>(0);
   const persistenceKey =
     root === null
       ? null
@@ -232,10 +245,51 @@ export function FileTreeSection({
   });
   const reloadRef = useRef(tree.reload);
   reloadRef.current = tree.reload;
+  const revealPathRef = useRef(tree.revealPath);
+  revealPathRef.current = tree.revealPath;
 
   useEffect(() => {
     if (refreshCount > 0 && !collapsed) reloadRef.current();
   }, [collapsed, refreshCount]);
+
+  useEffect(() => {
+    if (
+      !revealRequest ||
+      revealRequest.sectionId !== sectionId ||
+      revealRequest.id === lastRevealIdRef.current
+    ) {
+      return;
+    }
+    lastRevealIdRef.current = revealRequest.id;
+    pendingRevealPathRef.current = revealRequest.relativePath;
+    revealPathRef.current(revealRequest.relativePath, {
+      expandSelf: revealRequest.isDir === true,
+    });
+  }, [revealRequest, sectionId]);
+
+  useEffect(() => {
+    const targetPath = pendingRevealPathRef.current;
+    if (targetPath === null || collapsed) return;
+    const container = scrollContainerRef.current;
+    if (container !== null) {
+      const rows = container.querySelectorAll<HTMLElement>("[data-tree-path]");
+      for (const row of rows) {
+        if (row.dataset.treePath === targetPath) {
+          pendingRevealPathRef.current = null;
+          if (typeof row.scrollIntoView === "function") {
+            row.scrollIntoView({ block: "center", inline: "nearest" });
+          }
+          return;
+        }
+      }
+    }
+    const slash = targetPath.lastIndexOf("/");
+    const parentDir = slash === -1 ? "" : targetPath.slice(0, slash);
+    const parentState = tree.dirs[parentDir];
+    if (parentState?.status === "ready" || parentState?.status === "error") {
+      pendingRevealPathRef.current = null;
+    }
+  }, [collapsed, revealRequest?.id, tree.dirs, tree.expanded]);
 
   const rootDir = tree.dirs[""];
 
@@ -270,7 +324,7 @@ export function FileTreeSection({
       </button>
 
       {collapsed ? null : (
-        <div className="min-h-0 flex-1 overflow-auto px-1.5 py-1">
+        <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto px-1.5 py-1">
           {rootError !== null ? (
             <p className="px-1.5 py-2 text-[11px] text-destructive">{rootError}</p>
           ) : rootsLoading && root === null ? (

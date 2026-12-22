@@ -203,6 +203,7 @@ export async function resolveThreadRoots(
     threadRoot,
     projectRoot,
     homeRoot,
+    environmentPath: environment?.path ?? null,
     threadLabel,
     projectLabel,
     homeLabel,

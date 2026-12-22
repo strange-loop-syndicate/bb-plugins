@@ -48,5 +48,14 @@ export function usePanelCollapse() {
     });
   }, []);
 
-  return { collapsed, toggle };
+  const expand = useCallback((section: keyof PanelCollapseState) => {
+    setCollapsed((prev) => {
+      if (!prev[section]) return prev;
+      const next = { ...prev, [section]: false };
+      writeCollapsedState(next);
+      return next;
+    });
+  }, []);
+
+  return { collapsed, toggle, expand };
 }
