@@ -686,4 +686,59 @@ describe("SplitFileTreeRail", () => {
     expect(await screen.findByRole("button", { name: "nested.ts" })).toBeTruthy();
     expect((searchInput as HTMLInputElement).value).toBe("");
   });
+
+  it("centers the revealed file inside the panel scroll container even when parent dirs are cached", async () => {
+    render(<SplitFileTreeRail />);
+
+    // Warm the cache for src/nested.ts, then collapse src so nested.ts is unmounted while cached.
+    const srcDir = await screen.findByRole("button", { name: "src" });
+    fireEvent.click(srcDir);
+    expect(await screen.findByRole("button", { name: "nested.ts" })).toBeTruthy();
+    fireEvent.click(srcDir);
+    expect(screen.queryByRole("button", { name: "nested.ts" })).toBeNull();
+
+    // Open search and click "Reveal nested.ts in tree" — wait, use active side panel tab for src/nested.ts.
+    unregisterA?.();
+    unregisterA = registerSurfaceHandle("thr_alpha", {
+      navigate: { experimental_openFilePreview: openFilePreview } as never,
+      panel: { selectTab } as never,
+      panelTabs: {
+        open: true,
+        selectedKey: "workspace-file-preview:src%2Fnested.ts:env_alpha",
+        tabs: [
+          {
+            key: "workspace-file-preview:src%2Fnested.ts:env_alpha",
+            title: "nested.ts",
+            status: null,
+            closable: true,
+            detail: { kind: "file", path: "src/nested.ts" },
+          },
+        ],
+      },
+    });
+
+    const projectSection = document.querySelector<HTMLElement>(
+      '[data-split-tree-section="project"]',
+    )!;
+    const scrollContainer = projectSection.querySelector<HTMLElement>(".overflow-auto")!;
+    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, value: 800 });
+    scrollContainer.scrollTop = 0;
+    scrollContainer.getBoundingClientRect = () =>
+      ({ top: 100, bottom: 300, height: 200, left: 0, right: 240, width: 240, x: 0, y: 100, toJSON: () => ({}) }) as DOMRect;
+
+    const revealBtn = await screen.findByRole("button", { name: "Reveal active file in tree" });
+    fireEvent.click(revealBtn);
+
+    const nestedRow = (await screen.findByRole("button", { name: "nested.ts" })).closest(
+      "[data-tree-path]",
+    ) as HTMLElement;
+    nestedRow.getBoundingClientRect = () =>
+      ({ top: 450, bottom: 474, height: 24, left: 0, right: 240, width: 240, x: 0, y: 450, toJSON: () => ({}) }) as DOMRect;
+
+    // Trigger another re-render or let RAF run -> scrollTop should center row (450 - 100 - (200 - 24)/2 = 262).
+    await waitFor(() => {
+      expect(scrollContainer.scrollTop).toBe(262);
+    });
+  });
 });

@@ -16,15 +16,35 @@ import {
   openInEditorPlugin,
   previewFailureMessage,
 } from "@/lib/open-file";
+import { ancestorDirectoriesOf } from "@/lib/reveal-file";
 import { getSurfaceHandle } from "@/lib/surface-bridge";
 import { cn } from "@/lib/utils";
+import { visibleDirectories } from "@/lib/visible-directories";
 import type { TreeEntry, Workspace } from "../contract";
 
 export interface SectionRevealRequest {
   id: number;
   sectionId: "thread" | "project" | "home";
+  rootId: string | null;
   relativePath: string;
   isDir?: boolean;
+}
+
+function centerRowInContainer(container: HTMLElement, row: HTMLElement): void {
+  const containerRect = container.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+  if (container.clientHeight > 0 && rowRect.height > 0) {
+    const targetTop =
+      container.scrollTop +
+      (rowRect.top - containerRect.top) -
+      (container.clientHeight - rowRect.height) / 2;
+    const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    container.scrollTop = Math.min(maxScrollTop, Math.max(0, targetTop));
+    return;
+  }
+  if (typeof row.scrollIntoView === "function") {
+    row.scrollIntoView({ block: "center", inline: "nearest" });
+  }
 }
 
 type TreeModel = ReturnType<typeof useWorkspaceTree>;
@@ -227,7 +247,7 @@ export function FileTreeSection({
   const { threadId } = useBbContext();
   const defaultEditorKey = useDefaultEditor();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const pendingRevealPathRef = useRef<string | null>(null);
+  const pendingRevealRef = useRef<{ path: string; isDir: boolean } | null>(null);
   const lastRevealIdRef = useRef<number>(0);
   const persistenceKey =
     root === null
@@ -256,38 +276,60 @@ export function FileTreeSection({
     if (
       !revealRequest ||
       revealRequest.sectionId !== sectionId ||
+      revealRequest.rootId !== (root?.rootId ?? null) ||
       revealRequest.id === lastRevealIdRef.current
     ) {
       return;
     }
     lastRevealIdRef.current = revealRequest.id;
-    pendingRevealPathRef.current = revealRequest.relativePath;
-    revealPathRef.current(revealRequest.relativePath, {
-      expandSelf: revealRequest.isDir === true,
-    });
+    const isDir = revealRequest.isDir === true;
+    pendingRevealRef.current = { path: revealRequest.relativePath, isDir };
+    revealPathRef.current(revealRequest.relativePath, { expandSelf: isDir });
   }, [revealRequest, sectionId]);
 
   useEffect(() => {
-    const targetPath = pendingRevealPathRef.current;
-    if (targetPath === null || collapsed) return;
+    const pending = pendingRevealRef.current;
+    if (pending === null || collapsed) return;
+    const requiredDirs = ancestorDirectoriesOf(pending.path, pending.isDir);
+    // Wait until revealPath's expanded-state update has actually committed before settling.
+    if (!requiredDirs.every((dir) => tree.expanded.has(dir))) return;
+
     const container = scrollContainerRef.current;
+    let foundRow: HTMLElement | null = null;
     if (container !== null) {
       const rows = container.querySelectorAll<HTMLElement>("[data-tree-path]");
       for (const row of rows) {
-        if (row.dataset.treePath === targetPath) {
-          pendingRevealPathRef.current = null;
-          if (typeof row.scrollIntoView === "function") {
-            row.scrollIntoView({ block: "center", inline: "nearest" });
-          }
-          return;
+        if (row.dataset.treePath === pending.path) {
+          foundRow = row;
+          break;
         }
       }
     }
-    const slash = targetPath.lastIndexOf("/");
-    const parentDir = slash === -1 ? "" : targetPath.slice(0, slash);
-    const parentState = tree.dirs[parentDir];
-    if (parentState?.status === "ready" || parentState?.status === "error") {
-      pendingRevealPathRef.current = null;
+
+    const requiredSettled = requiredDirs.every((dir) => {
+      const status = tree.dirs[dir]?.status;
+      return status === "ready" || status === "error";
+    });
+    const anyVisibleLoading = visibleDirectories(tree.expanded).some((dir) => {
+      const status = tree.dirs[dir]?.status;
+      return status === undefined || status === "loading";
+    });
+
+    if (foundRow !== null && container !== null) {
+      const rowToCenter = foundRow;
+      const shouldFinish = requiredSettled && !anyVisibleLoading;
+      const frame = requestAnimationFrame(() => {
+        if (!rowToCenter.isConnected || !container.isConnected) return;
+        centerRowInContainer(container, rowToCenter);
+        if (shouldFinish && pendingRevealRef.current?.path === pending.path) {
+          pendingRevealRef.current = null;
+        }
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+
+    if (requiredSettled) {
+      pendingRevealRef.current = null;
     }
   }, [collapsed, revealRequest?.id, tree.dirs, tree.expanded]);
 
@@ -324,7 +366,13 @@ export function FileTreeSection({
       </button>
 
       {collapsed ? null : (
-        <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-auto px-1.5 py-1">
+        <div
+          ref={scrollContainerRef}
+          onWheel={() => {
+            pendingRevealRef.current = null;
+          }}
+          className="min-h-0 flex-1 overflow-auto px-1.5 py-1"
+        >
           {rootError !== null ? (
             <p className="px-1.5 py-2 text-[11px] text-destructive">{rootError}</p>
           ) : rootsLoading && root === null ? (

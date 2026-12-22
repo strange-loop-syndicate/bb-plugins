@@ -110,18 +110,29 @@ export function SplitFileTreeRail() {
 
   const handleRevealInTree = useCallback(
     (target: RevealTarget) => {
+      const targetRootId =
+        target.sectionId === "thread"
+          ? (roots.threadRoot?.rootId ?? null)
+          : target.sectionId === "project"
+            ? (roots.projectRoot?.rootId ?? null)
+            : (roots.homeRoot?.rootId ?? null);
       search.clear();
       expandPanel(target.sectionId);
       revealSeqRef.current += 1;
       setRevealRequest({
         id: revealSeqRef.current,
         sectionId: target.sectionId,
+        rootId: targetRootId,
         relativePath: target.relativePath,
         isDir: target.isDir,
       });
     },
-    [expandPanel, search],
+    [expandPanel, roots.homeRoot?.rootId, roots.projectRoot?.rootId, roots.threadRoot?.rootId, search],
   );
+
+  useEffect(() => {
+    setRevealRequest(null);
+  }, [projectId, threadId]);
 
   const handleRefreshAll = () => {
     refreshRoots();
