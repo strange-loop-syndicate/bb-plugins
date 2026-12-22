@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRpc, useSettings } from "@get-bb/plugin-sdk/app";
+import { useRpc } from "@get-bb/plugin-sdk/app";
+import { useShowHidden } from "@/lib/hidden-files-state";
 import type { rpcContract, SearchHit, Workspace } from "../contract";
 
 const SEARCH_DEBOUNCE_MS = 140;
@@ -18,8 +19,7 @@ export function useSplitSearch(args: {
   const rpc = useRpc<typeof rpcContract>();
   const rpcRef = useRef(rpc);
   rpcRef.current = rpc;
-  const { values } = useSettings();
-  const showSkipped = values?.showSkipped === true;
+  const { showHidden: showSkipped } = useShowHidden();
 
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<SearchScopeFilter>("all");

@@ -53,6 +53,7 @@ import { SplitFileTreeRail } from "../components/SplitFileTreeRail";
 import { resetDefaultEditorForTests } from "../hooks/useDefaultEditor";
 import { clearDirCacheForTests } from "../lib/dir-cache";
 import { clearEditorPluginCacheForTests } from "../lib/editor-plugins";
+import { resetShowHiddenForTests, SHOW_HIDDEN_STORAGE_KEY } from "../lib/hidden-files-state";
 import { PREVIEW_OPENER_ID } from "../lib/open-file";
 import { clearRootsCacheForTests } from "../lib/roots-cache";
 import { registerSurfaceHandle } from "../lib/surface-bridge";
@@ -67,6 +68,7 @@ describe("SplitFileTreeRail", () => {
     clearRootsCacheForTests();
     clearEditorPluginCacheForTests();
     resetDefaultEditorForTests();
+    resetShowHiddenForTests();
     vi.clearAllMocks();
 
     Object.defineProperty(window, "matchMedia", {
@@ -740,5 +742,46 @@ describe("SplitFileTreeRail", () => {
     await waitFor(() => {
       expect(scrollContainer.scrollTop).toBe(262);
     });
+  });
+
+  it("toggles dot files and folders via the header button and persists the choice", async () => {
+    const baseImpl = rpcCall.getMockImplementation()!;
+    rpcCall.mockImplementation(async (method: string, input: Record<string, unknown>) => {
+      if (method === "listDir" && input.rootId === "root_proj_alpha" && input.relativePath === "") {
+        return {
+          entries: input.showSkipped
+            ? [
+                { name: ".claude", relativePath: ".claude", kind: "directory" },
+                { name: "src", relativePath: "src", kind: "directory" },
+                { name: "index.ts", relativePath: "index.ts", kind: "file" },
+              ]
+            : [
+                { name: "src", relativePath: "src", kind: "directory" },
+                { name: "index.ts", relativePath: "index.ts", kind: "file" },
+              ],
+        };
+      }
+      return baseImpl(method, input);
+    });
+
+    render(<SplitFileTreeRail />);
+    expect(await screen.findByRole("button", { name: "index.ts" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: ".claude" })).toBeNull();
+
+    const showDotBtn = screen.getByRole("button", { name: "Show dot files and folders" });
+    expect(showDotBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(showDotBtn);
+
+    expect(await screen.findByRole("button", { name: ".claude" })).toBeTruthy();
+    expect(localStorage.getItem(SHOW_HIDDEN_STORAGE_KEY)).toBe("1");
+
+    const hideDotBtn = screen.getByRole("button", { name: "Hide dot files and folders" });
+    expect(hideDotBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(hideDotBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: ".claude" })).toBeNull();
+    });
+    expect(localStorage.getItem(SHOW_HIDDEN_STORAGE_KEY)).toBe("0");
   });
 });

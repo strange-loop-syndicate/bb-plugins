@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRpc, useSettings } from "@get-bb/plugin-sdk/app";
+import { useRpc } from "@get-bb/plugin-sdk/app";
 import {
   dirCacheScopeKey,
   evictCachedDir,
@@ -8,6 +8,7 @@ import {
   writeCachedDir,
 } from "@/lib/dir-cache";
 import { readExpandedPaths, writeExpandedPaths } from "@/lib/expanded-store";
+import { useShowHidden } from "@/lib/hidden-files-state";
 import { ancestorDirectoriesOf } from "@/lib/reveal-file";
 import { visibleDirectories } from "@/lib/visible-directories";
 import type { rpcContract, TreeEntry, Workspace } from "../contract";
@@ -41,8 +42,7 @@ export function useWorkspaceTree(
 ) {
   const { enabled, allowMissingRoot = false, persistenceKey = null } = options;
   const rpc = useRpc<typeof rpcContract>();
-  const { values, isLoading: settingsLoading } = useSettings();
-  const showSkipped = values?.showSkipped === true;
+  const { showHidden: showSkipped, settingsLoading } = useShowHidden();
 
   const rootKey = root === null ? "" : `${root.rootId}\n${root.hostId}\n${root.rootPath}`;
   const stateKey = `${rootKey}\n${showSkipped}\n${allowMissingRoot}`;

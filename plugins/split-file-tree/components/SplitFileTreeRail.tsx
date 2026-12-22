@@ -12,6 +12,7 @@ import { Icon } from "@/components/ui/icon";
 import { useEditorPlugins } from "@/hooks/useEditorPlugins";
 import { useSplitSearch } from "@/hooks/useSplitSearch";
 import { useThreadRoots } from "@/hooks/useThreadRoots";
+import { useShowHidden } from "@/lib/hidden-files-state";
 import { usePanelCollapse } from "@/lib/panel-collapse";
 import { usePortalScopeProps } from "@/lib/portal-scope";
 import { acquireRailInset, syncRailInset } from "@/lib/rail-inset";
@@ -36,6 +37,7 @@ export function SplitFileTreeRail() {
   const railWidthPx = useRailWidthPx();
   const panelRatios = usePanelRatios();
   const { collapsed, toggle: toggleCollapse, expand: expandPanel } = usePanelCollapse();
+  const { showHidden, toggleShowHidden } = useShowHidden();
   const panelTabs = useSurfacePanelTabs(threadId);
   const frame = useWindowFrame();
   const portalScopeProps = usePortalScopeProps();
@@ -215,6 +217,17 @@ export function SplitFileTreeRail() {
           <Icon name="Target" className="size-3.5" />
         </Button>
       ) : null}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="size-7 shrink-0 p-0 text-muted-foreground hover:text-foreground [&_svg]:size-3.5"
+        aria-label={showHidden ? "Hide dot files and folders" : "Show dot files and folders"}
+        aria-pressed={showHidden}
+        onClick={toggleShowHidden}
+      >
+        <Icon name={showHidden ? "Eye" : "EyeOff"} className="size-3.5" />
+      </Button>
       <Button
         type="button"
         variant="ghost"
