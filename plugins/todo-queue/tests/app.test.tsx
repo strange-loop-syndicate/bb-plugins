@@ -786,6 +786,36 @@ describe("the Todos page", () => {
     });
   });
 
+  it("keeps a folded todo unseen and marks it with a dot until it is opened", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({
+        revision: 2,
+        seenRevision: 1,
+        history: [historyEntry({ atMs: Date.now() - 60_000 })],
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Collapse todo 1" }));
+
+    const dot = within(card).getByTestId("unseen-dot");
+    expect(dot.getAttribute("aria-label")).toBe("Updated");
+    // The folded card shows the dot in place of the label.
+    expect(within(card).queryByText("Updated")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(backend.seen).toEqual([]);
+
+    fireEvent.click(within(card).getByRole("button", { name: "Expand todo 1" }));
+    expect(within(card).queryByTestId("unseen-dot")).toBeNull();
+    await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 3000 });
+  });
+
+  it("shows no dot on a folded todo that was already seen", async () => {
+    const { slot } = renderPage([makeTodo({ revision: 2, seenRevision: 2 })]);
+    const card = await slot.findByRole("article");
+    fireEvent.click(within(card).getByRole("button", { name: "Collapse todo 1" }));
+    expect(within(card).queryByTestId("unseen-dot")).toBeNull();
+  });
+
   it("shows finished todos with the answer that was given", async () => {
     const answered = makeTodo({
       status: "answered",
@@ -1744,6 +1774,17 @@ describe("hotkeys", () => {
       questions: titleQuestion(["Acknowledge"]),
       createdAtMs: id * 1_000,
     });
+
+  it("keeps the selected todo selected when it is folded", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+    press(document.body, "ArrowDown");
+    press(focused(), "ArrowDown");
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+
+    fireEvent.click(slot.getByRole("button", { name: "Collapse todo 1" }));
+    expect(selectedTitle(slot.container)).toBe("Pick the queue backend");
+  });
 
   it("moves through the todos with Up and Down, and shows the keys", async () => {
     const { slot } = renderPage([makeTodo(), urgentApprove]);

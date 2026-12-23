@@ -39,6 +39,7 @@ import {
   asksInTitle,
   awaitsAgent,
   isDeferred,
+  isUnseen,
   previewLine,
   stripDirectives,
   type AttachedImage,
@@ -1683,6 +1684,15 @@ export function TodoCard({
             />
           </button>
         )}
+        {folded && isUnseen(todo) ? (
+          <span
+            role="img"
+            data-testid="unseen-dot"
+            aria-label={FRESHNESS_LABEL[freshness ?? "updated"]}
+            title={`${FRESHNESS_LABEL[freshness ?? "updated"]}: open it to mark it seen`}
+            className="size-2 shrink-0 rounded-full bg-primary"
+          />
+        ) : null}
         <Pill className="border-border text-foreground">
           <Icon name={type.icon} fallback="ListTodo" className="size-3" aria-hidden />
           {type.label}
@@ -1692,7 +1702,7 @@ export function TodoCard({
             {PRIORITY_INFO[todo.priority].label}
           </Pill>
         )}
-        {freshness === null ? null : (
+        {freshness === null || folded ? null : (
           <Pill className="border-primary/40 bg-primary/10 text-primary">
             {FRESHNESS_LABEL[freshness]}
           </Pill>
