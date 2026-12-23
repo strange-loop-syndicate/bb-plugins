@@ -281,9 +281,14 @@ export function QueueView({
   const isFolded = (key: string) =>
     effectiveView.group !== "none" && folded.has(groupId(effectiveView.group, key));
   // The cards actually rendered: a folded group shows none of its todos.
-  const onScreenKey = groups
+  const onScreen = groups
     .filter((group) => !isFolded(group.key))
-    .flatMap((group) => group.todos.map((todo) => todo.id))
+    .flatMap((group) => group.todos);
+  const onScreenKey = onScreen.map((todo) => todo.id).join(",");
+  // A folded todo shows only its title, so it does not count as seen.
+  const readableKey = onScreen
+    .filter((todo) => focused || !isTodoFolded(effectiveView, todo.id))
+    .map((todo) => todo.id)
     .join(",");
 
   // "New" and "Updated" markers. A todo counts as seen once it has been on
@@ -293,10 +298,10 @@ export function QueueView({
   const reported = useRef(new Map<number, number>());
   useEffect(() => {
     if (!visible || todos === null) return;
-    const onScreen = new Set(onScreenKey.split(","));
+    const readable = new Set(readableKey.split(","));
     const unseen = todos.filter(
       (todo) =>
-        onScreen.has(String(todo.id)) &&
+        readable.has(String(todo.id)) &&
         isUnseen(todo) &&
         reported.current.get(todo.id) !== todo.revision,
     );
@@ -318,7 +323,7 @@ export function QueueView({
       });
     }, SEEN_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [todos, visible, rpc, onScreenKey]);
+  }, [todos, visible, rpc, readableKey]);
 
   const actions = useMemo<TodoCardActions>(
     () => ({

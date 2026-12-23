@@ -39,6 +39,8 @@ import {
   asksInTitle,
   awaitsAgent,
   isDeferred,
+  isUnseen,
+  previewLine,
   stripDirectives,
   type AttachedImage,
   type Todo,
@@ -1341,6 +1343,24 @@ const LATEST_LEAD: Record<TodoHistoryEntry["kind"], string> = {
   reopen: "Reopened",
 };
 
+/** A folded card's newest message: who sent it, when, and its first words. */
+function FoldedLatest({ todo, nowMs }: { todo: Todo; nowMs: number }) {
+  const latest = todo.history.at(-1);
+  if (latest === undefined) return null;
+  const lead = `${LATEST_LEAD[latest.kind]} ${relativeTime(latest.atMs, nowMs)}`;
+  const text = previewLine(latest.text);
+  return (
+    <p
+      className="truncate text-xs text-muted-foreground"
+      data-testid="folded-latest"
+      title={text}
+    >
+      <span className="font-medium">{lead}</span>
+      {text === "" ? null : ` · ${text}`}
+    </p>
+  );
+}
+
 // A latest message longer than this is cut, where the card cannot measure it.
 const LONG_ACTIVITY_CHARS = 240;
 const LONG_ACTIVITY_LINES = 3;
@@ -1664,6 +1684,15 @@ export function TodoCard({
             />
           </button>
         )}
+        {folded && isUnseen(todo) ? (
+          <span
+            role="img"
+            data-testid="unseen-dot"
+            aria-label={FRESHNESS_LABEL[freshness ?? "updated"]}
+            title={`${FRESHNESS_LABEL[freshness ?? "updated"]}: open it to mark it seen`}
+            className="size-2 shrink-0 rounded-full bg-primary"
+          />
+        ) : null}
         <Pill className="border-border text-foreground">
           <Icon name={type.icon} fallback="ListTodo" className="size-3" aria-hidden />
           {type.label}
@@ -1673,7 +1702,7 @@ export function TodoCard({
             {PRIORITY_INFO[todo.priority].label}
           </Pill>
         )}
-        {freshness === null ? null : (
+        {freshness === null || folded ? null : (
           <Pill className="border-primary/40 bg-primary/10 text-primary">
             {FRESHNESS_LABEL[freshness]}
           </Pill>
@@ -1724,6 +1753,8 @@ export function TodoCard({
       >
         {render(todo.title)}
       </h3>
+
+      {folded && prefs.showLatest ? <FoldedLatest todo={todo} nowMs={nowMs} /> : null}
 
       {deferred && todo.deferredUntilMs !== null ? (
         <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

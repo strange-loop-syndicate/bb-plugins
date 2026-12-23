@@ -12,7 +12,7 @@ Needs BB 0.51 or newer. The [repository README](../../README.md#install) has the
 
 ## Where you see them
 
-- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping by project, thread, type or priority. Each list and each filter shows how many todos it holds. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. **Collapse todos** folds every todo to its top lines: kind, title and when a deferred one comes back. The arrow on a todo, or a click on its title, opens or folds that one alone; an answer you started stays while it is folded. The badge counts open todos and turns red when one is urgent.
+- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping by project, thread, type or priority. Each list and each filter shows how many todos it holds. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. **Collapse todos** folds every todo to its top lines: kind, title, the newest message in one line with who sent it and when, and when a deferred one comes back. A dot marks a folded todo that is new or changed since you last opened it; only an open todo counts as seen. The arrow on a todo, or a click on its title, opens or folds that one alone; an answer you started stays while it is folded. The badge counts open todos and turns red when one is urgent.
 - **Todos tab** in a thread's side panel. That thread's todos. It appears once the thread has one.
 - **Chip above the composer** and a **count on the thread's row**.
 - **Deferred** list. Todos you set aside until later. They leave the open list and the badge until their time comes.
@@ -115,7 +115,7 @@ BB lists these settings first, without headings, so each name starts with its gr
 | Where todos show | Links on agents' reply lines | The reply line is plain text |
 | Chat menus | Create a todo from a message | No row in a message's menu |
 | Chat menus | Create a todo from selected text | No entry in the menu for selected text |
-| Todo cards | Newest message under the title | Only the history shows it |
+| Todo cards | Newest message under the title | Only the history shows it; a folded todo shows no message line |
 | Todo cards | History | No history under a todo |
 | Todo cards | Keep unsent answers in this browser | Nothing is kept, and kept answers are deleted |
 | Keyboard | Shortcuts | Keys keep their usual job. Enter in a note starts a new line |
