@@ -39,6 +39,7 @@ import {
   asksInTitle,
   awaitsAgent,
   isDeferred,
+  previewLine,
   stripDirectives,
   type AttachedImage,
   type Todo,
@@ -1341,6 +1342,24 @@ const LATEST_LEAD: Record<TodoHistoryEntry["kind"], string> = {
   reopen: "Reopened",
 };
 
+/** A folded card's newest message: who sent it, when, and its first words. */
+function FoldedLatest({ todo, nowMs }: { todo: Todo; nowMs: number }) {
+  const latest = todo.history.at(-1);
+  if (latest === undefined) return null;
+  const lead = `${LATEST_LEAD[latest.kind]} ${relativeTime(latest.atMs, nowMs)}`;
+  const text = previewLine(latest.text);
+  return (
+    <p
+      className="truncate text-xs text-muted-foreground"
+      data-testid="folded-latest"
+      title={text}
+    >
+      <span className="font-medium">{lead}</span>
+      {text === "" ? null : ` · ${text}`}
+    </p>
+  );
+}
+
 // A latest message longer than this is cut, where the card cannot measure it.
 const LONG_ACTIVITY_CHARS = 240;
 const LONG_ACTIVITY_LINES = 3;
@@ -1724,6 +1743,8 @@ export function TodoCard({
       >
         {render(todo.title)}
       </h3>
+
+      {folded && prefs.showLatest ? <FoldedLatest todo={todo} nowMs={nowMs} /> : null}
 
       {deferred && todo.deferredUntilMs !== null ? (
         <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

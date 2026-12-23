@@ -5,6 +5,7 @@ import {
   deliveredTodoId,
   excerptReply,
   normalizeDraft,
+  previewLine,
   replyMarker,
   replyTargets,
   stripDirectives,
@@ -496,5 +497,33 @@ describe("reply markers", () => {
     expect(deliveredTodoId('[Todo #7 note] ask: "Cost?"')).toBe(7);
     expect(deliveredTodoId('[Todo #7 dismissed] ask: "Cost?"')).toBeNull();
     expect(deliveredTodoId("Please look at [Todo #7 note]")).toBeNull();
+  });
+});
+
+describe("previewLine", () => {
+  it("makes one plain line from an agent's Markdown", () => {
+    expect(
+      previewLine(
+        "## Result\n\n**Benchmarks** are in: see [the report](https://example.com/r).\n\n- 2,100 jobs a second\n- `pg-boss` wins\n\n::shell-task{id=\"3\"}",
+      ),
+    ).toBe("Result Benchmarks are in: see the report. 2,100 jobs a second pg-boss wins");
+  });
+
+  it("leaves code blocks, images and reply markers out", () => {
+    expect(previewLine("Run this:\n```sh\nnpm test\n```\nThen ![chart](a.png) done.")).toBe(
+      "Run this: Then chart done.",
+    );
+    expect(previewLine('Done.\n\n::todo-reply{id="3"}')).toBe("Done.");
+    expect(previewLine("> quoted _text_ and ~~old~~ words")).toBe("quoted text and old words");
+  });
+
+  it("keeps a table's cells as words", () => {
+    expect(previewLine("| Lead | Model |\n| --- | --- |\n| Ops | Opus |")).toBe(
+      "Lead Model Ops Opus",
+    );
+  });
+
+  it("keeps plain words that only look like marks", () => {
+    expect(previewLine("snake_case and a*b and 3 - 2")).toBe("snake_case and a*b and 3 - 2");
   });
 });

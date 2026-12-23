@@ -844,6 +844,24 @@ export function deliveredTodoId(message: string): number | null {
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+/**
+ * A message as one line of plain words, for a folded card: Markdown marks,
+ * code blocks, images' addresses and chat directives are left out.
+ */
+export function previewLine(text: string): string {
+  return stripReplyMarkers(stripDirectives(text))
+    .replace(CODE_BLOCK, " ")
+    .replace(/!\[([^\]\n]*)\]\([^)\n]*\)/gu, "$1")
+    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/gu, "$1")
+    .replace(/^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(\|[ \t]*:?-{3,}:?[ \t]*)*\|?[ \t]*$/gmu, " ")
+    .replace(/^[ \t]*(#{1,6}|>+|[-*+]|\d+[.)])[ \t]+/gmu, "")
+    .replace(/\|/gu, " ")
+    .replace(/(\*\*|__|~~|`+)(?=\S)([^\n]*?\S)\1/gu, "$2")
+    .replace(/(^|[\s(])([*_])(?=\S)([^\n]*?\S)\2(?=$|[\s).,;:!?])/gmu, "$1$3")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
 /** A chat reply cut down to what the history keeps: no code blocks, capped. */
 export function excerptReply(text: string): string {
   const plain = stripReplyMarkers(stripDirectives(text))

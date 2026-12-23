@@ -686,6 +686,42 @@ describe("the Todos page", () => {
     expect(sendButtons()).toHaveLength(2);
   });
 
+  it("shows a folded todo's newest message and its time under the title", async () => {
+    const { slot } = renderPage([
+      makeTodo({
+        history: [
+          historyEntry({ atMs: Date.now() - 50 * 60_000 }),
+          historyEntry({
+            atMs: Date.now() - 5 * 60_000,
+            kind: "reply",
+            text: "**2,100 jobs** a second on [pg-boss](https://example.com)\n\n- 7 times what we need",
+            revision: null,
+          }),
+        ],
+      }),
+      makeTodo({ id: 2, title: "No messages yet", history: [] }),
+    ]);
+    const cards = await slot.findAllByRole("article");
+    // An open card shows the newest message in full, not the one-line preview.
+    expect(within(cards[0]!).queryByTestId("folded-latest")).toBeNull();
+
+    fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
+    const line = within(cards[0]!).getByTestId("folded-latest");
+    expect(line.textContent).toBe("Agent replied 5m ago · 2,100 jobs a second on pg-boss 7 times what we need");
+    expect(within(cards[1]!).queryByTestId("folded-latest")).toBeNull();
+
+    fireEvent.click(within(cards[0]!).getByRole("button", { name: "Expand todo 1" }));
+    expect(within(cards[0]!).queryByTestId("folded-latest")).toBeNull();
+  });
+
+  it("leaves the folded preview out when the newest message is switched off", async () => {
+    const todo = makeTodo({ history: [historyEntry({ atMs: Date.now() - 60_000 })] });
+    const { slot } = renderPage([todo], { showLatest: false });
+    await slot.findByRole("article");
+    fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
+    expect(slot.queryByTestId("folded-latest")).toBeNull();
+  });
+
   it("keeps a half-made answer while its todo is folded", async () => {
     const { slot } = renderPage([makeTodo()]);
     const card = await slot.findByRole("article");
