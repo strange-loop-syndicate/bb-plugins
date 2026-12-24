@@ -862,15 +862,40 @@ export function previewLine(text: string): string {
     .trim();
 }
 
-/** A chat reply cut down to what the history keeps: no code blocks, capped. */
+// Blocks the card renders the way chat does; other code is cut from replies.
+const SHOWN_BLOCK = /^```(?:ui|mermaid)[ \t]*\n[\s\S]*\n```$/u;
+export const MAX_SHOWN_BLOCK = 8000;
+
+/**
+ * A chat reply cut down to what the history keeps. Its words are capped; ui
+ * and mermaid blocks stay whole, apart from the cap, unless one is huge.
+ * Other code blocks become "[block]".
+ */
 export function excerptReply(text: string): string {
   const plain = stripReplyMarkers(stripDirectives(text))
-    .replace(CODE_BLOCK, "[block]")
     .replace(/[ \t]+\n/gu, "\n")
     .replace(/\n{3,}/gu, "\n\n")
     .trim();
-  const characters = Array.from(plain);
-  return characters.length <= MAX_REPLY_EXCERPT
-    ? plain
-    : `${characters.slice(0, MAX_REPLY_EXCERPT).join("").trimEnd()}…`;
+  let out = "";
+  let room = MAX_REPLY_EXCERPT;
+  const addWords = (words: string): boolean => {
+    const characters = Array.from(words);
+    if (characters.length <= room) {
+      out += words;
+      room -= characters.length;
+      return true;
+    }
+    out = `${(out + characters.slice(0, room).join("")).trimEnd()}…`;
+    return false;
+  };
+  let cursor = 0;
+  for (const match of plain.matchAll(CODE_BLOCK)) {
+    if (!addWords(plain.slice(cursor, match.index))) return out;
+    cursor = match.index + match[0].length;
+    const shown = SHOWN_BLOCK.test(match[0]) && match[0].length <= MAX_SHOWN_BLOCK;
+    if (shown) out += match[0];
+    else if (!addWords("[block]")) return out;
+  }
+  addWords(plain.slice(cursor));
+  return out;
 }

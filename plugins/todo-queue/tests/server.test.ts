@@ -934,6 +934,26 @@ describe("the agent's chat reply", () => {
     ]);
   });
 
+  it("keeps a ui block of the reply in the history, but not in the notification", async () => {
+    const { tool, rpc, harness, pushes, only } = await setup();
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    await tool("user_todo_add", decide);
+    await rpc("note", { id: 1, revision: 1, answers: [{ option: null, text: "Spacing?" }] });
+    const ui = '```ui\nCard("Spacing", [Metric("Gap", "48 px")])\n```';
+    await harness.behavior.emitThreadEvent(
+      "thread.idle",
+      idle("thr_a", `**Updated the menus.**\n\n${ui}\n\nReview passed.`),
+    );
+    await flush();
+
+    expect((await only()).history.at(-1)?.text).toBe(
+      `**Updated the menus.**\n\n${ui}\n\nReview passed.`,
+    );
+    expect(pushes[0]).toMatchObject({
+      input: { body: "[Ops, Reply] Updated the menus. Review passed." },
+    });
+  });
+
   it("sends the reply when update notifications are off", async () => {
     const { tool, rpc, harness, pushes } = await setup({ prefs: { notifyUpdate: false } });
     await tool("user_todo_add", decide);

@@ -451,6 +451,25 @@ describe("excerptReply", () => {
     expect(excerptReply(reply)).toBe(reply);
     expect(excerptReply("word ".repeat(700)).endsWith("…")).toBe(true);
   });
+
+  it("keeps the ui and mermaid blocks the card can show, and cuts other code", () => {
+    const ui = '```ui\nCard("Spacing", [Metric("Gap", "48 px")])\n```';
+    const diagram = "```mermaid\nflowchart LR\n  A --> B\n```";
+    const reply = `Updated the menus.\n\n${ui}\n\nThen:\n\n\`\`\`ts\nconst x = 1;\n\`\`\`\n\n${diagram}`;
+    expect(excerptReply(reply)).toBe(
+      `Updated the menus.\n\n${ui}\n\nThen:\n\n[block]\n\n${diagram}`,
+    );
+  });
+
+  it("counts only the words toward the length cap, and cuts a huge block", () => {
+    const ui = `\`\`\`ui\nCard("Data", [Text("${"x".repeat(2_500)}")])\n\`\`\``;
+    const reply = `${"word ".repeat(100).trim()}\n\n${ui}\n\nDone.`;
+    expect(excerptReply(reply)).toBe(reply);
+    const huge = `\`\`\`ui\nText("${"x".repeat(9_000)}")\n\`\`\``;
+    expect(excerptReply(`Look:\n\n${huge}`)).toBe("Look:\n\n[block]");
+    // An unclosed block is cut: it would swallow the rest of the history entry.
+    expect(excerptReply("Look:\n\n```ui\nCard(")).toBe("Look:\n\n[block]");
+  });
 });
 
 describe("reply markers", () => {
