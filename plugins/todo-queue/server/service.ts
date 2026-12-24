@@ -9,6 +9,7 @@ import {
   charLength,
   deliveredTodoId,
   excerptReply,
+  previewLine,
   replyTargets,
   lastUserNote,
   normalizeDraft,
@@ -589,7 +590,8 @@ export class TodoService {
       // user, and the reply is in the todo's history when they open it.
       if (alreadyNotifiedThisTurn(todo, notify)) continue;
       const reply = todo.history.at(-1);
-      this.push(todo, "Reply", reply?.text ?? "", notify);
+      // A notification is plain text: no Markdown marks or ui blocks.
+      this.push(todo, "Reply", previewLine(reply?.text ?? ""), notify);
     }
   }
 
