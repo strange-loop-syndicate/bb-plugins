@@ -32,6 +32,7 @@ import {
   formatQuestionMessage,
   formatTodoLine,
   imagesOf,
+  recordAnswers,
   summarizeNote,
 } from "./format";
 import type { QueueSummary, TodoStore } from "./store";
@@ -341,7 +342,9 @@ export class TodoService {
       todo: normalized.todo,
       note,
       earlierAnswer:
-        earlierAnswer === "" && earlierImages.length === 0 ? null : earlierAnswer,
+        answered === null || (earlierAnswer === "" && earlierImages.length === 0)
+          ? null
+          : recordAnswers(current, answered),
       earlierImages,
       threadTitle: await this.deps.threadTitle(caller.threadId),
       hostId: await this.deps.threadHost(caller.threadId),
@@ -457,7 +460,7 @@ export class TodoService {
     const noted = this.deps.store.note({
       id: input.id,
       revision: input.revision,
-      text: summarizeNote(current, answers),
+      text: recordAnswers(current, answers),
       images,
       nowMs: this.deps.now(),
     });

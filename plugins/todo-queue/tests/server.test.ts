@@ -545,7 +545,7 @@ describe("pasted images", () => {
 
     expect(noted.history.at(-1)).toMatchObject({
       kind: "note",
-      text: "This error again",
+      text: "> Pick the queue backend\nThis error again",
       images: [shot(1), shot(2)],
     });
     const input = sent[0]?.input ?? [];
@@ -641,7 +641,7 @@ describe("pasted images", () => {
     await tool("user_todo_reopen", { id: 1, note: "One more thing" });
     const [todo] = await rpc<{ todos: Todo[] }>("list", { status: "all" }).then((r) => r.todos);
     expect(todo?.history.find((entry) => entry.kind === "answer")).toMatchObject({
-      text: "BullMQ",
+      text: "> Pick the queue backend\nBullMQ",
       images: [shot(1)],
     });
   });
@@ -670,7 +670,7 @@ describe("sending without closing", () => {
         atMs: expect.any(Number),
         by: "user",
         kind: "note",
-        text: "pg-boss — Go ahead, and tell me when it is live",
+        text: "> Pick the queue backend\npg-boss — Go ahead, and tell me when it is live",
         revision: null,
         // Where the message sits in the thread, to open it there.
         messageSeq: 1,
@@ -691,6 +691,42 @@ describe("sending without closing", () => {
     // The agent reads what is waiting on it when it lists its todos.
     expect((await tool("user_todo_list", {})).text).toContain(
       "The user sent this and kept the todo open: pg-boss — Go ahead, and tell me when it is live",
+    );
+  });
+
+  it("keeps the question a note answered after the agent changes it", async () => {
+    const { tool, rpc, only } = await setup();
+    await tool("user_todo_add", {
+      type: "ask",
+      title: "Settle the staging setup",
+      recommendation: "Use the defaults.",
+      questions: [
+        { ask: "Which region?", options: [{ label: "EU" }, { label: "US" }], recommended: 1 },
+        { ask: "Which domain?" },
+      ],
+    });
+    await rpc("note", {
+      id: 1,
+      revision: 1,
+      answers: [
+        { option: 2, text: null },
+        { option: null, text: null },
+      ],
+    });
+
+    await tool("user_todo_update", {
+      id: 1,
+      note: "US has no capacity",
+      questions: [
+        { ask: "Which US zone?", options: [{ label: "East" }, { label: "West" }], recommended: 1 },
+        { ask: "Which domain?" },
+      ],
+    });
+
+    const todo = await only();
+    expect(todo.questions[0]?.ask).toBe("Which US zone?");
+    expect(todo.history.find((entry) => entry.kind === "note")?.text).toBe(
+      "> Q1. Which region?\nUS",
     );
   });
 
@@ -715,11 +751,18 @@ describe("sending without closing", () => {
       ],
     });
 
-    expect(noted.history.at(-1)?.text).toBe("Q2: Is stage.example.com free?");
+    // The history keeps the question as it was asked, set off as a quote.
+    expect(noted.history.at(-1)?.text).toBe(
+      "> Q2. Which domain?\nIs stage.example.com free?",
+    );
     expect(sent[0]?.input[0]?.text).toContain(
       ["Q2. Which domain?", "  Answer: Is stage.example.com free?"].join("\n"),
     );
     expect(sent[0]?.input[0]?.text).not.toContain("Q1.");
+    // The agent's list keeps the short form: it shows the questions already.
+    expect((await tool("user_todo_list", {})).text).toContain(
+      "The user sent this and kept the todo open: Q2: Is stage.example.com free?",
+    );
   });
 
   it("refuses an empty note, a missing option and a stale revision", async () => {
@@ -1140,7 +1183,7 @@ describe("reopening", () => {
     ]);
     // The answer sits where it was given, before the agent's chat reply.
     expect(steps(todo)).toEqual([
-      ["user", "answer", "BullMQ — Redis is already there"],
+      ["user", "answer", "> Pick the queue backend\nBullMQ — Redis is already there"],
       ["agent", "reply", "Noted, moving to BullMQ."],
       ["agent", "reopen", "Which Redis: the shared one or a new one?"],
     ]);
@@ -1215,7 +1258,7 @@ describe("reopening", () => {
     await tool("user_todo_reopen", { id: 1, note: "Monday is a holiday" });
 
     expect(steps(await only())).toEqual([
-      ["user", "answer", "Q1: Monday\nQ2: Marketing"],
+      ["user", "answer", "> Q1. Which day?\nMonday\n> Q2. Who announces it?\nMarketing"],
       ["agent", "reopen", "Monday is a holiday"],
     ]);
   });

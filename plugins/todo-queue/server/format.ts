@@ -98,6 +98,26 @@ function formatClosure(todo: Todo): string[] {
   return lines;
 }
 
+/**
+ * A note from the history without the questions `recordAnswers` quotes above
+ * each answer: the list shows the questions already. "> Q2. …" leaves "Q2: ".
+ */
+function withoutQuestions(text: string): string {
+  let prefix = "";
+  const lines: string[] = [];
+  for (const line of text.split("\n")) {
+    const quoted = /^>\s?(.*)$/u.exec(line);
+    if (quoted === null) {
+      lines.push(`${prefix}${line}`);
+      prefix = "";
+      continue;
+    }
+    const number = /^(Q\d+)\. /u.exec(quoted[1] ?? "")?.[1];
+    if (number !== undefined) prefix = `${number}: `;
+  }
+  return lines.join("\n");
+}
+
 /** A todo with its recommendation, questions, and outcome, for list output. */
 export function formatTodoBlock(todo: Todo, nowMs?: number): string {
   const lines = [formatTodoLine(todo, nowMs)];
@@ -111,7 +131,7 @@ export function formatTodoBlock(todo: Todo, nowMs?: number): string {
   const last = todo.history.at(-1);
   if (awaitsAgent(todo) && last !== undefined) {
     lines.push(
-      `  The user sent this and kept the todo open: ${singleLine(last.text)}`,
+      `  The user sent this and kept the todo open: ${singleLine(withoutQuestions(last.text))}`,
     );
   }
   lines.push(...formatClosure(todo));
@@ -151,6 +171,30 @@ export function summarizeNote(
     .flatMap((answer, index) =>
       answer === null ? [] : [`Q${index + 1}: ${summarizeAnswer(answer)}`],
     )
+    .join("\n");
+}
+
+/**
+ * What the user sent, as the history keeps it: each answer under the question
+ * it answered, quoted as asked then. A later update may change the question.
+ */
+export function recordAnswers(
+  todo: Todo,
+  answers: readonly (TodoAnswer | null)[],
+): string {
+  const asked = (question: string, answer: TodoAnswer) =>
+    [...question.split("\n").map((line) => `> ${line}`), summarizeAnswer(answer)].join("\n");
+  if (asksInTitle(todo)) {
+    const only = answers[0] ?? null;
+    return only === null ? "" : asked(todo.title, only);
+  }
+  return todo.questions
+    .flatMap((question, index) => {
+      const answer = answers[index] ?? null;
+      return answer === null
+        ? []
+        : [asked(`Q${index + 1}. ${question.ask ?? todo.title}`, answer)];
+    })
     .join("\n");
 }
 
