@@ -5,7 +5,7 @@
 - **A role** is a name and one instruction text. BB puts the full text into the instructions of the thread. The agent has it from its first message and reads no extra file.
 - **A skill** goes to the threads that you choose: by role, by project, or by both.
 
-![The Skills tab: each skill says who gets it](docs/screenshots/skills.png)
+![The Overview tab: a summary, and each skill with the roles that get it](docs/screenshots/overview.png)
 
 *The data is made up.*
 
@@ -55,15 +55,18 @@ bb project-kit start --role Reviewer --title "Check the index" --prompt "$(cat b
 
 | Tab | Shows |
 |---|---|
+| **Overview** | All skills at one look: how many are for everyone, limited, or reach no thread. One table by role and one by project. It is for reading only |
 | **Roles** | The skills of one role: in all projects, and in one project only |
 | **Projects** | The skills of one project: for all its threads, and for one role in it |
 | **Skills** | Each skill and who gets it. Filter by role and by project to see what such a thread gets, and why |
 
-You can add and remove skills in each tab. In **Roles** and **Projects**, a folded list shows the skills that everyone gets.
+The page opens with **Overview**. You can add and remove skills in each other tab. In **Roles** and **Projects**, a folded list shows the skills that everyone gets.
+
+![The Skills tab: each skill says who gets it](docs/screenshots/skills.png)
 
 **When a change of a skill takes effect:** an idle thread on Claude Code or Codex gets the change with its next message. You press nothing. One exception: an open Codex thread can miss a skill that you take away and then give back. Stop the idle thread, and its next message brings the skill. A thread that is at work can keep its old skills until BB ends its session. An Antigravity thread keeps its first skills, so start a new one.
 
-**To limit a skill that everyone gets,** press **Limit…** in the **Skills** tab, or add it to a role or a project in the other two tabs. The page first asks if it must limit the skill. The change is one step.
+**To limit a skill that everyone gets,** press **Limit…** in the **Skills** tab, or add it to a role or a project in **Roles** or **Projects**. The page first asks if it must limit the skill. The change is one step.
 
 ### Link your shared skills
 
@@ -96,7 +99,7 @@ BB gives each skill in its shared folder (`skills` in the BB data folder) to eve
 | `store.ts` | The database: roles, who gets each skill, the role of each thread |
 | `skill-check.ts` | BB's own rules for a loadable skill |
 | `contract.ts` | RPC schemas, and the sentences that more than one place shows |
-| `app.tsx`, `skills.tsx` | The page with its three tabs. BB's settings show the same page |
+| `app.tsx`, `overview.tsx`, `skills.tsx` | The page with its four tabs. BB's settings show the same page |
 | `composer.tsx` | The role beside the model picker, in the Info panel and in the picker |
 | `app.css` | The styles |
 | `icon.svg` | The icon of the plugin. Its source is below |
@@ -110,6 +113,7 @@ BB gives each skill in its shared folder (`skills` in the BB data folder) to eve
 - **Same name:** BB prefers a project copy, then its shared folder, then the user folders of `sharedSkillRoots`, then a plugin copy.
 - **Role that cannot be read:** the instruction callback returns the notice `ROLE_MISSING` instead of the role. BB asks for the instructions with each message, so the message box shows the state of the last message.
 - **Everyone or a list:** `setRules` saves the whole list of one skill. The page also sends the list that it showed. The server compares it with the stored list in the same database step, and refuses when they differ.
+- **Overview:** `overview.tsx` applies the lists in the browser, with the same rule as `skillsOf` in `store.ts`. A test compares both tables with the skills that the server gives to a thread. Change both places together.
 - **A changed skill in an open thread:** Codex reads its skills with each message. Claude Code reads them when its session starts, and BB keeps the session while another thread works in the same folder. So a change calls `threads.stop` for each idle Claude Code thread that gets other skills by it, for all of them at the same time. The save answers after that. A skill that BB cannot load does not count. The next message starts a new session. BB ends an idle session in the same way after some time. For a thread without a session the call does nothing. An error of one thread goes to the log of the plugin.
 - **Apply now** is `threads.stop` and then `threads.compact`. Compaction alone does not bring a new role. If BB refuses the compaction, the picker shows the error, and you can press again.
 - **Place of the role:** BB puts plugin controls beside the send button. `app.css` moves the role to the model picker with BB's attribute `data-plugin-composer-action-plugin`. If BB renames it, the role stands beside the send button again.

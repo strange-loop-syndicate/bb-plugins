@@ -19,6 +19,7 @@ import {
   type Skill,
   type rpcContract,
 } from "./contract";
+import { OverviewTab } from "./overview";
 import {
   Ask,
   describeRule,
@@ -403,12 +404,17 @@ function SkillsTab({ page, reload }: { page: Page; reload: () => unknown }) {
   );
 }
 
-const TABS = { Roles: RolesTab, Projects: ProjectsTab, Skills: SkillsTab };
+const TABS = {
+  Overview: OverviewTab,
+  Roles: RolesTab,
+  Projects: ProjectsTab,
+  Skills: SkillsTab,
+};
 
 export function KitPage() {
   const rpc = useRpc<typeof rpcContract>();
   const [page, setPage] = useState<Page>();
-  const [tab, setTab] = useState("Roles");
+  const [tab, setTab] = useState("Overview");
   const [problem, setProblem] = useState("");
   const latest = useRef(0);
   async function reload() {
