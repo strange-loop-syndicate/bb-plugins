@@ -1,0 +1,325 @@
+.pk {
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.pk * {
+  box-sizing: border-box;
+}
+.pk :is(h2, h3, p, ul) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pk ul {
+  list-style: none;
+  padding: 0;
+}
+.pk :is(h2, h3) {
+  font-size: 15px;
+  font-weight: 600;
+}
+.pk :is(p, label, nav) {
+  color: var(--muted-foreground);
+}
+.pk :is(button, input, select, textarea) {
+  font: inherit;
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  min-height: 34px;
+  max-width: 100%;
+}
+.pk button {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pk button:hover:enabled:not(.pk-primary) {
+  background: var(--accent);
+}
+.pk button.pk-primary:hover:enabled {
+  opacity: 0.9;
+}
+.pk button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.pk :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.pk button[aria-pressed="true"] {
+  background: var(--accent);
+  font-weight: 600;
+}
+.pk button.pk-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: transparent;
+}
+.pk button.pk-danger,
+.pk .pk-error {
+  color: var(--destructive);
+}
+/* BB draws the arrow of its select fields 12px from the edge, 14px wide. */
+.pk .pk-select {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+}
+.pk .pk-select > * {
+  grid-area: 1 / 1;
+}
+.pk .pk-select select {
+  width: 100%;
+  appearance: none;
+  padding-right: 34px;
+  text-overflow: ellipsis;
+}
+.pk .pk-arrow {
+  justify-self: end;
+  width: 14px;
+  height: 14px;
+  margin-right: 12px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+}
+.pk .pk-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pk .pk-note {
+  display: grid;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.pk .pk-note p {
+  color: inherit;
+}
+
+.pk-page {
+  container: pk-page / inline-size;
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  height: 100%;
+  overflow: auto;
+  background: var(--background);
+  padding: 24px max(16px, calc(50% - 480px));
+}
+.pk-settings .pk-page {
+  padding: 0;
+}
+.pk-page .pk-set {
+  margin-top: 8px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.pk-page .pk-split > .pk-set {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.pk-page section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.pk-page :is(label, .pk-card, .pk-cards) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.pk-page textarea {
+  width: 100%;
+  resize: vertical;
+}
+.pk-page .pk-split {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.pk-page nav {
+  display: grid;
+  gap: 4px;
+}
+.pk-page nav button {
+  border-color: transparent;
+  text-align: left;
+}
+.pk-page .pk-cards {
+  gap: 12px;
+}
+.pk-page .pk-card {
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.pk-page .pk-about {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.pk-page .pk-rule {
+  display: inline-flex;
+  align-items: center;
+  padding-left: 12px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+.pk-page .pk-rule button {
+  border: 0;
+  background: transparent;
+}
+.pk-page .pk-add {
+  align-items: end;
+}
+.pk-page .pk-why {
+  color: var(--foreground);
+}
+.pk-page .pk-list {
+  display: grid;
+  gap: 4px;
+}
+.pk-page .pk-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-width: 0;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.pk-page .pk-list li > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.pk-page summary {
+  min-height: 34px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.pk-page details[open] summary {
+  margin-bottom: 4px;
+}
+.pk-page .pk-shared {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+@container pk-page (max-width: 640px) {
+  .pk-page .pk-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .pk-page nav {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .pk-page nav button {
+    border-color: var(--border);
+  }
+  .pk-page .pk-add > * {
+    width: 100%;
+  }
+}
+
+/* BB puts plugin controls at the end of this row. The role belongs beside the model, so the group takes the free space. */
+:has(> [data-plugin-composer-action-plugin="project-kit"]) {
+  flex-grow: 1;
+}
+:has(> * > [data-plugin-composer-action-plugin="project-kit"]) {
+  flex-wrap: nowrap;
+}
+:has(> * > [data-plugin-composer-action-plugin="project-kit"]) > :first-child {
+  flex: 0 1 auto;
+}
+[data-plugin-composer-action-plugin="project-kit"] > * {
+  margin-right: auto;
+}
+/* BB clips this row, so the focus ring goes inside. */
+.pk-action button {
+  max-width: 180px;
+  font-size: 12px;
+  min-height: 28px;
+  padding: 2px 8px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pk-action button:focus-visible {
+  outline-offset: -2px;
+}
+.pk-info {
+  display: grid;
+  justify-items: start;
+  font-size: 12px;
+  line-height: 20px;
+}
+.pk-info label {
+  max-width: 100%;
+}
+.pk-info .pk-select select {
+  min-height: 20px;
+  padding: 0 20px 0 0;
+  border: 0;
+  background: transparent;
+}
+.pk-info .pk-select .pk-arrow {
+  margin-right: 4px;
+}
+@media (max-width: 767px) {
+  .pk-action button,
+  .pk-info {
+    font-size: 14px;
+  }
+}
+@media (max-width: 480px) {
+  .pk-action button {
+    max-width: 104px;
+  }
+}
+.pk-picker {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+.pk-picker p {
+  font-size: 13px;
+}
+.pk-picker .pk-choices {
+  display: grid;
+  gap: 2px;
+  max-height: 260px;
+  overflow: auto;
+}
+.pk-picker .pk-clear {
+  justify-self: start;
+  margin-top: 6px;
+}
+.pk-picker .pk-choices button {
+  border-color: transparent;
+  text-align: left;
+}
+.pk-picker .pk-apply {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
