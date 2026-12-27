@@ -219,6 +219,64 @@
   flex-wrap: wrap;
   gap: 4px 16px;
 }
+.pk-page .pk-overview {
+  gap: 24px;
+}
+.pk-page .pk-overview > section {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-x: auto;
+}
+.pk-page .pk-all {
+  background: var(--color-green-600, #16a34a);
+}
+.pk-page .pk-some {
+  background: var(--color-blue-600, #2563eb);
+}
+.pk-page .pk-none {
+  background: var(--destructive);
+}
+.pk-page .pk-bar {
+  display: flex;
+  height: 10px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  border-radius: 5px;
+}
+.pk-page .pk-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.pk-page .pk-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 50%;
+}
+.pk-page table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.pk-page :is(th, td) {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.pk-page :is(th, td):first-child {
+  width: 34%;
+}
+.pk-page tbody th {
+  font-weight: 500;
+}
+.pk-page .pk-lost {
+  background: color-mix(in oklab, var(--destructive) 10%, transparent);
+}
+.pk-page small {
+  display: block;
+  color: var(--destructive);
+}
 @container pk-page (max-width: 640px) {
   .pk-page .pk-split {
     grid-template-columns: minmax(0, 1fr);
@@ -233,6 +291,10 @@
   }
   .pk-page .pk-add > * {
     width: 100%;
+  }
+  .pk-page :is(th, td) {
+    padding: 6px 4px;
+    font-size: 13px;
   }
 }
 

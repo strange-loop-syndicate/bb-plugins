@@ -133,6 +133,7 @@ describe("the page", () => {
     answer({ page: data(), saveRole: roles[0] });
     render(<KitPage />);
     const box = await screen.findByLabelText("Instruction");
+    await click("Roles");
     expect(screen.getByText("6 of 32,768 characters")).toBeTruthy();
     fireEvent.change(box, { target: { value: "x".repeat(32769) } });
     const save = screen.getByRole("button", { name: "Save role" });
@@ -153,6 +154,7 @@ describe("the page", () => {
     answer({ page: { ...data(), roles: [] }, saveRole: roles[0] });
     render(<KitPage />);
     await screen.findByText(/A role is a name and one instruction text/);
+    await click("Roles");
     await click("+ New role");
     fireEvent.change(screen.getByLabelText("Name"), {
       target: { value: "Scout" },
@@ -173,6 +175,7 @@ describe("the page", () => {
     });
     render(<KitPage />);
     const box = await screen.findByLabelText("Instruction");
+    await click("Roles");
     fireEvent.change(box, { target: { value: "Mine." } });
     await click("Save role");
     expect(screen.getByRole("alert").textContent).toBe("Another window.");
@@ -184,6 +187,7 @@ describe("the page", () => {
     answer({ page: data() });
     render(<KitPage />);
     await screen.findByLabelText("Instruction");
+    await click("Roles");
     await click("Chief");
     fireEvent.change(screen.getByLabelText("Instruction"), {
       target: { value: "Mine." },
@@ -230,6 +234,7 @@ describe("the page", () => {
     answer({ page: data() });
     render(<KitPage />);
     await screen.findByLabelText("Instruction");
+    await click("Roles");
     await click("Delete…");
     expect(
       screen.getByText(
@@ -328,6 +333,7 @@ describe("the page", () => {
     answer({ page: data() });
     render(<KitPage />);
     await screen.findByLabelText("Instruction");
+    await click("Roles");
     await click("Chief");
     const all = group("In all projects");
     const one = group("In one project only");
@@ -434,6 +440,7 @@ describe("the page", () => {
     answer({ page });
     render(<KitPage />);
     await screen.findByLabelText("Instruction");
+    await click("Roles");
     const all = group("Skills of Reviewer");
     const list = all.getByText("Skills that everyone gets (2)").parentElement!;
     expect(list.textContent).toContain("letter");
