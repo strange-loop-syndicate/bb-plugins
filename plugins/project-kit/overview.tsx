@@ -22,24 +22,22 @@ export function OverviewTab({ page }: { page: Page }) {
     ...page.skills,
     ...page.shared.map((s) => ({ ...s, shared: true, rules: [] })),
   ].sort((a, b) => (a.name < b.name ? -1 : 1));
+  const known = new Set([null, ...[...roles, ...projects].map((x) => x.id)]);
   const skills = all.map(({ name, shared, problem, rules: list }) => {
-    // A shared copy reaches every thread, and a skill that BB cannot load reaches none.
-    const rules = shared ? [EVERYONE] : problem ? [] : list;
-    const reaches = [null, ...projects.map((p) => p.id)].some((project) =>
-      [anyone, ...roles].some((role) => gets(rules, role.id, project)),
+    const present = list.filter(
+      (r) => known.has(r.roleId) && known.has(r.projectId),
     );
-    const why = list.length
-      ? "BB no longer has its projects"
-      : "its list is empty";
-    return {
-      name,
-      rules,
-      lost: reaches ? "" : problem ? "BB cannot load it" : why,
-    };
+    // A shared copy reaches every thread, and a skill that BB cannot load reaches none.
+    const rules = shared ? [EVERYONE] : problem ? [] : present;
+    let why = "its list is empty";
+    if (problem) why = "BB cannot load it";
+    else if (list.length) why = "its list matches no present role or project";
+    const note = rules.some(isEveryone) ? "For everyone" : "";
+    return { name, rules, note: rules.length ? note : `No thread: ${why}` };
   });
 
   const everyone = skills.filter((s) => s.rules.some(isEveryone)).length;
-  const lost = skills.filter((s) => s.lost).length;
+  const lost = skills.filter((s) => !s.rules.length).length;
   const parts = [
     { label: "For everyone", kind: "all", n: everyone },
     {
@@ -58,34 +56,30 @@ export function OverviewTab({ page }: { page: Page }) {
           .map((p) => p.name)
           .join(", ") || "–";
 
-  /** What the threads of a project get on top of the skills for everyone and for their role. */
-  const extras = (project: string) => {
-    const names = (role: string | null) =>
-      skills
+  const rows = projects.flatMap((project) => {
+    /** What the threads get on top of the skills for everyone and for their role. */
+    const extras = (role: string | null, who: string) => {
+      const names = skills
         .filter(
           ({ rules }) =>
-            gets(rules, role, project) &&
+            gets(rules, role, project.id) &&
             !gets(rules, role, null) &&
-            (role === null || !gets(rules, null, project)),
+            (role === null || !gets(rules, null, project.id)),
         )
-        .map((s) => s.name)
-        .join(", ");
-    return [
-      { id: null, text: names(null) },
-      ...roles.map(({ id, name }) => ({
-        id,
-        text: names(id) && `${name} only: ${names(id)}`,
-      })),
-    ].filter((line) => line.text !== "");
-  };
-  const rows = projects
-    .map((project) => ({ ...project, lines: extras(project.id) }))
-    .filter((project) => project.lines.length > 0);
+        .map((s) => s.name);
+      return names.length ? [who + names.join(", ")] : [];
+    };
+    const lines = [
+      ...extras(null, ""),
+      ...roles.flatMap((r) => extras(r.id, `For ${r.name} threads: `)),
+    ];
+    return lines.length ? [{ ...project, lines }] : [];
+  });
 
   if (skills.length === 0) return <p>This plugin has no skills yet.</p>;
   return (
     <section className="pk-overview">
-      <div>
+      <section>
         <div className="pk-bar" aria-hidden>
           {parts.map(({ label, kind, n }) => (
             <span
@@ -95,7 +89,7 @@ export function OverviewTab({ page }: { page: Page }) {
             />
           ))}
         </div>
-        <ul className="pk-legend" aria-label="Summary">
+        <ul className="pk-row" aria-label="Summary">
           {parts.map(({ label, kind, n }) => (
             <li key={label}>
               <span className={`pk-dot pk-${kind}`} aria-hidden />
@@ -104,7 +98,11 @@ export function OverviewTab({ page }: { page: Page }) {
             </li>
           ))}
         </ul>
-      </div>
+        <p>
+          This page reads only the folder of this plugin and BB's own skills
+          folder.
+        </p>
+      </section>
       <section aria-label="By role">
         <h2>By role</h2>
         <p>
@@ -123,11 +121,11 @@ export function OverviewTab({ page }: { page: Page }) {
             </tr>
           </thead>
           <tbody>
-            {skills.map(({ name, rules, lost }) => (
-              <tr key={name} className={lost && "pk-lost"}>
+            {skills.map(({ name, rules, note }) => (
+              <tr key={name} className={rules.length ? "" : "pk-lost"}>
                 <th scope="row">
                   {name}
-                  {lost && <small>No thread: {lost}</small>}
+                  {note && <small>{note}</small>}
                 </th>
                 {columns.map((role) => (
                   <td key={role.id}>{places(rules, role.id)}</td>
@@ -147,7 +145,7 @@ export function OverviewTab({ page }: { page: Page }) {
           <thead>
             <tr>
               <th scope="col">Project</th>
-              <th scope="col">Extra skills for all its threads</th>
+              <th scope="col">Extra skills</th>
             </tr>
           </thead>
           <tbody>
@@ -156,7 +154,7 @@ export function OverviewTab({ page }: { page: Page }) {
                 <th scope="row">{name}</th>
                 <td>
                   {lines.map((line) => (
-                    <div key={line.id}>{line.text}</div>
+                    <div key={line}>{line}</div>
                   ))}
                 </td>
               </tr>

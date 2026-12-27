@@ -115,6 +115,10 @@ const cells = (name: string) =>
 
 const LISTS: Record<string, Who[]> = {
   "for-all": [[null, null]],
+  "each-role": [
+    ["Chief", null],
+    ["Reviewer", null],
+  ],
   "one-role": [["Chief", null]],
   "one-project": [[null, "p1"]],
   "two-projects": [
@@ -146,15 +150,19 @@ it("opens first, with a summary, a table by role and a table by project", async 
   ]);
   expect(tabs[0]!.getAttribute("aria-pressed")).toBe("true");
   expect(summary()).toEqual([
-    "For everyone: 1 (10%)",
-    "Limited to a role or a project: 7 (70%)",
-    "No thread: 2 (20%)",
+    "For everyone: 1 (9%)",
+    "Limited to a role or a project: 8 (73%)",
+    "No thread: 2 (18%)",
   ]);
   expect(cells("By role")).toEqual([
     ["Skill", "Chief", "Reviewer"],
+    ["each-role", "✓", "✓"],
     ["empty | No thread: its list is empty", "–", "–"],
-    ["for-all", "✓", "✓"],
-    ["old-project | No thread: BB no longer has its projects", "–", "–"],
+    ["for-all | For everyone", "✓", "✓"],
+    [
+      "old-project | No thread: its list matches no present role or project",
+      ...["–", "–"],
+    ],
     ["one-project", "Books", "Books"],
     ["one-role", "✓", "–"],
     ["role-and-project", "✓", "Garden"],
@@ -163,38 +171,47 @@ it("opens first, with a summary, a table by role and a table by project", async 
     ["same-twice", "Books", "Books"],
     ["two-projects", "Books, Trail Map", "Books, Trail Map"],
   ]);
+  screen.getByText(
+    "This page reads only the folder of this plugin and BB's own skills folder.",
+  );
   expect(cells("By project")).toEqual([
-    ["Project", "Extra skills for all its threads"],
+    ["Project", "Extra skills"],
     ["Books", "one-project, same-twice, two-projects"],
-    ["Garden", "role-and-project | Reviewer only: role-in-project"],
+    ["Garden", "role-and-project | For Reviewer threads: role-in-project"],
     ["Trail Map", "two-projects"],
   ]);
 });
 
 it("agrees in both tables with the skills that the server gives", async () => {
-  const kit = await setup(LISTS, {
-    broken: ["one-role"],
-    roles: ["Chief", "Reviewer", "Worker"],
-  });
+  const roles = ["Chief", "Reviewer", "Worker"];
+  const each = roles.map((role): Who => [role, null]);
+  const kit = await setup(
+    { ...LISTS, "each-role": each },
+    { broken: ["one-role"], roles },
+  );
   await kit.show();
   const [head, ...rows] = cells("By role");
   const extras = Object.fromEntries(cells("By project") as [string, string][]);
   let checked = 0;
-  for (const role of ["Chief", "Reviewer", "Worker", "without a role"])
+  for (const role of [...roles, "without a role"])
     for (const [id, project] of Object.entries(PROJECTS)) {
       const given = [...(await kit.given(role, id))].sort();
       const column = head!.indexOf(role);
       const inTable = (fits: (cell: string) => boolean) =>
-        rows.filter((r) => fits(r[column] ?? "–")).map((r) => r[0]!);
+        rows
+          .filter((r) => fits(column > 0 ? r[column]! : r[0]!))
+          .map((r) => r[0]!.split(" | ")[0]!);
       if (column > 0)
         expect(
           inTable((c) => c === "✓" || c.split(", ").includes(project)),
         ).toEqual(given);
       // The base is what the sentence above the table names: for everyone, and for the role.
-      const base = column > 0 ? inTable((c) => c === "✓") : ["for-all"];
+      const base = inTable((c) =>
+        column > 0 ? c === "✓" : c.endsWith(" | For everyone"),
+      );
       const lines = extras[project]!.split(" | ").flatMap((line) => {
-        const [names, who] = line.split(" only: ").reverse();
-        return who === undefined || who === role ? names!.split(", ") : [];
+        const [names, who] = line.split(": ").reverse();
+        return !who || who === `For ${role} threads` ? names!.split(", ") : [];
       });
       expect([...new Set([...base, ...lines])].sort()).toEqual(given);
       checked += given.length;
@@ -212,10 +229,10 @@ it("marks each skill that reaches no thread, and counts the shared BB folder", a
   );
   const view = await kit.show();
   expect(cells("By role").slice(1)).toEqual([
-    ["bad-copy", "✓", "✓"],
+    ["bad-copy | For everyone", "✓", "✓"],
     ["bad-file | No thread: BB cannot load it", "–", "–"],
-    ["letter", "✓", "✓"],
-    ["only-shared", "✓", "✓"],
+    ["letter | For everyone", "✓", "✓"],
+    ["only-shared | For everyone", "✓", "✓"],
   ]);
   expect(view.container.querySelectorAll(".pk-lost")).toHaveLength(1);
   expect(summary()).toEqual([

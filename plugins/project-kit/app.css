@@ -238,14 +238,8 @@
 .pk-page .pk-bar {
   display: flex;
   height: 10px;
-  margin-bottom: 8px;
   overflow: hidden;
   border-radius: 5px;
-}
-.pk-page .pk-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 20px;
 }
 .pk-page .pk-dot {
   display: inline-block;
@@ -275,7 +269,6 @@
 }
 .pk-page small {
   display: block;
-  color: var(--destructive);
 }
 @container pk-page (max-width: 640px) {
   .pk-page .pk-split {
