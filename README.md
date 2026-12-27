@@ -8,6 +8,7 @@ Plugins for [BB](https://getbb.app), the agentic IDE. Each one gives your agents
 |---|---|---|
 | [Todo Queue](plugins/todo-queue/README.md) | Agents file what they need from you as short todos with a recommended answer. You answer with a click, in the thread or on one page for all threads. | BB 0.51 or newer |
 | [Split File Tree](plugins/split-file-tree/README.md) | Vertical two-panel file tree that follows the active thread: thread files on top, project files below, built-in preview on click, available editor plugins on right-click. | BB 0.52 or newer |
+| [Project Kit](plugins/project-kit/README.md) | Give a thread a role: one instruction text that you write once. Choose which roles and projects get each skill. | BB 0.52 or newer |
 | [Google Drive](plugins/google-drive/README.md) | Agents read, create and update Docs, Sheets and Slides in the Google accounts you connect. | BB 0.47 or newer, your own Google OAuth client |
 
 ![The Todo Queue page: todos from every thread, with filters, counts and one todo selected](plugins/todo-queue/docs/screenshots/todos-page.png)
@@ -47,7 +48,8 @@ bb plugin reload todo-queue
 
 - **Todo Queue** keeps todos on your BB server. It makes no network calls.
 - **Google Drive** talks only to Google's APIs, with the OAuth client you create. Tokens stay on your BB server.
-- **No telemetry** in either plugin.
+- **Project Kit** keeps roles, rules and the role of each thread on your BB server. It makes no network calls.
+- **No telemetry** in any of these plugins.
 
 ## Help and feedback
 
@@ -82,6 +84,7 @@ Run these in the plugin's folder after `npm ci --include=dev`.
 |---|---|---|---|
 | `todo-queue` | `npm run typecheck` | `npm test` | `npm run build` |
 | `split-file-tree` | `npm run typecheck` | `npm test` | `npm run build` |
+| `project-kit` | `npm run typecheck` | `npm test` | `npm run build` |
 | `google-drive` | `npm run typecheck` | `npm test` | `npm run build` |
 
 `npm run build` calls `bb plugin build`, so it needs BB on the machine. The typecheck and the tests do not.
