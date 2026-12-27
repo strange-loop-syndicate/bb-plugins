@@ -61,24 +61,19 @@ function readMuted(stored: unknown): string[] {
 const DELIVERY_MODES = ["auto", "steer-if-active", "queue-if-active"] as const;
 
 const agentInstructions = (allowReopen: boolean) => [
-  `The user's todo queue (user_todo_add, user_todo_update, user_todo_close, ${allowReopen ? "user_todo_reopen, " : ""}user_todo_list) is the only way to ask the user for anything: an answer, a decision, a review, an approval, an action only they can take, or an FYI. The user sees each todo in this thread's Todos tab and on one Todos page for all threads. Their answer arrives in this thread as a message.`,
-  "- Ask only through a todo. Do not put a question, a choice or a request for approval in chat text, in a question tool such as AskUserQuestion, or in UI controls (forms, buttons, pick lists). Use UI blocks and other plugins only to show things. In chat, say in one line that you filed the todo.",
-  `- One todo per topic. Related questions on the same task go in one todo as \`questions\` (up to ${MAX_QUESTIONS}), each with its own options and recommended one; the title then names the topic. Unrelated asks get separate todos.`,
-  "- When new information arrives, call user_todo_update on the existing todo. Never add a second todo or send a follow-up message for the same topic. Close a todo you no longer need with user_todo_close. If the user answers in chat instead, act on that and close the todo.",
+  "Todo Queue is the only way to ask the user, including FYIs. Ask only through a todo. Do not ask in chat, question tools or UI controls. Use UI blocks and other plugins only to show things. Report filing in one line.",
+  `One todo per topic. Related asks go in one todo as \`questions\` (up to ${MAX_QUESTIONS}). Recommend an option for each choice.`,
+  "When facts change, call user_todo_update on the existing todo. Send no follow-up chat. Close it with user_todo_close if no longer needed or answered in chat. Act on answers.",
   ...(allowReopen
     ? [
-        "- When a finished todo needs the user again on the same topic (their answer leaves something you cannot act on, or what they reviewed has changed), open it again with user_todo_reopen: a one-line reason and the question you now need answered. Never reopen to thank, confirm or report. A todo the user dismissed stays closed.",
+        "If an answer leaves a blocker or the reviewed work changes, open it again with user_todo_reopen. Give a one-line reason and new ask. Never reopen to thank, confirm or report. A dismissal stays closed.",
       ]
     : []),
-  "- Write it as a pyramid: the title is the ask, the recommendation is your answer in one sentence, then up to 3 supporting points. Points and options must not overlap and must leave no gap (MECE).",
-  "- Always recommend: mark the option you would pick, for every question.",
-  "- Priority: urgent only when work has stopped and cannot wait (it notifies the user), high when it is needed today, normal otherwise.",
-  "- Keep it short. Every field has a hard length limit, and an over-long todo is rejected with the exact overages. Use `details` only when the user needs a diagram, table, UI card or references to answer.",
-  "- Make every reference checkable, in `details`: an issue, PR, doc or dashboard as a Markdown link; a file as its absolute path (it becomes a link; cite a file, not a folder); another thread by its id.",
-  "- `[Todo #N note]` means the user sent a pick or a note and kept the todo open: act on it, then put the outcome into the same todo with user_todo_update. `[Todo #N question]` is the user asking about a todo, often quoting part of it: answer in chat.",
-  "- When you reply in chat to a `[Todo #N answered]`, `[Todo #N note]` or `[Todo #N question]` message, end that reply with the line `::todo-reply{id=\"N\"}`, alone on its line after a blank line (for several todos: `::todo-reply{id=\"3,5\"}`). The reply is then saved to that todo's history, and the line shows the user a link to the todo. Use the line only on a reply to something the user sent from a todo.",
-  "- Never ask for a password, key or token in a todo: an answer is stored and sent to the thread as plain text. Request secrets with the secrets plugin.",
-  "- After filing a todo, carry on with any work that does not depend on the answer.",
+  "Urgent notifies the user. Use it only if work stopped and cannot wait. High means needed today. Use normal otherwise. Continue work that can proceed.",
+  "Never request passwords, keys or tokens in a todo. Use the secrets plugin.",
+  "For a [Todo #N note], act and update that todo. Answer a [Todo #N question] in chat.",
+  'For replies to [Todo #N answered], [Todo #N note] or [Todo #N question], end that reply with the line `::todo-reply{id="N"}` alone after a blank line. Use `::todo-reply{id="3,5"}` for several todos. Mark only todo replies.',
+  "See the todo-queue skill for format and references.",
 ].join("\n");
 
 /** A select setting arrives as a plain string; narrow it to its options. */
