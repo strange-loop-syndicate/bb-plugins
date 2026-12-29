@@ -930,6 +930,7 @@ export function QueueView({
       <>
         <Feed
           events={events.slice(0, feedLimit)}
+          compact={compact}
           nowMs={nowMs}
           links={links}
           placeLabel={(todo) =>
