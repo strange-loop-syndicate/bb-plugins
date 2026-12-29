@@ -223,11 +223,13 @@ export function QueueView({
           sort: view.sort === "thread" ? "priority" : view.sort,
         }
       : view;
-    if (shown.layout === "list") return shown;
+    // Read and unread are the feed's: the list and the board show both.
+    if (shown.layout === "list") return { ...shown, seen: "all" };
     // The feed tells what happened to every todo, by time alone.
     if (shown.layout === "feed") return { ...shown, group: "none", status: "all" };
     return {
       ...shown,
+      seen: "all",
       group: shown.boardGroup,
       status: shown.boardGroup === "status" ? "all" : shown.status,
     };
@@ -282,25 +284,14 @@ export function QueueView({
     [projectNames],
   );
 
-  // An open card of the list counts as read after a moment. Under the Unread
-  // or Read filter it stays until the filter changes, not to go away while the
-  // user reads it. The board and the feed show no todo in full, so there it goes.
-  const wasUnread = useRef({ seen: effectiveView.seen, ids: new Set<number>() });
   const { groups, events, shownCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
     const { seen } = effectiveView;
-    const holds = seen !== "all" && !board && !feed;
-    if (!holds || wasUnread.current.seen !== seen) {
-      wasUnread.current = { seen, ids: new Set() };
-    }
-    const { ids } = wasUnread.current;
-    if (holds) for (const todo of all) if (isUnseen(todo)) ids.add(todo.id);
     const readingIds = new Set([...reading].map((key) => Number.parseInt(key, 10)));
-    const isUnread = (todo: Todo) =>
-      ids.has(todo.id) || (feed && readingIds.has(todo.id)) || isUnseen(todo);
+    const isUnread = (todo: Todo) => readingIds.has(todo.id) || isUnseen(todo);
     // In the feed a todo with an unread row has read ones too.
     const todoView =
-      feed && seen === "read" ? { ...effectiveView, seen: "all" as const } : effectiveView;
+      seen === "read" ? { ...effectiveView, seen: "all" as const } : effectiveView;
     const filtered = focused
       ? all.filter((todo) => todo.id === focusId)
       : filterTodos(all, todoView, threadLabel, nowMs, isUnread);

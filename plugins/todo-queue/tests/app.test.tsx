@@ -1112,29 +1112,6 @@ describe("the Todos page", () => {
   });
 });
 
-describe("the unread filter of the list", () => {
-  it("keeps a todo in place once it counts as seen, until the filter changes", async () => {
-    const { slot, backend } = renderPage([
-      makeTodo({ id: 1, title: "Fresh one", seenRevision: 0 }),
-      makeTodo({ id: 2, title: "Old one" }),
-    ]);
-    await slot.findByText("Fresh one");
-    openOptions(slot);
-    const show = within(slot.getByRole("group", { name: "Show" }));
-    const unread = show.getByRole("button", { name: /^Unread/u });
-    expect(countOn(unread)).toBe("1");
-    fireEvent.click(unread);
-    expect(cardTitles(slot.container)).toEqual(["Fresh one"]);
-
-    backend.keepSeen = true;
-    await waitFor(() => expect(countOn(unread)).toBe("0"), { timeout: 4_000 });
-    expect(cardTitles(slot.container)).toEqual(["Fresh one"]);
-
-    fireEvent.click(show.getByRole("button", { name: /^Read/u }));
-    expect(cardTitles(slot.container).sort()).toEqual(["Fresh one", "Old one"]);
-  });
-});
-
 describe("the feed", () => {
   const showFeed = (slot: Slot) =>
     fireEvent.click(slot.getByRole("button", { name: "Feed view" }));
@@ -1277,6 +1254,29 @@ describe("the feed", () => {
     expect(rows(slot)).toHaveLength(3);
   });
 
+  it("keeps the unread filter to itself: the list and the board show all", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed","seen":"unread"}');
+    const { slot } = renderPage([makeTodo({ id: 1, seenRevision: 0 }), makeTodo({ id: 2 })]);
+    await slot.findByRole("list", { name: "Feed" });
+    expect(rows(slot)).toEqual(["filed 1"]);
+    openOptions(slot);
+    for (const name of ["List view", "Board view"]) {
+      fireEvent.click(slot.getByRole("button", { name }));
+      expect(await slot.findAllByRole("article")).toHaveLength(2);
+      expect(slot.queryByRole("group", { name: "Show" })).toBeNull();
+      // No filter is on, so none is counted.
+      slot.getByRole("button", { name: "View options" });
+    }
+
+    // Clearing the filters of the list leaves the feed's own one alone.
+    fireEvent.click(slot.getByRole("button", { name: "List view" }));
+    fireEvent.change(slot.getByRole("searchbox"), { target: { value: "#2" } });
+    fireEvent.click(slot.getByRole("button", { name: "Clear filters" }));
+    showFeed(slot);
+    expect(rows(slot)).toEqual(["filed 1"]);
+    slot.getByRole("button", { name: "View options, 1 filter on" });
+  });
+
   it("marks one row read from its dot, or every row shown", async () => {
     window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed","seen":"unread"}');
     const { slot, backend } = renderPage([
@@ -1304,18 +1304,14 @@ describe("the feed", () => {
     expect(slot.queryByRole("button", { name: "Mark all read" })).toBeNull();
   });
 
-  it.each(["feed", "board"])("drops a todo from the unread %s once it is read", async (layout) => {
-    window.localStorage.setItem(
-      "todo-queue:view:page",
-      JSON.stringify({ layout, seen: "unread" }),
-    );
+  it("drops a todo from the unread rows once it is read", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed","seen":"unread"}');
     const { slot, backend } = renderPage([
       makeTodo({ id: 1, title: "Fresh one", seenRevision: 0 }),
       makeTodo({ id: 2, title: "Other one", seenRevision: 0 }),
     ]);
     backend.keepSeen = true;
-    const name = layout === "feed" ? "Open todo 1: Fresh one" : "Expand todo 1";
-    fireEvent.click(await slot.findByRole("button", { name }));
+    fireEvent.click(await slot.findByRole("button", { name: "Open todo 1: Fresh one" }));
     const modal = slot.getByRole("dialog", { name: "Todo #1" });
     // It goes from the view behind; the open window stays.
     await waitFor(() => expect(slot.getAllByText("Fresh one")).toHaveLength(1), {
