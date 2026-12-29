@@ -6,6 +6,7 @@ import {
   TODO_TYPES,
   TYPE_INFO,
   isDeferred,
+  hasNews,
   isUnseen,
   type StatusScope,
   type Todo,
@@ -342,8 +343,10 @@ export interface FeedEvent {
   todo: Todo;
   kind: FeedKind;
   entry: Pick<TodoHistoryEntry, "atMs" | "by" | "text" | "messageSeq" | "images">;
-  /** The agent's newest word on the todo: the row that can be unread. */
+  /** The agent's newest word on the todo: the row its news is on. */
   newest: boolean;
+  /** News, or a message of the agent the user keeps unread. */
+  unread: boolean;
 }
 
 /** How a finished todo was closed: its history holds that only once reopened. */
@@ -426,7 +429,13 @@ export function feedOf(todos: readonly Todo[]): FeedEvent[] {
         .reverse()
         .sort((a, b) => b.entry.atMs - a.entry.atMs);
       const newest = ordered.find((event) => event.entry.by === "agent");
-      return ordered.map((event) => ({ ...event, newest: event === newest }));
+      return ordered.map((event) => ({
+        ...event,
+        newest: event === newest,
+        unread:
+          (event === newest && hasNews(todo)) ||
+          (event.entry.by === "agent" && todo.keptUnread.includes(event.entry.atMs)),
+      }));
     })
     .sort((a, b) => b.entry.atMs - a.entry.atMs);
 }

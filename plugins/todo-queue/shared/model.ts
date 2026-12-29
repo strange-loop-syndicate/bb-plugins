@@ -263,6 +263,8 @@ export const todoSchema = z.object({
   seenRevision: z.number().int().nonnegative(),
   /** True while the agent has replied in chat and the user has not seen it. */
   replyUnseen: z.boolean(),
+  /** Times (`atMs`) of the agent's messages the user marked unread again. */
+  keptUnread: z.array(z.number().int()),
   /** Hidden from the open list until this time; null when not deferred. */
   deferredUntilMs: z.number().int().nonnegative().nullable(),
   changeNote: z.string().nullable(),
@@ -731,10 +733,17 @@ export function isDone(status: TodoStatus): boolean {
 }
 
 /** True while the user has not seen the todo's latest revision or reply. */
-export function isUnseen(
+export function hasNews(
   todo: Pick<Todo, "revision" | "seenRevision" | "replyUnseen">,
 ): boolean {
   return todo.seenRevision < todo.revision || todo.replyUnseen;
+}
+
+/** True while a todo has news, or a message the user keeps unread. */
+export function isUnseen(
+  todo: Pick<Todo, "revision" | "seenRevision" | "replyUnseen" | "keptUnread">,
+): boolean {
+  return hasNews(todo) || todo.keptUnread.length > 0;
 }
 
 /** True while an open todo is set aside until a later time. */

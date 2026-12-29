@@ -125,6 +125,19 @@ export const rpcContract = defineRpcContract({
     input: z.object({ ids: z.array(todoId).max(500) }).strict(),
     output: z.object({ updated: z.number().int().nonnegative() }),
   },
+  /** Mark one message of the agent, named by its time, read or unread. */
+  markMessage: {
+    input: z
+      .object({
+        id: todoId,
+        atMs: z.number().int().nonnegative(),
+        unread: z.boolean(),
+        /** The agent's newest message: reading it is seeing the todo's news. */
+        newest: z.boolean(),
+      })
+      .strict(),
+    output: z.object({ updated: z.number().int().nonnegative() }),
+  },
   /**
    * Keep a request to file a todo about a chat message, so that its pill in
    * the composer can be turned into context for the agent when it is sent.

@@ -30,6 +30,7 @@ import {
   formatWhen,
   relativeTime,
   toLocalInput,
+  type GroupKey,
 } from "@/lib/queue";
 import {
   MAX_ANSWER_IMAGES,
@@ -1563,6 +1564,8 @@ export interface TodoCardProps {
   projectLabel: string | null;
   /** False inside a thread's own tab, where naming the thread is noise. */
   showThread: boolean;
+  /** What the heading over the card says already, so the card leaves it out. */
+  groupedBy?: GroupKey;
   nowMs: number;
   actions: TodoCardActions;
   links: LinkContext;
@@ -1593,6 +1596,7 @@ export function TodoCard({
   threadLabel,
   projectLabel,
   showThread,
+  groupedBy = "none",
   nowMs,
   actions,
   links,
@@ -1737,7 +1741,13 @@ export function TodoCard({
             aria-label={`${folded ? "Expand" : "Collapse"} todo ${todo.id}`}
             title={folded ? "Show all of it" : "Show only the title"}
             onClick={() => onFoldChange(!folded)}
-            className="-ml-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            // A click anywhere opens a board card; there only Tab shows this.
+            className={cn(
+              "rounded text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              preview
+                ? "sr-only focus-visible:not-sr-only"
+                : "-ml-1 flex size-5 shrink-0 cursor-pointer items-center justify-center hover:text-foreground",
+            )}
           >
             <Icon
               name={folded ? "ChevronRight" : "ChevronDown"}
@@ -1755,11 +1765,13 @@ export function TodoCard({
             className="size-2 shrink-0 rounded-full bg-destructive"
           />
         ) : null}
-        <Pill className="border-border text-foreground">
-          <Icon name={type.icon} fallback="ListTodo" className="size-3" aria-hidden />
-          {type.label}
-        </Pill>
-        {todo.priority === "normal" ? null : (
+        {groupedBy === "type" ? null : (
+          <Pill className="border-border text-foreground">
+            <Icon name={type.icon} fallback="ListTodo" className="size-3" aria-hidden />
+            {type.label}
+          </Pill>
+        )}
+        {todo.priority === "normal" || groupedBy === "priority" ? null : (
           <Pill className={PRIORITY_TONE[todo.priority]}>
             {PRIORITY_INFO[todo.priority].label}
           </Pill>
@@ -1774,7 +1786,7 @@ export function TodoCard({
             Waiting for the agent
           </Pill>
         ) : null}
-        {deferred ? (
+        {deferred && groupedBy !== "status" ? (
           <Pill className="border-border text-muted-foreground">Deferred</Pill>
         ) : null}
         {todo.threadArchived ? (
@@ -1782,7 +1794,7 @@ export function TodoCard({
             Thread archived
           </Pill>
         ) : null}
-        {showThread ? (
+        {showThread && groupedBy !== "thread" ? (
           <button
             type="button"
             onClick={() => actions.openThread(todo)}
@@ -1791,7 +1803,7 @@ export function TodoCard({
           >
             <Icon name="MessageSquare" className="size-3.5 shrink-0" aria-hidden />
             <span className="truncate">
-              {projectLabel === null ? "" : `${projectLabel} › `}
+              {projectLabel === null || groupedBy === "project" ? "" : `${projectLabel} › `}
               {threadLabel}
             </span>
           </button>

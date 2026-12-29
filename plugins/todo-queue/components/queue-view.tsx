@@ -26,6 +26,7 @@ import {
   countActiveFilters,
   countFacets,
   feedOf,
+  type FeedEvent,
   filterTodos,
   foldAllTodos,
   foldTodo,
@@ -48,7 +49,7 @@ import { useKeymap } from "@/hooks/use-keymap";
 import { actionOf, keyLegend } from "../shared/keymap";
 import { parseLinkRules } from "@/lib/references";
 import { isUnseen, type Todo } from "../shared/model";
-import { Feed } from "./feed";
+import { Feed, type PendingMark } from "./feed";
 import { QueueToolbar, type FilterChoice } from "./queue-toolbar";
 import type { LinkContext } from "./rich-text";
 import {
@@ -67,6 +68,9 @@ const SEEN_AFTER_MS = 1500;
  * the todo before it was just sent: long enough to swallow a double press.
  */
 const HOLD_ENTER_MS = 600;
+
+/** How long a row that was just marked read or unread shows it, at least. */
+const MARK_SHOWN_MS = 600;
 
 /** Todos a column of the board shows at first, and adds on each request. */
 const COLUMN_STEP = 30;
@@ -168,7 +172,7 @@ export function QueueView({
     else clearDrafts(pluginId);
   }, [pluginId, prefs.keepDrafts]);
   // Feed rows opened in full: read, but kept in the unread rows until folded.
-  const [reading, setReading] = useState<ReadonlySet<number>>(new Set());
+  const [reading, setReading] = useState<ReadonlySet<string>>(new Set());
   const changeView = useCallback(
     (patch: Partial<View>) => {
       setReading(new Set());
@@ -291,8 +295,10 @@ export function QueueView({
     }
     const { ids } = wasUnread.current;
     if (holds) for (const todo of all) if (isUnseen(todo)) ids.add(todo.id);
-    const isUnread = (todo: Todo) => ids.has(todo.id) || (feed && reading.has(todo.id)) || isUnseen(todo);
-    // In the feed one row of a todo is unread, and the older ones are read.
+    const readingIds = new Set([...reading].map((key) => Number.parseInt(key, 10)));
+    const isUnread = (todo: Todo) =>
+      ids.has(todo.id) || (feed && readingIds.has(todo.id)) || isUnseen(todo);
+    // In the feed a todo with an unread row has read ones too.
     const todoView =
       feed && seen === "read" ? { ...effectiveView, seen: "all" as const } : effectiveView;
     const filtered = focused
@@ -300,8 +306,8 @@ export function QueueView({
       : filterTodos(all, todoView, threadLabel, nowMs, isUnread);
     const events = feed
       ? feedOf(filtered).filter(
-          ({ newest, todo }) =>
-            seen === "all" || (seen === "unread") === (newest && isUnread(todo)),
+          ({ key, unread }) =>
+            seen === "all" || (seen === "unread") === (unread || reading.has(key)),
         )
       : [];
     const sorted = sortTodos(filtered, effectiveView.sort, threadLabel);
@@ -393,6 +399,8 @@ export function QueueView({
   useEffect(() => {
     if (!visible || todos === null) return;
     const readable = new Set(readableKey.split(","));
+    // Seen by now: a reply, or the user, can make the same revision unseen again.
+    for (const todo of todos) if (!isUnseen(todo)) reported.current.delete(todo.id);
     const unseen = todos.filter(
       (todo) =>
         readable.has(String(todo.id)) &&
@@ -490,20 +498,42 @@ export function QueueView({
     [rpc, refetch, navigate],
   );
 
-  const markRead = (ids: number[]) => {
-    rpc
-      .call("markSeen", { ids })
+  // Rows of the feed being marked read (false) or unread (true).
+  const [marking, setMarking] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const mark = (rows: readonly FeedEvent[], unread: boolean, send: () => Promise<unknown>) => {
+    const keys = rows.map(({ key }) => key);
+    setMarking((current) => new Map([...current, ...keys.map((key) => [key, unread] as const)]));
+    // Long enough to see what the click did before a row goes away.
+    const shown = new Promise((resolve) => window.setTimeout(resolve, MARK_SHOWN_MS));
+    Promise.all([send(), shown])
       .then(refetch)
       .catch((cause: unknown) => {
         toast.error(
-          `Could not mark as read: ${cause instanceof Error ? cause.message : String(cause)}`,
+          `Could not mark as ${unread ? "unread" : "read"}: ${
+            cause instanceof Error ? cause.message : String(cause)
+          }`,
         );
-      });
+      })
+      .finally(() =>
+        setMarking((current) => new Map([...current].filter(([key]) => !keys.includes(key)))),
+      );
   };
-  // One row of a todo can be unread, so these are the todos behind the dots.
-  const unreadIds = events
-    .filter(({ newest, todo }) => newest && isUnseen(todo))
-    .map(({ todo }) => todo.id);
+  const markMessage = (event: FeedEvent, unread: boolean) => {
+    const { todo, entry, newest } = event;
+    mark([event], unread, () =>
+      rpc.call("markMessage", { id: todo.id, atMs: entry.atMs, unread, newest }),
+    );
+  };
+  const pendingMark = ({ key }: FeedEvent): PendingMark | null => {
+    const unread = marking.get(key);
+    if (unread === undefined) return null;
+    const { seen } = effectiveView;
+    return {
+      unread,
+      leaves: seen === "unread" ? !unread && !reading.has(key) : seen === "read" && unread,
+    };
+  };
+  const unreadRows = events.filter(({ unread }) => unread);
 
   // The todo the hotkeys act on. Up and Down move it through the cards on
   // screen; the card itself handles the other keys.
@@ -638,7 +668,7 @@ export function QueueView({
 
   const renderCard = (
     todo: Todo,
-    shown: Pick<TodoCardProps, "folded" | "preview" | "onFoldChange">,
+    shown: Pick<TodoCardProps, "folded" | "preview" | "onFoldChange" | "groupedBy">,
   ) => (
     <TodoCard
       key={todo.id}
@@ -646,7 +676,8 @@ export function QueueView({
       freshness={fresh.get(todo.id) ?? freshnessOf(todo)}
       threadLabel={threadLabel(todo)}
       projectLabel={projectNames.get(todo.projectId) ?? null}
-      showThread={!compact && effectiveView.group !== "thread"}
+      showThread={!compact}
+      groupedBy={effectiveView.group}
       nowMs={nowMs}
       actions={actions}
       links={links}
@@ -904,6 +935,7 @@ export function QueueView({
       <>
         <Feed
           events={events.slice(0, feedLimit)}
+          compact={compact}
           nowMs={nowMs}
           links={links}
           placeLabel={(todo) =>
@@ -915,13 +947,14 @@ export function QueueView({
           }}
           onOpenThread={actions.openThread}
           onReply={actions.ask}
-          onRead={(todo) => markRead([todo.id])}
-          onReading={(todo, open) => {
+          pendingMark={pendingMark}
+          onMark={markMessage}
+          onReading={(event, open) => {
             const next = new Set(reading);
-            if (open) next.add(todo.id);
-            else next.delete(todo.id);
+            if (open) next.add(event.key);
+            else next.delete(event.key);
             setReading(next);
-            if (open && isUnseen(todo)) markRead([todo.id]);
+            if (open && event.unread) markMessage(event, false);
           }}
         />
         {more > 0 ? (
@@ -981,7 +1014,7 @@ export function QueueView({
         </p>
       )}
       {(truncated && !(board && effectiveView.group === "status")) ||
-      unreadIds.length > 0 ? (
+      unreadRows.length > 0 ? (
         <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
           <p>
             {!truncated
@@ -990,12 +1023,20 @@ export function QueueView({
                 ? "The feed covers 500 todos: the open ones first, then the last finished."
                 : "Showing the first 500 todos. Narrow the status to see the rest."}
           </p>
-          {unreadIds.length === 0 ? null : (
+          {unreadRows.length === 0 ? null : (
             <button
               type="button"
               title="Mark every unread row the filters show as read"
-              onClick={() => markRead(unreadIds)}
-              className={cn(FOLD_BUTTON, "shrink-0 font-medium text-foreground hover:underline")}
+              disabled={marking.size > 0}
+              onClick={() =>
+                mark(unreadRows, false, () =>
+                  rpc.call("markSeen", { ids: [...new Set(unreadRows.map(({ todo }) => todo.id))] }),
+                )
+              }
+              className={cn(
+                FOLD_BUTTON,
+                "shrink-0 font-medium text-foreground hover:underline disabled:pointer-events-none disabled:opacity-50",
+              )}
             >
               Mark all read
             </button>
@@ -1005,7 +1046,8 @@ export function QueueView({
       {body}
       {opened === undefined ? null : (
         <TodoModal title={`Todo #${opened.id}`} onClose={() => setOpenedId(null)}>
-          {renderCard(opened, {})}
+          {/* No heading of a group is in view here. */}
+          {renderCard(opened, { groupedBy: "none" })}
         </TodoModal>
       )}
       {/* Below the list and pinned to the bottom edge: a legend that came in
