@@ -12,13 +12,17 @@ Needs BB 0.51 or newer. The [repository README](../../README.md#install) has the
 
 ## Where you see them
 
-- **Todos page** in the sidebar. Every thread's todos, with filter, search, sort and grouping by project, thread, type or priority. Each list and each filter shows how many todos it holds. A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. **Collapse todos** folds every todo to its top lines: kind, title, the newest message in one line with who sent it and when, and when a deferred one comes back. A dot marks a folded todo that is new or changed since you last opened it; only an open todo counts as seen. The arrow on a todo, or a click on its title, opens or folds that one alone; an answer you started stays while it is folded. The badge counts open todos and turns red when one is urgent.
+- **Todos page** in the sidebar. Every thread's todos. One row holds the search box, a **…** button and the switch between list and board.
+- **… button.** Status, grouping, the order of the groups, the order of the todos, and filters by type, priority, project and thread. You can pick several projects and threads at once; the threads with the most todos come first. Each value shows how many todos it holds. A number on the button counts the filters that are on.
+- **Folding.** A group folds shut and stays folded; a folded group still shows its count and flags urgent and new todos. **Collapse todos** folds every todo to its top lines: kind, title, the newest message in one line with who sent it and when, and when a deferred one comes back. A dot marks a folded todo that is new or changed since you last opened it; only an open todo counts as seen. The arrow on a todo, or a click on its title, opens or folds that one alone; an answer you started stays while it is folded. The badge counts open todos and turns red when one is urgent.
+- **List or board.** Each place remembers its own choice. The board has a column per group: status (Open, Deferred, Done) unless you pick project, thread, type or priority. The arrow on a column folds it to a narrow strip. Drag a column by its heading to move it: the order of the groups turns to **Manual** and is remembered. Click a todo to open it in a window over the board and answer it there; the selected one also opens with Right. Escape, the X or a click beside the window closes it. A todo changes column when you answer, defer or bring it back; you cannot drag it. A column shows 30 todos at first and more on request.
+- **Finished todos** come with the one finished last on top, unless you pick another order.
 - **Todos tab** in a thread's side panel. That thread's todos. It appears once the thread has one.
 - **Chip above the composer** and a **count on the thread's row**.
 - **Deferred** list. Todos you set aside until later. They leave the open list and the badge until their time comes.
 - **Done** status on the page and the tab. Every answered, dismissed and withdrawn todo, with the answer you gave.
 
-![The Todos page: todos from every thread, with filters, counts, one todo selected and the hotkeys listed at the bottom](docs/screenshots/todos-page.png)
+![The Todos page: todos from every thread, with the search box, the … button and the layout switch on top, one todo selected and the hotkeys listed at the bottom](docs/screenshots/todos-page.png)
 
 *The Todos page. The second todo is selected; its keys are listed at the bottom.*
 

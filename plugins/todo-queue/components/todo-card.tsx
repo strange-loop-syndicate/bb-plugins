@@ -10,6 +10,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type MutableRefObject,
   type ReactNode,
 } from "react";
@@ -1510,21 +1511,7 @@ function AnsweredQuestions({
   );
 }
 
-export function TodoCard({
-  todo,
-  freshness,
-  threadLabel,
-  projectLabel,
-  showThread,
-  nowMs,
-  actions,
-  links,
-  selected = false,
-  onSelect,
-  holdEnterUntilMs = 0,
-  folded = false,
-  onFoldChange,
-}: {
+export interface TodoCardProps {
   todo: Todo;
   freshness: Freshness | null;
   threadLabel: string;
@@ -1546,9 +1533,31 @@ export function TodoCard({
   holdEnterUntilMs?: number;
   /** Shows only the top lines: kind, title and when it comes back. */
   folded?: boolean;
+  /**
+   * The board's card: folded for good, with the rest left out. A click
+   * anywhere on it asks to open the todo.
+   */
+  preview?: boolean;
   /** Folds the card or opens it. Left out where the card cannot fold. */
   onFoldChange?: (folded: boolean) => void;
-}) {
+}
+
+export function TodoCard({
+  todo,
+  freshness,
+  threadLabel,
+  projectLabel,
+  showThread,
+  nowMs,
+  actions,
+  links,
+  selected = false,
+  onSelect,
+  holdEnterUntilMs = 0,
+  folded = false,
+  preview = false,
+  onFoldChange,
+}: TodoCardProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const run = (work: () => Promise<void>) => {
@@ -1640,9 +1649,16 @@ export function TodoCard({
     if (open && formKeys.current?.(event) === true) event.preventDefault();
   };
 
+  const openOnClick = (event: MouseEvent<HTMLElement>) => {
+    if (!folded || onFoldChange === undefined) return;
+    if ((event.target as Element).closest("a, button") !== null) return;
+    onFoldChange(false);
+  };
+
   return (
     <article
       ref={article}
+      onClick={preview ? openOnClick : undefined}
       // Focusable by script and by click, so the card can take the hotkeys.
       tabIndex={-1}
       aria-label={`Todo ${todo.id}: ${todo.title}`}
@@ -1665,6 +1681,7 @@ export function TodoCard({
             ? "border-destructive/50"
             : "border-border",
         open ? "" : "opacity-90",
+        preview ? "cursor-pointer" : "",
       )}
     >
       <header className="flex flex-wrap items-center gap-1.5">
@@ -1745,11 +1762,7 @@ export function TodoCard({
           folded ? "cursor-pointer" : "",
         )}
         // A folded card opens from its title too; a link in it still works.
-        onClick={(event) => {
-          if (!folded || onFoldChange === undefined) return;
-          if ((event.target as Element).closest("a, button") !== null) return;
-          onFoldChange(false);
-        }}
+        onClick={preview ? undefined : openOnClick}
       >
         {render(todo.title)}
       </h3>
@@ -1772,63 +1785,65 @@ export function TodoCard({
       ) : null}
 
       {/* Hidden, not removed, when folded: an answer in progress stays. */}
-      <div hidden={folded} className={folded ? "hidden" : "contents"}>
-        {prefs.showLatest ? (
-          <LatestActivity todo={todo} nowMs={nowMs} links={links} render={render} />
-        ) : null}
+      {preview ? null : (
+        <div hidden={folded} className={folded ? "hidden" : "contents"}>
+          {prefs.showLatest ? (
+            <LatestActivity todo={todo} nowMs={nowMs} links={links} render={render} />
+          ) : null}
 
-        {todo.recommendation === null ? null : (
-          <Pyramid
-            recommendation={todo.recommendation}
-            points={todo.points}
-            render={render}
-          />
-        )}
-
-        {open ? (
-          <>
-            <AnswerForm
-              todo={todo}
-              busy={busy}
-              nowMs={nowMs}
-              run={run}
-              actions={actions}
+          {todo.recommendation === null ? null : (
+            <Pyramid
+              recommendation={todo.recommendation}
+              points={todo.points}
               render={render}
-              selected={selected}
-              holdEnterUntilMs={holdEnterUntilMs}
-              keys={formKeys}
-              focusCard={focusCard}
             />
-            {todo.delivery === "failed" ? (
-              <p className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-                <span>
-                  Your note did not reach the thread
-                  {todo.deliveryError === null ? "" : `: ${todo.deliveryError}`}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-6 px-2"
-                  disabled={busy}
-                  onClick={() => run(() => actions.redeliver(todo))}
-                >
-                  Send again
-                </Button>
-              </p>
-            ) : null}
-          </>
-        ) : (
-          <>
-            <AnsweredQuestions todo={todo} render={render} />
-            <Outcome
-              todo={todo}
-              nowMs={nowMs}
-              busy={busy}
-              onRedeliver={() => run(() => actions.redeliver(todo))}
-            />
-          </>
-        )}
-      </div>
+          )}
+
+          {open ? (
+            <>
+              <AnswerForm
+                todo={todo}
+                busy={busy}
+                nowMs={nowMs}
+                run={run}
+                actions={actions}
+                render={render}
+                selected={selected}
+                holdEnterUntilMs={holdEnterUntilMs}
+                keys={formKeys}
+                focusCard={focusCard}
+              />
+              {todo.delivery === "failed" ? (
+                <p className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                  <span>
+                    Your note did not reach the thread
+                    {todo.deliveryError === null ? "" : `: ${todo.deliveryError}`}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2"
+                    disabled={busy}
+                    onClick={() => run(() => actions.redeliver(todo))}
+                  >
+                    Send again
+                  </Button>
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <AnsweredQuestions todo={todo} render={render} />
+              <Outcome
+                todo={todo}
+                nowMs={nowMs}
+                busy={busy}
+                onRedeliver={() => run(() => actions.redeliver(todo))}
+              />
+            </>
+          )}
+        </div>
+      )}
 
       {error === null ? null : (
         <p role="alert" className="text-xs text-destructive">

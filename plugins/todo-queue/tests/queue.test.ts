@@ -5,6 +5,7 @@ import {
   MAX_COLLAPSED,
   groupId,
   groupTodos,
+  moveColumn,
   parseView,
   setCollapsed,
   relativeTime,
@@ -48,10 +49,14 @@ describe("filterTodos", () => {
   it("filters by type, priority, project and thread together", () => {
     expect(ids(filterTodos(todos, view({ types: ["ask", "review"] }), label, NOW))).toEqual([3, 4]);
     expect(ids(filterTodos(todos, view({ priorities: ["urgent"] }), label, NOW))).toEqual([2, 4]);
-    expect(ids(filterTodos(todos, view({ projectId: "proj_2" }), label, NOW))).toEqual([2]);
-    expect(ids(filterTodos(todos, view({ threadId: "thr_a" }), label, NOW))).toEqual([1, 3, 4]);
+    expect(ids(filterTodos(todos, view({ projectIds: ["proj_2"] }), label, NOW))).toEqual([2]);
+    expect(ids(filterTodos(todos, view({ threadIds: ["thr_a"] }), label, NOW))).toEqual([1, 3, 4]);
+    // Several values of one filter widen it.
     expect(
-      ids(filterTodos(todos, view({ priorities: ["urgent"], threadId: "thr_a" }), label, NOW)),
+      ids(filterTodos(todos, view({ threadIds: ["thr_a", "thr_b"] }), label, NOW)),
+    ).toEqual([1, 2, 3, 4]);
+    expect(
+      ids(filterTodos(todos, view({ priorities: ["urgent"], threadIds: ["thr_a"] }), label, NOW)),
     ).toEqual([4]);
   });
 
@@ -128,6 +133,64 @@ describe("groupTodos", () => {
   });
 });
 
+describe("the order of groups", () => {
+  const order = (group: "thread" | "priority", sort: QueueView["groupSort"]) =>
+    groupTodos(sortTodos(todos, "newest", label), group, label, project, NOW, sort).map(
+      (entry) => entry.label,
+    );
+
+  it("sorts groups on their own, whatever the todos inside are sorted by", () => {
+    expect(order("thread", "default")).toEqual(["Deploy", "Queue work"]);
+    expect(order("thread", "most")).toEqual(["Queue work", "Deploy"]);
+    expect(order("thread", "updated")).toEqual(["Queue work", "Deploy"]);
+    expect(order("priority", "default")).toEqual(["Urgent", "High", "Normal"]);
+    expect(order("priority", "name")).toEqual(["High", "Normal", "Urgent"]);
+  });
+
+  it("keeps the order the user dragged columns into", () => {
+    const at = (order: string[]) =>
+      groupTodos(todos, "priority", label, project, NOW, "manual", order).map(
+        (entry) => entry.key,
+      );
+    expect(at([])).toEqual(["urgent", "high", "normal"]);
+    expect(at(["priority:normal", "status:high", "priority:urgent"])).toEqual([
+      "normal",
+      "urgent",
+      "high",
+    ]);
+  });
+
+  it("moves a column beside another, starting from the order on screen", () => {
+    const shown = ["type:a", "type:b", "type:c"];
+    expect(moveColumn([], shown, "type:c", "type:a", false)).toEqual([
+      "type:c",
+      "type:a",
+      "type:b",
+    ]);
+    expect(moveColumn([], shown, "type:a", "type:b", true)).toEqual([
+      "type:b",
+      "type:a",
+      "type:c",
+    ]);
+    // Dropped on itself, nothing moves.
+    expect(moveColumn(shown, shown, "type:b", "type:b", true)).toEqual(shown);
+    // Another grouping's order and a column that is empty now are kept.
+    expect(
+      moveColumn(["thread:x", "type:b", "type:gone", "type:a"], ["type:b", "type:a"], "type:a", "type:b", false),
+    ).toEqual(["thread:x", "type:a", "type:b", "type:gone"]);
+  });
+
+  it("shows the todo finished last first, unless another order was picked", () => {
+    const finished = [
+      makeTodo({ id: 1, status: "answered", createdAtMs: 1, closedAtMs: 100 }),
+      makeTodo({ id: 2, status: "answered", createdAtMs: 2, closedAtMs: 300 }),
+      makeTodo({ id: 3, status: "withdrawn", createdAtMs: 3, closedAtMs: 200 }),
+    ];
+    expect(ids(sortTodos(finished, "priority", label))).toEqual([2, 3, 1]);
+    expect(ids(sortTodos(finished, "oldest", label))).toEqual([1, 2, 3]);
+  });
+});
+
 describe("parseView", () => {
   it("restores a stored view", () => {
     const stored = view({
@@ -137,7 +200,11 @@ describe("parseView", () => {
       sort: "newest",
       group: "thread",
       query: "deploy",
-      projectId: "proj_2",
+      projectIds: ["proj_2", "proj_1"],
+      threadIds: ["thr_a"],
+      groupSort: "manual",
+      columnOrder: ["project:proj_2", "project:proj_1"],
+      boardGroup: "project",
       collapsed: ["thread:thr_a", "type:ask"],
       foldTodos: true,
       todoExceptions: [4, 9],
@@ -200,7 +267,7 @@ describe("folded groups", () => {
 describe("countActiveFilters", () => {
   it("ignores status, sort and grouping", () => {
     expect(countActiveFilters(view({ status: "all", sort: "type", group: "type" }))).toBe(0);
-    expect(countActiveFilters(view({ types: ["ask"], query: " x ", threadId: "t" }))).toBe(3);
+    expect(countActiveFilters(view({ types: ["ask"], query: " x ", threadIds: ["t", "u"] }))).toBe(3);
   });
 });
 
@@ -211,5 +278,33 @@ describe("relativeTime", () => {
     expect(relativeTime(now - 5 * 60_000, now)).toBe("5m ago");
     expect(relativeTime(now - 3 * 3_600_000, now)).toBe("3h ago");
     expect(relativeTime(now - 2 * 86_400_000, now)).toBe("2d ago");
+  });
+});
+
+describe("the board", () => {
+  it("splits todos into open, deferred and done, and keeps empty ones", () => {
+    const byStatus = (list: Todo[]) => groupTodos(list, "status", label, project, NOW);
+    expect(
+      byStatus([
+        makeTodo({ id: 1 }),
+        makeTodo({ id: 2, deferredUntilMs: NOW + 1 }),
+        makeTodo({ id: 3, status: "dismissed" }),
+        makeTodo({ id: 4 }),
+      ]).map(({ key, todos }) => [key, ids(todos)]),
+    ).toEqual([
+      ["open", [1, 4]],
+      ["deferred", [2]],
+      ["done", [3]],
+    ]);
+    expect(byStatus([]).map((group) => group.label)).toEqual(["Open", "Deferred", "Done"]);
+  });
+
+  it("is remembered, and a view stored before it is a list", () => {
+    const board = view({ layout: "board" });
+    expect(parseView(JSON.parse(JSON.stringify(board)))).toEqual(board);
+    expect(parseView({ status: "open" }).layout).toBe("list");
+    expect(parseView({ layout: "table" }).layout).toBe("list");
+    // A board always has columns.
+    expect(parseView({ boardGroup: "none" }).boardGroup).toBe("status");
   });
 });

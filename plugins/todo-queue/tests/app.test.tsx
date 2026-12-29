@@ -211,6 +211,14 @@ function countOn(control: HTMLElement): string | null {
   return control.querySelector("[data-count]")?.textContent ?? null;
 }
 
+type Slot = ReturnType<typeof renderPage>["slot"];
+
+/** Open the panel behind the toolbar's "..." button. */
+function openOptions(slot: Slot): HTMLElement {
+  fireEvent.click(slot.getByRole("button", { name: /^View options/u }));
+  return slot.getByRole("dialog", { name: "View options" });
+}
+
 function cardTitles(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll("article h3")).map(
     (heading) => heading.textContent ?? "",
@@ -534,7 +542,7 @@ describe("the Todos page", () => {
   it("filters by type and priority, and clears the filters", async () => {
     const { slot } = renderPage([makeTodo(), urgentApprove]);
     await slot.findByText("Approve the production deploy");
-    const toolbar = slot.getByRole("toolbar");
+    const toolbar = openOptions(slot);
 
     fireEvent.click(
       within(within(toolbar).getByRole("group", { name: "Type" })).getByRole(
@@ -557,36 +565,84 @@ describe("the Todos page", () => {
     expect(cardTitles(slot.container)).toHaveLength(2);
   });
 
-  it("filters by thread and searches", async () => {
-    const { slot } = renderPage([makeTodo(), urgentApprove]);
+  it("filters by several threads and projects, and searches", async () => {
+    const { slot } = renderPage([
+      makeTodo(),
+      makeTodo({ id: 3, title: "Second in the thread" }),
+      urgentApprove,
+      makeTodo({ id: 4, title: "Elsewhere", threadId: "thr_c", threadTitle: "Alone" }),
+    ]);
     await slot.findByText("Approve the production deploy");
+    const options = openOptions(slot);
+    const threads = within(within(options).getByRole("group", { name: "Threads" }));
+    const projects = within(within(options).getByRole("group", { name: "Projects" }));
 
-    fireEvent.change(slot.getByRole("combobox", { name: "Thread" }), {
-      target: { value: "thr_a" },
-    });
-    expect(cardTitles(slot.container)).toEqual(["Pick the queue backend"]);
+    // The thread with the most todos comes first, then by name.
+    expect(threads.getAllByRole("checkbox").map((box) => box.parentElement?.textContent)).toEqual(
+      ["Queue work (live title)2", "Alone1", "Deploy1"],
+    );
+    fireEvent.click(threads.getByRole("checkbox", { name: "Deploy" }));
+    expect(cardTitles(slot.container)).toEqual(["Approve the production deploy"]);
+    fireEvent.click(threads.getByRole("checkbox", { name: "Alone" }));
+    expect(cardTitles(slot.container)).toEqual(["Approve the production deploy", "Elsewhere"]);
+    fireEvent.click(projects.getByRole("checkbox", { name: "Platform" }));
+    expect(cardTitles(slot.container)).toEqual(["Elsewhere"]);
+    fireEvent.click(projects.getByRole("checkbox", { name: "Ops" }));
+    expect(cardTitles(slot.container)).toHaveLength(2);
+    // The button says that filters are on while the panel is shut.
+    expect(slot.getByRole("button", { name: "View options, 2 filters on" })).toBeTruthy();
 
-    fireEvent.change(slot.getByRole("combobox", { name: "Thread" }), {
-      target: { value: "" },
-    });
     fireEvent.change(slot.getByRole("searchbox", { name: "Search todos" }), {
       target: { value: "deploy" },
     });
     expect(cardTitles(slot.container)).toEqual(["Approve the production deploy"]);
   });
 
+  it("keeps one row of controls, the rest in a panel", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+    const toolbar = within(slot.getByRole("toolbar"));
+    expect(
+      toolbar.getAllByRole("button").map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["View options", "List view", "Board view"]);
+    expect(toolbar.queryAllByRole("combobox")).toHaveLength(0);
+    expect(slot.queryByRole("button", { name: "Collapse todos" })).toBeNull();
+
+    openOptions(slot);
+    expect(toolbar.getAllByRole("combobox").length).toBeGreaterThan(1);
+    fireEvent.keyDown(slot.getByRole("dialog"), { key: "Escape" });
+    expect(slot.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(slot.getByRole("button", { name: "View options" }));
+
+    openOptions(slot);
+    fireEvent.pointerDown(slot.getByText("Approve the production deploy"));
+    expect(slot.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves the todo list's keys alone while the panel has focus", async () => {
+    const { slot } = renderPage([makeTodo()]);
+    await slot.findByRole("article");
+    const options = openOptions(slot);
+    fireEvent.keyDown(within(options).getByRole("button", { name: "Urgent" }), {
+      key: "ArrowDown",
+      code: "ArrowDown",
+    });
+    expect(slot.container.querySelector("[aria-current=true]")).toBeNull();
+  });
+
   it("re-sorts and groups, and remembers the view", async () => {
     const first = renderPage([makeTodo(), urgentApprove]);
     await first.slot.findByText("Approve the production deploy");
 
-    fireEvent.change(first.slot.getByRole("combobox", { name: "Sort" }), {
+    openOptions(first.slot);
+    fireEvent.change(first.slot.getByRole("combobox", { name: "Sort todos" }), {
       target: { value: "oldest" },
     });
     expect(cardTitles(first.slot.container)).toEqual([
       "Pick the queue backend",
       "Approve the production deploy",
     ]);
-    fireEvent.change(first.slot.getByRole("combobox", { name: "Group" }), {
+    fireEvent.change(first.slot.getByRole("combobox", { name: "Group by" }), {
       target: { value: "thread" },
     });
     expect(
@@ -596,7 +652,8 @@ describe("the Todos page", () => {
 
     const second = renderPage([makeTodo(), urgentApprove]);
     await second.slot.findByText("Approve the production deploy");
-    expect(second.slot.getByRole("combobox", { name: "Sort" })).toHaveProperty(
+    openOptions(second.slot);
+    expect(second.slot.getByRole("combobox", { name: "Sort todos" })).toHaveProperty(
       "value",
       "oldest",
     );
@@ -643,6 +700,7 @@ describe("the Todos page", () => {
     const { slot } = renderPage([makeTodo(), urgentApprove]);
     await slot.findByText("Approve the production deploy");
 
+    openOptions(slot);
     fireEvent.click(slot.getByRole("button", { name: "Collapse groups" }));
     expect(cardTitles(slot.container)).toEqual([]);
     expect(slot.getAllByRole("heading", { level: 2 })).toHaveLength(2);
@@ -650,7 +708,7 @@ describe("the Todos page", () => {
     fireEvent.click(slot.getByRole("button", { name: "Expand groups" }));
     expect(cardTitles(slot.container)).toHaveLength(2);
     // Folding belongs to grouped lists only.
-    fireEvent.change(slot.getByRole("combobox", { name: "Group" }), {
+    fireEvent.change(slot.getByRole("combobox", { name: "Group by" }), {
       target: { value: "none" },
     });
     expect(slot.queryByRole("button", { name: "Collapse groups" })).toBeNull();
@@ -662,6 +720,7 @@ describe("the Todos page", () => {
     const sendButtons = () => slot.queryAllByRole("button", { name: "Send and dismiss" });
     expect(sendButtons()).toHaveLength(2);
 
+    openOptions(slot);
     fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
     // The titles stay; what is under them goes.
     expect(cardTitles(slot.container)).toHaveLength(2);
@@ -705,6 +764,7 @@ describe("the Todos page", () => {
     // An open card shows the newest message in full, not the one-line preview.
     expect(within(cards[0]!).queryByTestId("folded-latest")).toBeNull();
 
+    openOptions(slot);
     fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
     const line = within(cards[0]!).getByTestId("folded-latest");
     expect(line.textContent).toBe("Agent replied 5m ago · 2,100 jobs a second on pg-boss 7 times what we need");
@@ -718,6 +778,7 @@ describe("the Todos page", () => {
     const todo = makeTodo({ history: [historyEntry({ atMs: Date.now() - 60_000 })] });
     const { slot } = renderPage([todo], { showLatest: false });
     await slot.findByRole("article");
+    openOptions(slot);
     fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
     expect(slot.queryByTestId("folded-latest")).toBeNull();
   });
@@ -738,6 +799,7 @@ describe("the Todos page", () => {
   it("remembers folded todos across visits", async () => {
     const first = renderPage([makeTodo(), urgentApprove]);
     await first.slot.findByText("Approve the production deploy");
+    openOptions(first.slot);
     fireEvent.click(first.slot.getByRole("button", { name: "Collapse todos" }));
     fireEvent.click(first.slot.getByRole("button", { name: "Expand todo 1" }));
     cleanup();
@@ -760,6 +822,7 @@ describe("the Todos page", () => {
     ]);
     expect(cardTitles(slot.container)).toHaveLength(1);
     // One group needs no "Collapse groups".
+    openOptions(slot);
     expect(slot.queryByRole("button", { name: "Collapse groups" })).toBeNull();
   });
 
@@ -828,6 +891,7 @@ describe("the Todos page", () => {
     const { slot, backend } = renderPage([answered]);
 
     await slot.findByText("Nothing is waiting on you.");
+    openOptions(slot);
     fireEvent.click(
       within(slot.getByRole("group", { name: "Status" })).getByRole("button", {
         name: "Done",
@@ -996,6 +1060,295 @@ describe("the Todos page", () => {
     expect(slot.inspection.navigateCalls).toEqual([
       { method: "toThread", threadId: "thr_a" },
     ]);
+  });
+});
+
+describe("the board", () => {
+  const showBoard = (slot: ReturnType<typeof renderPage>["slot"]) =>
+    fireEvent.click(slot.getByRole("button", { name: "Board view" }));
+  const columns = (slot: ReturnType<typeof renderPage>["slot"]) =>
+    slot
+      .getAllByRole("region")
+      .map((column) => [column.getAttribute("aria-label"), cardTitles(column)]);
+  const queue = () => [
+    makeTodo({ id: 1, title: "Waiting now" }),
+    makeTodo({ id: 2, title: "Set aside", deferredUntilMs: Date.now() + 3_600_000 }),
+    makeTodo({ id: 3, title: "Finished", status: "dismissed", closedAtMs: 5 }),
+  ];
+
+  it("switches between the list and a column per status, and remembers it", async () => {
+    const first = renderPage(queue());
+    await first.slot.findByText("Waiting now");
+    const list = first.slot.getByRole("button", { name: "List view" });
+    expect(list.getAttribute("aria-pressed")).toBe("true");
+    expect(cardTitles(first.slot.container)).toEqual(["Waiting now"]);
+
+    showBoard(first.slot);
+    await first.slot.findByText("Finished");
+    expect(columns(first.slot)).toEqual([
+      ["Open", ["Waiting now"]],
+      ["Deferred", ["Set aside"]],
+      ["Done", ["Finished"]],
+    ]);
+    // The columns are the statuses, so there is no status to pick.
+    openOptions(first.slot);
+    expect(first.slot.queryByRole("group", { name: "Status" })).toBeNull();
+    cleanup();
+
+    const second = renderPage(queue());
+    await second.slot.findByText("Finished");
+    fireEvent.click(second.slot.getByRole("button", { name: "List view" }));
+    await waitFor(() =>
+      expect(cardTitles(second.slot.container)).toEqual(["Waiting now"]),
+    );
+  });
+
+  const openCard = (slot: Slot, id: number) => {
+    fireEvent.click(slot.getByRole("button", { name: `Expand todo ${id}` }));
+    return slot.getByRole("dialog", { name: `Todo #${id}` });
+  };
+
+  it("opens a card in a modal to answer it, and leaves the column as it is", async () => {
+    const { slot, backend } = renderPage(queue());
+    await slot.findByText("Waiting now");
+    showBoard(slot);
+    await slot.findByText("Finished");
+    const board = slot.getByRole("region", { name: "Open" });
+    expect(within(board).queryAllByRole("radio")).toHaveLength(0);
+
+    // Anywhere on the card opens it, not only its title.
+    fireEvent.click(within(board).getByRole("article"));
+    const modal = slot.getByRole("dialog", { name: "Todo #1" });
+    expect(modal.contains(document.activeElement)).toBe(true);
+    expect(within(board).queryAllByRole("radio")).toHaveLength(0);
+    fireEvent.click(within(modal).getByRole("radio", { name: /BullMQ/u }));
+    fireEvent.click(within(modal).getByRole("button", { name: "Send only" }));
+    await waitFor(() => expect(backend.noted).toHaveLength(1));
+    // Sending without closing leaves the todo open to look at.
+    expect(slot.getByRole("dialog", { name: "Todo #1" })).toBeTruthy();
+
+    fireEvent.click(within(modal).getByRole("radio", { name: /pg-boss/u }));
+    fireEvent.click(within(modal).getByRole("button", { name: "Send and dismiss" }));
+    await waitFor(() => expect(backend.answered).toHaveLength(1));
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+  });
+
+  it("closes the modal on Escape, its button and a click beside it, keeping the answer", async () => {
+    const { slot } = renderPage(queue());
+    await slot.findByText("Waiting now");
+    showBoard(slot);
+    await slot.findByText("Finished");
+
+    let modal = openCard(slot, 1);
+    fireEvent.click(within(modal).getByRole("radio", { name: /BullMQ/u }));
+    fireEvent.click(within(modal).getByRole("button", { name: "Add note" }));
+    // Escape in the note goes back to the todo first.
+    fireEvent.keyDown(within(modal).getByRole("textbox", { name: "Note" }), { key: "Escape" });
+    expect(slot.queryByRole("dialog")).not.toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(slot.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement?.getAttribute("data-todo-id")).toBe("1");
+
+    modal = openCard(slot, 1);
+    expect(
+      within(modal).getByRole("radio", { name: /BullMQ/u }).getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(within(modal).getByRole("button", { name: "Close" }));
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    modal = openCard(slot, 1);
+    fireEvent.pointerDown(within(modal).getByRole("article"));
+    expect(slot.queryByRole("dialog")).not.toBeNull();
+    fireEvent.pointerDown(modal.parentElement!);
+    expect(slot.queryByRole("dialog")).toBeNull();
+  });
+
+  it("counts a todo as seen once its modal is open", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, title: "Unseen one", seenRevision: 0 }),
+      makeTodo({ id: 2, title: "Unseen two", seenRevision: 0 }),
+    ]);
+    await slot.findByText("Unseen one");
+    showBoard(slot);
+    await waitFor(() => expect(slot.getAllByRole("region")).toHaveLength(3));
+    openCard(slot, 2);
+    await waitFor(() => expect(backend.seen).toEqual([[2]]), { timeout: 3_000 });
+  });
+
+  it("keeps the board's keys out of the modal", async () => {
+    const { slot } = renderPage([
+      makeTodo({ id: 1, title: "First" }),
+      makeTodo({ id: 2, title: "Second" }),
+    ]);
+    await slot.findByText("First");
+    showBoard(slot);
+    await waitFor(() => expect(slot.getAllByRole("region")).toHaveLength(3));
+    const modal = openCard(slot, 1);
+    const card = within(modal).getByRole("article");
+    fireEvent.keyDown(card, { key: "ArrowDown", code: "ArrowDown" });
+    expect(card.getAttribute("aria-current")).toBe("true");
+    expect(slot.queryByRole("dialog", { name: "Todo #1" })).not.toBeNull();
+    // Tab goes round inside it.
+    const buttons = within(modal).getAllByRole("button");
+    buttons[0]!.focus();
+    fireEvent.keyDown(buttons[0]!, { key: "Tab", shiftKey: true });
+    expect(modal.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(buttons[0]);
+  });
+
+  it("applies the filters to every column and says when one is empty", async () => {
+    const { slot } = renderPage(queue());
+    await slot.findByText("Waiting now");
+    showBoard(slot);
+    await slot.findByText("Finished");
+
+    fireEvent.change(slot.getByRole("searchbox"), { target: { value: "finished" } });
+    expect(columns(slot)).toEqual([
+      ["Open", []],
+      ["Deferred", []],
+      ["Done", ["Finished"]],
+    ]);
+    expect(slot.getAllByText("None")).toHaveLength(2);
+  });
+
+  it("shows the first 30 todos of a column, and more on request", async () => {
+    const { slot } = renderPage([
+      makeTodo({ id: 1, title: "Waiting now" }),
+      ...Array.from({ length: 33 }, (_, index) =>
+        makeTodo({
+          id: 10 + index,
+          title: `Finished ${index}`,
+          status: "answered",
+          closedAtMs: index,
+        }),
+      ),
+    ]);
+    await slot.findByText("Waiting now");
+    showBoard(slot);
+    await slot.findByText("Finished 32");
+
+    const done = slot.getByRole("region", { name: "Done" });
+    expect(cardTitles(done)).toHaveLength(30);
+    expect(cardTitles(done).at(-1)).toBe("Finished 3");
+    expect(within(done).getByRole("heading", { level: 2 }).textContent).toBe("Done33");
+    fireEvent.click(within(done).getByRole("button", { name: "Show 3 more" }));
+    expect(cardTitles(done)).toHaveLength(33);
+    expect(within(done).queryByRole("button", { name: /^Show/u })).toBeNull();
+  });
+
+  it("selects the next open todo, not the one that went to Done", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, title: "First", type: "fyi", questions: titleQuestion(["Got it"]) }),
+      makeTodo({ id: 2, title: "Second", type: "fyi", questions: titleQuestion(["Got it"]) }),
+    ]);
+    backend.closeAnswered = true;
+    await slot.findByText("Second");
+    showBoard(slot);
+    await waitFor(() => expect(slot.getAllByRole("region")).toHaveLength(3));
+    fireEvent.click(
+      within(openCard(slot, 1)).getByRole("button", { name: "Got it" }),
+    );
+
+    await waitFor(() =>
+      expect(cardTitles(slot.getByRole("region", { name: "Done" }))).toEqual(["First"]),
+    );
+    await waitFor(() =>
+      expect(
+        slot.container.querySelector("[aria-current=true]")?.getAttribute("data-todo-id"),
+      ).toBe("2"),
+    );
+    expect(document.activeElement?.getAttribute("data-todo-id")).toBe("2");
+  });
+
+  it("groups its columns by project, with the status to pick again", async () => {
+    const { slot } = renderPage([...queue(), urgentApprove]);
+    await slot.findByText("Waiting now");
+    showBoard(slot);
+    await slot.findByText("Finished");
+    openOptions(slot);
+    const grouping = slot.getByRole("combobox", { name: "Group by" });
+    // A board without columns is a list.
+    expect(within(grouping).queryByRole("option", { name: "None" })).toBeNull();
+    fireEvent.change(grouping, { target: { value: "project" } });
+    await waitFor(() =>
+      expect(columns(slot)).toEqual([
+        ["Ops", ["Approve the production deploy"]],
+        ["Platform", ["Waiting now"]],
+      ]),
+    );
+    fireEvent.change(slot.getByRole("combobox", { name: "Sort groups" }), {
+      target: { value: "most" },
+    });
+    fireEvent.click(
+      within(slot.getByRole("group", { name: "Status" })).getByRole("button", { name: "All" }),
+    );
+    await waitFor(() =>
+      expect(columns(slot).map(([name]) => name)).toEqual(["Platform", "Ops"]),
+    );
+    // The list keeps its own grouping.
+    fireEvent.click(slot.getByRole("button", { name: "List view" }));
+    expect(slot.getByRole("combobox", { name: "Group by" })).toHaveProperty("value", "none");
+  });
+
+  it("puts the columns in the order they are dragged into, and remembers it", async () => {
+    const first = renderPage(queue());
+    await first.slot.findByText("Waiting now");
+    showBoard(first.slot);
+    await first.slot.findByText("Finished");
+    const column = (name: string) => first.slot.getByRole("region", { name });
+    const data = { setData() {}, setDragImage() {}, effectAllowed: "", dropEffect: "" };
+
+    // A card dragged over, or a file, is not a column.
+    fireEvent.drop(column("Open"), { dataTransfer: data });
+    fireEvent.dragStart(within(column("Done")).getByRole("heading", { level: 2 }), {
+      dataTransfer: data,
+    });
+    fireEvent.dragOver(column("Open"), { dataTransfer: data, clientX: -1 });
+    fireEvent.drop(column("Open"), { dataTransfer: data, clientX: -1 });
+    expect(columns(first.slot).map(([name]) => name)).toEqual(["Done", "Open", "Deferred"]);
+    openOptions(first.slot);
+    const sort = first.slot.getByRole("combobox", { name: "Sort groups" });
+    expect(sort).toHaveProperty("value", "manual");
+    cleanup();
+
+    const second = renderPage(queue());
+    await second.slot.findByText("Finished");
+    expect(columns(second.slot).map(([name]) => name)).toEqual(["Done", "Open", "Deferred"]);
+    openOptions(second.slot);
+    fireEvent.change(second.slot.getByRole("combobox", { name: "Sort groups" }), {
+      target: { value: "default" },
+    });
+    expect(columns(second.slot).map(([name]) => name)).toEqual(["Open", "Deferred", "Done"]);
+  });
+
+  it("collapses a column to a strip with its count, and remembers it", async () => {
+    const urgent = makeTodo({ id: 9, title: "Hurry", priority: "urgent", seenRevision: 0 });
+    const first = renderPage([...queue(), urgent]);
+    await first.slot.findByText("Waiting now");
+    showBoard(first.slot);
+    await first.slot.findByText("Finished");
+    fireEvent.click(first.slot.getByRole("button", { name: "Collapse Open" }));
+    expect(columns(first.slot)[0]).toEqual(["Open", []]);
+    cleanup();
+
+    const second = renderPage([...queue(), urgent]);
+    await second.slot.findByText("Finished");
+    const open = second.slot.getByRole("region", { name: "Open" });
+    // Shut, it still tells that something in it is urgent and new.
+    expect(open.textContent).toBe("Open21 urgent1 new");
+    fireEvent.click(within(open).getByRole("button", { name: "Expand Open" }));
+    expect(cardTitles(open)).toEqual(["Hurry", "Waiting now"]);
+  });
+
+  it("shows a linked todo alone, not on the board", async () => {
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ layout: "board" }),
+    );
+    const { slot } = renderWith(page as never, { subPath: "3" }, queue());
+    await slot.findByText("Finished");
+    expect(cardTitles(slot.container)).toEqual(["Finished"]);
+    expect(slot.queryByRole("region", { name: "Open" })).toBeNull();
   });
 });
 
@@ -1462,6 +1815,7 @@ describe("deferring a todo", () => {
     // The server tells every client when the queue changes.
     await slot.behavior.emitRealtime("todos-changed", {});
 
+    openOptions(slot);
     const status = within(slot.getByRole("group", { name: "Status" }));
     await waitFor(() => {
       expect(countOn(status.getByRole("button", { name: "Deferred" }))).toBe("1");
@@ -1518,6 +1872,7 @@ describe("counts and grouping", () => {
     const { slot } = renderPage(mixed);
     await slot.findByText("Approve the production deploy");
 
+    openOptions(slot);
     const status = within(slot.getByRole("group", { name: "Status" }));
     expect(
       ["Open", "Deferred", "Done", "All"].map((name) =>
@@ -1542,6 +1897,7 @@ describe("counts and grouping", () => {
     const { slot } = renderPage(mixed);
     await slot.findByText("Approve the production deploy");
 
+    openOptions(slot);
     fireEvent.click(
       within(slot.getByRole("group", { name: "Priority" })).getByRole("button", {
         name: "Urgent",
@@ -1556,14 +1912,16 @@ describe("counts and grouping", () => {
     // A filter's own values keep showing what picking them would give.
     const priorities = within(slot.getByRole("group", { name: "Priority" }));
     expect(countOn(priorities.getByRole("button", { name: "High" }))).toBe("1");
-    expect(slot.getByRole("combobox", { name: "Project" }).textContent).toContain("Ops (1)");
+    const projects = within(slot.getByRole("group", { name: "Projects" }));
+    expect(countOn(projects.getByText("Ops").parentElement!)).toBe("1");
   });
 
   it("groups by project, keeping each card's thread", async () => {
     const { slot } = renderPage(mixed);
     await slot.findByText("Approve the production deploy");
 
-    fireEvent.change(slot.getByRole("combobox", { name: "Group" }), {
+    openOptions(slot);
+    fireEvent.change(slot.getByRole("combobox", { name: "Group by" }), {
       target: { value: "project" },
     });
 
@@ -2964,6 +3322,7 @@ describe("replying to selected text", () => {
     });
     const { slot, backend } = renderPage([closed]);
     await slot.findByText("Nothing is waiting on you.");
+    openOptions(slot);
     fireEvent.click(
       within(slot.getByRole("group", { name: "Status" })).getByRole("button", { name: "Done" }),
     );
