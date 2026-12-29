@@ -872,6 +872,7 @@ export function QueueView({
             setOpenedId(todo.id);
           }}
           onOpenThread={actions.openThread}
+          onReply={actions.ask}
         />
         {more > 0 ? (
           <button

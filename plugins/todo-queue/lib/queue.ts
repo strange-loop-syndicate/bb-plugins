@@ -356,6 +356,25 @@ function closingEvent(todo: Todo): Pick<FeedEvent, "kind" | "entry"> | null {
     : { kind: "withdraw", entry: { ...at, by: "agent", text } };
 }
 
+/** The user's text in parts: the options they picked, and the rest. */
+export function splitChoices(
+  text: string,
+  todo: Todo,
+): { choice: boolean; text: string }[] {
+  const labels = todo.questions
+    .flatMap((question) => question.options.map((option) => option.label))
+    // The longest first, so "Approve later" is not read as "Approve".
+    .sort((a, b) => b.length - a.length)
+    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"));
+  if (labels.length === 0) return [{ choice: false, text }];
+  // An answer is recorded as "label" or "label — note" on a line of its own.
+  const picked = new RegExp(`^(${labels.join("|")})(?= — |$)`, "gmu");
+  return text
+    .split(picked)
+    .map((part, index) => ({ choice: index % 2 === 1, text: part }))
+    .filter((part) => part.text !== "");
+}
+
 /** Everything that happened to the todos, newest first. */
 export function feedOf(todos: readonly Todo[]): FeedEvent[] {
   return todos
@@ -385,8 +404,9 @@ export function feedOf(todos: readonly Todo[]): FeedEvent[] {
       ];
       // Newest first, and the later one first within one moment.
       const ordered = events
-        .map(({ kind, entry }, index) => ({
-          key: `${todo.id}:${index}`,
+        .map(({ kind, entry }) => ({
+          // Not the place in the list: a row being replied to must stay itself.
+          key: `${todo.id}:${kind}:${entry.atMs}`,
           todo,
           kind,
           entry: unquoted(entry),

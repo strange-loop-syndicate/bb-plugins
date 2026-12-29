@@ -11,6 +11,7 @@ import {
   setCollapsed,
   relativeTime,
   sortTodos,
+  splitChoices,
   type QueueView,
   foldAllTodos,
   foldTodo,
@@ -307,6 +308,29 @@ describe("the board", () => {
     expect(parseView({ layout: "table" }).layout).toBe("list");
     // A board always has columns.
     expect(parseView({ boardGroup: "none" }).boardGroup).toBe("status");
+  });
+});
+
+describe("splitChoices", () => {
+  const picked = (text: string) =>
+    splitChoices(text, makeTodo())
+      .filter((part) => part.choice)
+      .map((part) => part.text);
+
+  it("finds the option the user picked, not the same words in a sentence", () => {
+    expect(splitChoices("pg-boss — after 6pm", makeTodo())).toEqual([
+      { choice: true, text: "pg-boss" },
+      { choice: false, text: " — after 6pm" },
+    ]);
+    expect(picked("pg-boss\nBullMQ — if it must")).toEqual(["pg-boss", "BullMQ"]);
+    expect(picked("pg-boss is fine")).toEqual([]);
+    expect(picked("Why not pg-boss")).toEqual([]);
+  });
+
+  it("leaves the text whole when the todo has no options", () => {
+    expect(splitChoices("Yes", makeTodo({ questions: [] }))).toEqual([
+      { choice: false, text: "Yes" },
+    ]);
   });
 });
 

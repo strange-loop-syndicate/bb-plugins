@@ -213,6 +213,24 @@ function countOn(control: HTMLElement): string | null {
 
 type Slot = ReturnType<typeof renderPage>["slot"];
 
+/** Select the whole of a text node's text, as a drag over it would. */
+function select(element: HTMLElement, text: string) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node !== null && !(node.textContent ?? "").includes(text)) node = walker.nextNode();
+  if (node === null) throw new Error(`no text node with "${text}"`);
+  const start = (node.textContent ?? "").indexOf(text);
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, start + text.length);
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  act(() => {
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+}
+
 /** Open the panel behind the toolbar's "..." button. */
 function openOptions(slot: Slot): HTMLElement {
   fireEvent.click(slot.getByRole("button", { name: /^View options/u }));
@@ -1113,6 +1131,91 @@ describe("the feed", () => {
     const second = renderPage(queue());
     await second.slot.findByText("Too late");
     expect(rows(second.slot)).toEqual(all);
+  });
+
+  it("sets the option the user picked apart from their note", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot } = renderPage([
+      makeTodo({
+        status: "answered",
+        closedAtMs: 5_000,
+        answers: [{ option: 2, optionLabel: "BullMQ", text: "we have Redis" }],
+      }),
+    ]);
+    const choice = await slot.findByText("BullMQ");
+    expect(choice.closest("strong")?.textContent).toBe("BullMQ");
+    expect(choice.closest("p")?.textContent).toBe("BullMQ — we have Redis");
+  });
+
+  it("replies to a row's message, or to the text selected in it", async () => {
+    const { slot, backend } = renderPage(queue());
+    await slot.findByText("Waiting now");
+    showFeed(slot);
+    const closed = (await slot.findByText("Too late")).closest("li")!;
+    fireEvent.click(within(closed).getByRole("button", { name: "Reply" }));
+    let box = within(closed).getByRole("dialog", { name: "Reply about todo 2" });
+    const type = (text: string) => {
+      const field = within(box).getByRole("textbox", { name: "Your reply" });
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.click(within(box).getByRole("button", { name: "Send" }));
+    };
+    type("Tomorrow then?");
+    await waitFor(() => expect(backend.asked).toHaveLength(1));
+    expect(backend.asked[0]).toEqual({ id: 2, text: "> Too late\n\nTomorrow then?" });
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+
+    const note = slot.getByText("Which ones?").closest("li")!;
+    select(note, "Which");
+    fireEvent.click(
+      await within(note).findByRole("button", { name: "Reply to the selected text" }),
+    );
+    box = within(note).getByRole("dialog", { name: "Reply about todo 1" });
+    type("All of them");
+    await waitFor(() => expect(backend.asked).toHaveLength(2));
+    expect(backend.asked[1]).toEqual({ id: 1, text: "> Which\n\nAll of them" });
+    document.getSelection()?.removeAllRanges();
+  });
+
+  it("opens and folds a long message with a click on it", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const long = `Start ${"and on it goes ".repeat(30)}`.trim();
+    const { slot } = renderPage([
+      makeTodo({
+        createdAtMs: 1,
+        history: [historyEntry({ by: "user", kind: "note", text: `${long}\nhttps://example.com/a` })],
+      }),
+    ]);
+    const body = await slot.findByText(/^Start and on/u);
+    fireEvent.click(body);
+    expect(slot.getByRole("button", { name: "Less" })).toBeTruthy();
+    fireEvent.click(body);
+    expect(slot.getByRole("button", { name: "More" })).toBeTruthy();
+    // A link still is a link, and selecting text is not a click on it.
+    fireEvent.click(slot.getByRole("link", { name: /example\.com/u }));
+    expect(slot.getByRole("button", { name: "More" })).toBeTruthy();
+    select(body, "and on");
+    fireEvent.click(body);
+    expect(slot.getByRole("button", { name: "More" })).toBeTruthy();
+    document.getSelection()?.removeAllRanges();
+  });
+
+  it("says beside each title where the todo stands now", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot } = renderPage([
+      makeTodo({ id: 1, createdAtMs: 5 }),
+      makeTodo({ id: 2, createdAtMs: 4, deferredUntilMs: Date.now() + 3_600_000 }),
+      makeTodo({ id: 3, createdAtMs: 3, status: "answered" }),
+      makeTodo({ id: 4, createdAtMs: 2, status: "dismissed" }),
+      makeTodo({ id: 5, createdAtMs: 1, status: "withdrawn" }),
+    ]);
+    await slot.findByRole("list", { name: "Feed" });
+    expect(slot.getAllByTestId("todo-state").map((chip) => chip.textContent)).toEqual([
+      "Open",
+      "Deferred",
+      "Answered",
+      "Dismissed",
+      "Withdrawn",
+    ]);
   });
 
   it("opens the todo of a row in a modal, and goes back to the row", async () => {
@@ -3355,24 +3458,6 @@ describe("switches in the settings", () => {
 
 
 describe("replying to selected text", () => {
-  /** Select the whole of a text node's text, as a drag over it would. */
-  function select(element: HTMLElement, text: string) {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode();
-    while (node !== null && !(node.textContent ?? "").includes(text)) node = walker.nextNode();
-    if (node === null) throw new Error(`no text node with "${text}"`);
-    const start = (node.textContent ?? "").indexOf(text);
-    const range = document.createRange();
-    range.setStart(node, start);
-    range.setEnd(node, start + text.length);
-    const selection = document.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    act(() => {
-      document.dispatchEvent(new Event("selectionchange"));
-    });
-  }
-
   afterEach(() => document.getSelection()?.removeAllRanges());
 
   it("sends a reply about text in the details straight to the thread", async () => {

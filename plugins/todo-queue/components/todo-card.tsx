@@ -91,8 +91,8 @@ const PRIORITY_TONE: Record<TodoPriority, string> = {
 
 // Green for the recommended option and an answered todo, made from the host's
 // success colour, so it follows the light and the dark theme alike.
-const GOOD_BORDER = "border-[color-mix(in_oklch,var(--success)_45%,transparent)]";
-const GOOD_FILL = "bg-[color-mix(in_oklch,var(--success)_14%,transparent)]";
+export const GOOD_BORDER = "border-[color-mix(in_oklch,var(--success)_45%,transparent)]";
+export const GOOD_FILL = "bg-[color-mix(in_oklch,var(--success)_14%,transparent)]";
 const GOOD_WASH = "bg-[color-mix(in_oklch,var(--success)_7%,transparent)]";
 
 // A light amber tint for the recommendation; faint enough for either theme.
@@ -100,7 +100,7 @@ const WARM_BORDER = "border-amber-500/35";
 const WARM_LINE = "bg-amber-500/35";
 const WARM_FILL = "bg-amber-400/15";
 
-function Pill({ className, children }: { className?: string; children: ReactNode }) {
+export function Pill({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <span
       className={cn(
@@ -1373,17 +1373,24 @@ function looksLong(text: string): boolean {
   return text.length > LONG_ACTIVITY_CHARS || lines > LONG_ACTIVITY_LINES;
 }
 
+/** What keeps its own click inside a message, widgets included. */
+const CONTROLS =
+  "a, button, input, select, textarea, label, summary, img, svg, [role]";
+
 /** What one entry says. A long one shows its first lines, with More for the rest. */
 export function ClampedEntry({
   todo,
   entry,
   links,
   render,
+  roomy = false,
 }: {
   todo: Todo;
   entry: EntryContent;
   links: LinkContext;
   render(text: string): ReactNode;
+  /** The message is the main thing: larger text, and a click on it folds it. */
+  roomy?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -1406,12 +1413,23 @@ export function ClampedEntry({
   }, [text, expanded]);
 
   const long = overflows ?? looksLong(text);
+  const toggles = roomy && (long || expanded);
+  const toggleOnClick = (event: MouseEvent<HTMLElement>) => {
+    const control = (event.target as Element).closest(CONTROLS);
+    if (control !== null && event.currentTarget.contains(control)) return;
+    // The end of a drag over text is a click too.
+    if (document.getSelection()?.isCollapsed === false) return;
+    setExpanded((value) => !value);
+  };
   return (
     <>
       <div
         ref={body}
+        // More and Less do the same for the keyboard.
+        onClick={toggles ? toggleOnClick : undefined}
         className={cn(
           "mt-0.5",
+          toggles ? "cursor-pointer" : "",
           expanded ? "" : "max-h-[3.75rem] overflow-hidden",
           // The fade says there is more below the cut.
           !expanded && long
@@ -1424,7 +1442,7 @@ export function ClampedEntry({
           entry={entry}
           links={links}
           render={render}
-          className={SOFT_LATEST}
+          className={roomy ? SOFT_HISTORY : SOFT_LATEST}
         />
       </div>
       {long || expanded ? (
@@ -1432,7 +1450,10 @@ export function ClampedEntry({
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((value) => !value)}
-          className="mt-0.5 cursor-pointer rounded font-medium text-foreground underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          className={cn(
+            "cursor-pointer rounded font-medium text-foreground underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            roomy ? "mt-2" : "mt-0.5",
+          )}
         >
           {expanded ? "Less" : "More"}
         </button>
