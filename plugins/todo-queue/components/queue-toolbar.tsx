@@ -9,12 +9,14 @@ import {
   DEFAULT_VIEW,
   GROUP_KEYS,
   GROUP_LABELS,
+  LAYOUTS,
   SORT_KEYS,
   SORT_LABELS,
   STATUS_LABELS,
   VIEW_STATUSES,
   countActiveFilters,
   type FacetCounts,
+  type Layout,
   type QueueView,
   type ViewStatus,
 } from "@/lib/queue";
@@ -41,6 +43,13 @@ function Count({ value }: { value: number }) {
     </span>
   );
 }
+
+/** One button of a joined pair or row, where one is always pressed. */
+const SEGMENT =
+  "inline-flex h-8 cursor-pointer items-center focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
+const SEGMENT_ON = "bg-state-active font-medium text-foreground";
+const SEGMENT_OFF =
+  "text-muted-foreground hover:bg-state-hover hover:text-foreground";
 
 const SELECT_CLASS =
   "h-8 min-w-0 max-w-[14rem] cursor-pointer rounded-md border border-input bg-transparent px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
@@ -94,6 +103,11 @@ function Toggle({
   );
 }
 
+const LAYOUT_INFO: Record<Layout, { label: string; icon: string }> = {
+  list: { label: "List view", icon: "ListView" },
+  board: { label: "Board view", icon: "Columns2" },
+};
+
 function toggled<T>(list: readonly T[], value: T): T[] {
   return list.includes(value)
     ? list.filter((entry) => entry !== value)
@@ -120,6 +134,7 @@ export function QueueToolbar({
   /** What each filter value would show; null until the list has loaded. */
   facets: FacetCounts | null;
 }) {
+  const board = view.layout === "board";
   const activeFilters = countActiveFilters(view);
   const [filtersOpen, setFiltersOpen] = useState(!compact || activeFilters > 0);
   const showFilters = !compact || filtersOpen;
@@ -127,29 +142,33 @@ export function QueueToolbar({
   return (
     <div className="space-y-2" role="toolbar" aria-label="Filter and sort todos">
       <div className="flex flex-wrap items-center gap-2">
-        <div
-          role="group"
-          aria-label="Status"
-          className="inline-flex overflow-hidden rounded-md border border-input"
-        >
-          {VIEW_STATUSES.map((status) => (
-            <button
-              key={status}
-              type="button"
-              aria-pressed={view.status === status}
-              onClick={() => onChange({ status })}
-              className={cn(
-                "inline-flex h-8 cursor-pointer items-center gap-1.5 px-3 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-                view.status === status
-                  ? "bg-state-active font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-state-hover hover:text-foreground",
-              )}
-            >
-              {STATUS_LABELS[status]}
-              {statusCounts === null ? null : <Count value={statusCounts[status]} />}
-            </button>
-          ))}
-        </div>
+        {/* The board's columns are the statuses. */}
+        {board ? null : (
+          <div
+            role="group"
+            aria-label="Status"
+            className="inline-flex overflow-hidden rounded-md border border-input"
+          >
+            {VIEW_STATUSES.map((status) => (
+              <button
+                key={status}
+                type="button"
+                aria-pressed={view.status === status}
+                onClick={() => onChange({ status })}
+                className={cn(
+                  SEGMENT,
+                  "gap-1.5 px-3 text-xs",
+                  view.status === status ? SEGMENT_ON : SEGMENT_OFF,
+                )}
+              >
+                {STATUS_LABELS[status]}
+                {statusCounts === null ? null : (
+                  <Count value={statusCounts[status]} />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
         <Select
           label="Sort"
           value={view.sort}
@@ -163,7 +182,7 @@ export function QueueToolbar({
             </option>
           ))}
         </Select>
-        {compact ? null : (
+        {compact || board ? null : (
           <Select
             label="Group"
             value={view.group}
@@ -207,6 +226,29 @@ export function QueueToolbar({
             Clear filters
           </Button>
         ) : null}
+        <div
+          role="group"
+          aria-label="Layout"
+          className="ml-auto inline-flex overflow-hidden rounded-md border border-input"
+        >
+          {LAYOUTS.map((layout) => (
+            <button
+              key={layout}
+              type="button"
+              aria-pressed={view.layout === layout}
+              aria-label={LAYOUT_INFO[layout].label}
+              title={LAYOUT_INFO[layout].label}
+              onClick={() => onChange({ layout })}
+              className={cn(
+                SEGMENT,
+                "w-8 justify-center",
+                view.layout === layout ? SEGMENT_ON : SEGMENT_OFF,
+              )}
+            >
+              <Icon name={LAYOUT_INFO[layout].icon} className="size-3.5" aria-hidden />
+            </button>
+          ))}
+        </div>
       </div>
 
       {showFilters ? (

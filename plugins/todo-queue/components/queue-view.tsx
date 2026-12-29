@@ -22,6 +22,7 @@ import { clearDrafts, sweepDrafts } from "@/lib/draft-store";
 import { useUiPrefs } from "@/hooks/use-ui-prefs";
 import {
   DEFAULT_VIEW,
+  boardColumns,
   countActiveFilters,
   countFacets,
   filterTodos,
@@ -39,6 +40,7 @@ import {
   type ViewStatus,
 } from "@/lib/queue";
 import { ownsKeys } from "@/lib/keys";
+import { cn } from "@/lib/utils";
 import { useKeymap } from "@/hooks/use-keymap";
 import { actionOf, keyLegend } from "../shared/keymap";
 import { parseLinkRules } from "@/lib/references";
@@ -55,6 +57,9 @@ const SEEN_AFTER_MS = 1500;
  * the todo before it was just sent: long enough to swallow a double press.
  */
 const HOLD_ENTER_MS = 600;
+
+/** Finished todos the board shows; the list has the rest. */
+const BOARD_DONE = 30;
 
 const CARD = "article[data-todo-id]";
 
@@ -181,21 +186,24 @@ export function QueueView({
   const focused = focusId !== null;
   // A thread's tab already is one thread: thread-wide filters do not apply.
   // A link to one todo looks in every status, with no filters.
-  const effectiveView = useMemo<View>(
-    () =>
-      focused
-        ? { ...DEFAULT_VIEW, status: "all", sort: view.sort === "thread" ? "priority" : view.sort, collapsed: [] }
-        : compact
-        ? {
-            ...view,
-            projectId: null,
-            threadId: null,
-            group: "none",
-            sort: view.sort === "thread" ? "priority" : view.sort,
-          }
-        : view,
-    [compact, focused, view],
-  );
+  // The board has every status, one per column, in place of groups.
+  const effectiveView = useMemo<View>(() => {
+    if (focused) {
+      return { ...DEFAULT_VIEW, status: "all", sort: view.sort === "thread" ? "priority" : view.sort, collapsed: [] };
+    }
+    const shown: View =
+      view.layout === "board" ? { ...view, status: "all", group: "none" } : view;
+    return compact
+      ? {
+          ...shown,
+          projectId: null,
+          threadId: null,
+          group: "none",
+          sort: view.sort === "thread" ? "priority" : view.sort,
+        }
+      : shown;
+  }, [compact, focused, view]);
+  const board = effectiveView.layout === "board";
 
   const { todos, truncated, error, rpc, refetch } = useTodoList({
     ...(threadId === undefined ? {} : { threadId }),
@@ -244,7 +252,7 @@ export function QueueView({
     [projectNames],
   );
 
-  const { groups, shownCount, projects, threads, facets } = useMemo(() => {
+  const { groups, shownCount, doneCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
     const filtered = focused
       ? all.filter((todo) => todo.id === focusId)
@@ -265,14 +273,21 @@ export function QueueView({
     const byLabel = (a: FilterChoice, b: FilterChoice) =>
       a.label.localeCompare(b.label);
     return {
-      groups: groupTodos(sorted, effectiveView.group, threadLabel, projectLabel),
+      groups: board
+        ? boardColumns(sorted, nowMs).map((column) =>
+            column.key === "done"
+              ? { ...column, todos: column.todos.slice(0, BOARD_DONE) }
+              : column,
+          )
+        : groupTodos(sorted, effectiveView.group, threadLabel, projectLabel),
       shownCount: sorted.length,
+      doneCount: sorted.filter((todo) => todo.status !== "open").length,
       projects: [...projectChoices.values()].sort(byLabel),
       threads: [...threadChoices.values()].sort(byLabel),
       facets:
         todos === null ? null : countFacets(all, effectiveView, threadLabel, nowMs),
     };
-  }, [todos, effectiveView, threadLabel, projectLabel, projectNames, nowMs, focused, focusId]);
+  }, [todos, effectiveView, board, threadLabel, projectLabel, projectNames, nowMs, focused, focusId]);
 
   const folded = useMemo(
     () => new Set(effectiveView.collapsed),
@@ -285,6 +300,10 @@ export function QueueView({
     .filter((group) => !isFolded(group.key))
     .flatMap((group) => group.todos);
   const onScreenKey = onScreen.map((todo) => todo.id).join(",");
+  // The same ids by column on the board; the list is one column.
+  const columnsKey = board
+    ? groups.map((group) => group.todos.map((todo) => todo.id).join(",")).join(";")
+    : onScreenKey;
   // A folded todo shows only its title, so it does not count as seen.
   const readableKey = onScreen
     .filter((todo) => focused || !isTodoFolded(effectiveView, todo.id))
@@ -394,7 +413,7 @@ export function QueueView({
   const root = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [held, setHeld] = useState({ id: 0, untilMs: 0 });
-  const selection = useRef({ id: selectedId, index: -1 });
+  const selection = useRef({ id: selectedId, placedId: selectedId, column: 0, index: -1 });
   selection.current.id = selectedId;
   const cardOf = (id: number | null) =>
     id === null
@@ -420,16 +439,23 @@ export function QueueView({
     return true;
   }, []);
   // When the selected todo leaves the list (sent, deferred, filtered out),
-  // the one that took its place is next.
+  // the one that took its place is next. On the board the same goes for a
+  // todo that moved to another column: the user goes on in the one it left.
   useEffect(() => {
-    const ids = onScreenKey === "" ? [] : onScreenKey.split(",").map(Number);
     if (selectedId === null) return;
-    const at = ids.indexOf(selectedId);
-    if (at !== -1) {
-      selection.current.index = at;
+    const place = selection.current;
+    const columns = columnsKey
+      .split(";")
+      .map((ids) => (ids === "" ? [] : ids.split(",").map(Number)));
+    const now = columns.findIndex((ids) => ids.includes(selectedId));
+    if (now !== -1 && (now === place.column || place.placedId !== selectedId)) {
+      place.placedId = selectedId;
+      place.column = now;
+      place.index = columns[now]?.indexOf(selectedId) ?? 0;
       return;
     }
-    const nextId = ids[Math.min(Math.max(selection.current.index, 0), ids.length - 1)];
+    const ids = columns[place.column] ?? [];
+    const nextId = ids[Math.min(Math.max(place.index, 0), ids.length - 1)];
     if (nextId === undefined) {
       setSelectedId(null);
       return;
@@ -441,7 +467,7 @@ export function QueueView({
     if (focused === null || focused === document.body) {
       cardOf(nextId)?.focus({ preventScroll: true });
     }
-  }, [onScreenKey, selectedId]);
+  }, [columnsKey, selectedId]);
   // A link to one todo selects it once it is on screen, and again on the next
   // visit to the same todo.
   const focusShown = focused && onScreenKey === String(focusId);
@@ -496,6 +522,31 @@ export function QueueView({
     return () => document.removeEventListener("keydown", onKey);
   }, [compact, visible, hotkeys, keymap, moveSelection]);
 
+  // A link to one todo always shows all of it.
+  const foldsTodos = !focused;
+  const renderCard = (todo: Todo) => (
+    <TodoCard
+      key={todo.id}
+      todo={todo}
+      freshness={fresh.get(todo.id) ?? freshnessOf(todo)}
+      threadLabel={threadLabel(todo)}
+      projectLabel={projectNames.get(todo.projectId) ?? null}
+      showThread={!compact && effectiveView.group !== "thread"}
+      nowMs={nowMs}
+      actions={actions}
+      links={links}
+      selected={selectedId === todo.id}
+      onSelect={() => setSelectedId(todo.id)}
+      holdEnterUntilMs={held.id === todo.id ? held.untilMs : 0}
+      folded={foldsTodos && isTodoFolded(effectiveView, todo.id)}
+      onFoldChange={
+        foldsTodos
+          ? (fold) => updateView((current) => foldTodo(current, todo.id, fold))
+          : undefined
+      }
+    />
+  );
+
   const filtersActive = countActiveFilters(effectiveView) > 0;
   let body: ReactNode;
   if (todos === null) {
@@ -522,13 +573,50 @@ export function QueueView({
               : "No todos here yet."}
       </Notice>
     );
+  } else if (board) {
+    body = (
+      // The page drops its reading width while this is in it.
+      <div data-todo-board className="flex items-start gap-3 overflow-x-auto pb-1">
+        {groups.map((column) => {
+          const count = column.key === "done" ? doneCount : column.todos.length;
+          return (
+            <section
+              key={column.key}
+              aria-label={column.label ?? undefined}
+              className="min-w-64 flex-1 space-y-2 rounded-lg bg-muted/40 p-2"
+            >
+              <h2 className="flex items-center gap-2 px-1 text-xs font-medium text-muted-foreground">
+                {column.label}
+                <span className="tabular-nums opacity-60">
+                  {count}
+                  {/* The read stops at its limit, and drops finished ones first. */}
+                  {truncated && column.key === "done" ? "+" : ""}
+                </span>
+              </h2>
+              {column.todos.length === 0 ? (
+                <p className="px-1 pb-1 text-xs text-muted-foreground">None</p>
+              ) : (
+                column.todos.map(renderCard)
+              )}
+              {count > column.todos.length ? (
+                <button
+                  type="button"
+                  onClick={() => changeView({ layout: "list", status: "done" })}
+                  className={cn(FOLD_BUTTON, "px-1")}
+                >
+                  See all in the list
+                </button>
+              ) : null}
+            </section>
+          );
+        })}
+      </div>
+    );
   } else {
     const grouped = effectiveView.group !== "none";
     const ids = groups.map((group) => groupId(effectiveView.group, group.key));
     const allFolded = groups.every((group) => isFolded(group.key));
     const foldsGroups = grouped && groups.length > 1;
-    // A link to one todo always shows all of it.
-    const foldsTodos = !focused;
     const allTodosFolded = groups.every((group) =>
       group.todos.every((todo) => isTodoFolded(effectiveView, todo.id)),
     );
@@ -618,29 +706,7 @@ export function QueueView({
               )}
               {shut
                 ? null
-                : group.todos.map((todo) => (
-                    <TodoCard
-                      key={todo.id}
-                      todo={todo}
-                      freshness={fresh.get(todo.id) ?? freshnessOf(todo)}
-                      threadLabel={threadLabel(todo)}
-                      projectLabel={projectNames.get(todo.projectId) ?? null}
-                      showThread={!compact && effectiveView.group !== "thread"}
-                      nowMs={nowMs}
-                      actions={actions}
-                      links={links}
-                      selected={selectedId === todo.id}
-                      onSelect={() => setSelectedId(todo.id)}
-                      holdEnterUntilMs={held.id === todo.id ? held.untilMs : 0}
-                      folded={foldsTodos && isTodoFolded(effectiveView, todo.id)}
-                      onFoldChange={
-                        foldsTodos
-                          ? (fold) =>
-                              updateView((current) => foldTodo(current, todo.id, fold))
-                          : undefined
-                      }
-                    />
-                  ))}
+                : group.todos.map(renderCard)}
             </section>
           );
         })}
@@ -677,7 +743,7 @@ export function QueueView({
           Could not load todos: {error}
         </p>
       )}
-      {truncated ? (
+      {truncated && !board ? (
         <p className="text-xs text-muted-foreground">
           Showing the first 500 todos. Narrow the status to see the rest.
         </p>

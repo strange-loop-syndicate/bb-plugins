@@ -999,6 +999,134 @@ describe("the Todos page", () => {
   });
 });
 
+describe("the board", () => {
+  const showBoard = (slot: ReturnType<typeof renderPage>["slot"]) =>
+    fireEvent.click(slot.getByRole("button", { name: "Board view" }));
+  const columns = (slot: ReturnType<typeof renderPage>["slot"]) =>
+    slot
+      .getAllByRole("region")
+      .map((column) => [column.getAttribute("aria-label"), cardTitles(column)]);
+  const queue = () => [
+    makeTodo({ id: 1, title: "Waiting now" }),
+    makeTodo({ id: 2, title: "Set aside", deferredUntilMs: Date.now() + 3_600_000 }),
+    makeTodo({ id: 3, title: "Finished", status: "dismissed", closedAtMs: 5 }),
+  ];
+
+  it("switches between the list and a column per status, and remembers it", async () => {
+    const first = renderPage(queue());
+    await first.slot.findByText("Waiting now");
+    const list = first.slot.getByRole("button", { name: "List view" });
+    expect(list.getAttribute("aria-pressed")).toBe("true");
+    expect(cardTitles(first.slot.container)).toEqual(["Waiting now"]);
+
+    showBoard(first.slot);
+    await first.slot.findByText("Finished");
+    expect(columns(first.slot)).toEqual([
+      ["Open", ["Waiting now"]],
+      ["Deferred", ["Set aside"]],
+      ["Done", ["Finished"]],
+    ]);
+    // The columns are the statuses, so neither control has anything to do.
+    expect(first.slot.queryByRole("group", { name: "Status" })).toBeNull();
+    expect(first.slot.queryByRole("combobox", { name: "Group" })).toBeNull();
+    cleanup();
+
+    const second = renderPage(queue());
+    await second.slot.findByText("Finished");
+    fireEvent.click(second.slot.getByRole("button", { name: "List view" }));
+    await waitFor(() =>
+      expect(cardTitles(second.slot.container)).toEqual(["Waiting now"]),
+    );
+  });
+
+  it("folds its cards, and opens one to answer it", async () => {
+    const { slot, backend } = renderPage(queue());
+    await slot.findByText("Waiting now");
+    showBoard(slot);
+    await slot.findByText("Finished");
+
+    fireEvent.click(slot.getByRole("button", { name: "Expand todo 1" }));
+    const card = slot.getByRole("article", { name: "Todo 1: Waiting now" });
+    fireEvent.click(within(card).getByRole("radio", { name: /pg-boss/ }));
+    fireEvent.click(within(card).getByRole("button", { name: "Send and dismiss" }));
+    await waitFor(() => expect(backend.answered).toHaveLength(1));
+  });
+
+  it("applies the filters to every column and says when one is empty", async () => {
+    const { slot } = renderPage(queue());
+    await slot.findByText("Waiting now");
+    showBoard(slot);
+    await slot.findByText("Finished");
+
+    fireEvent.change(slot.getByRole("searchbox"), { target: { value: "finished" } });
+    expect(columns(slot)).toEqual([
+      ["Open", []],
+      ["Deferred", []],
+      ["Done", ["Finished"]],
+    ]);
+    expect(slot.getAllByText("None")).toHaveLength(2);
+  });
+
+  it("shows the newest finished todos only and says how many there are", async () => {
+    const { slot } = renderPage([
+      makeTodo({ id: 1, title: "Waiting now" }),
+      ...Array.from({ length: 33 }, (_, index) =>
+        makeTodo({
+          id: 10 + index,
+          title: `Finished ${index}`,
+          status: "answered",
+          closedAtMs: index,
+        }),
+      ),
+    ]);
+    await slot.findByText("Waiting now");
+    showBoard(slot);
+    await slot.findByText("Finished 32");
+
+    const done = slot.getByRole("region", { name: "Done" });
+    expect(cardTitles(done)).toHaveLength(30);
+    expect(cardTitles(done).at(-1)).toBe("Finished 3");
+    expect(within(done).getByRole("heading", { level: 2 }).textContent).toBe("Done33");
+    fireEvent.click(within(done).getByRole("button", { name: "See all in the list" }));
+    await waitFor(() => expect(cardTitles(slot.container)).toHaveLength(33));
+  });
+
+  it("selects the next open todo, not the one that went to Done", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, title: "First", type: "fyi", questions: titleQuestion(["Got it"]) }),
+      makeTodo({ id: 2, title: "Second", type: "fyi", questions: titleQuestion(["Got it"]) }),
+    ]);
+    backend.closeAnswered = true;
+    await slot.findByText("Second");
+    showBoard(slot);
+    await waitFor(() => expect(slot.getAllByRole("region")).toHaveLength(3));
+    fireEvent.click(slot.getByRole("button", { name: "Expand todo 1" }));
+    const card = slot.getByRole("article", { name: "Todo 1: First" });
+    act(() => card.focus());
+    fireEvent.click(within(card).getByRole("button", { name: "Got it" }));
+
+    await waitFor(() =>
+      expect(cardTitles(slot.getByRole("region", { name: "Done" }))).toEqual(["First"]),
+    );
+    await waitFor(() =>
+      expect(
+        slot.container.querySelector("[aria-current=true]")?.getAttribute("data-todo-id"),
+      ).toBe("2"),
+    );
+  });
+
+  it("shows a linked todo alone, not on the board", async () => {
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ layout: "board" }),
+    );
+    const { slot } = renderWith(page as never, { subPath: "3" }, queue());
+    await slot.findByText("Finished");
+    expect(cardTitles(slot.container)).toEqual(["Finished"]);
+    expect(slot.queryByRole("region", { name: "Open" })).toBeNull();
+  });
+});
+
 describe("following up on a todo", () => {
   it("names the thread in the first row, beside the type and priority", async () => {
     const { slot } = renderPage([urgentApprove]);

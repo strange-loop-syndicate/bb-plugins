@@ -62,6 +62,10 @@ export const STATUS_LABELS: Record<ViewStatus, string> = {
   all: "All",
 };
 
+/** One list, or a board with a column per status. */
+export const LAYOUTS = ["list", "board"] as const;
+export type Layout = (typeof LAYOUTS)[number];
+
 /** The server list a view reads: deferred todos are open ones. */
 export function statusScope(status: ViewStatus): StatusScope {
   return status === "deferred" ? "open" : status;
@@ -69,6 +73,7 @@ export function statusScope(status: ViewStatus): StatusScope {
 
 /** Everything that decides which todos a list shows and in what order. */
 export interface QueueView {
+  layout: Layout;
   status: ViewStatus;
   /** Empty means every type. */
   types: TodoType[];
@@ -85,12 +90,15 @@ export interface QueueView {
   foldTodos: boolean;
   /** Todos the user opened or folded one by one, against `foldTodos`. */
   todoExceptions: number[];
+  /** Todos the user opened on the board, where the others stay folded. */
+  boardOpened: number[];
 }
 
 /** Folded groups remembered at most; the oldest are forgotten first. */
 export const MAX_COLLAPSED = 200;
 
 export const DEFAULT_VIEW: QueueView = {
+  layout: "list",
   status: "open",
   types: [],
   priorities: [],
@@ -102,6 +110,7 @@ export const DEFAULT_VIEW: QueueView = {
   collapsed: [],
   foldTodos: false,
   todoExceptions: [],
+  boardOpened: [],
 };
 
 function pick<T extends string>(
@@ -117,11 +126,19 @@ function pickMany<T extends string>(value: unknown, allowed: readonly T[]): T[] 
   return allowed.filter((candidate) => value.includes(candidate));
 }
 
+function pickIds(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is number => Number.isInteger(entry))
+    .slice(-MAX_COLLAPSED);
+}
+
 /** Rebuild a view from stored JSON, dropping anything unrecognised. */
 export function parseView(raw: unknown): QueueView {
   if (typeof raw !== "object" || raw === null) return DEFAULT_VIEW;
   const stored = raw as Record<string, unknown>;
   return {
+    layout: pick(stored.layout, LAYOUTS, DEFAULT_VIEW.layout),
     status: pick(stored.status, VIEW_STATUSES, DEFAULT_VIEW.status),
     types: pickMany(stored.types, TODO_TYPES),
     priorities: pickMany(stored.priorities, TODO_PRIORITIES),
@@ -136,21 +153,26 @@ export function parseView(raw: unknown): QueueView {
           .slice(-MAX_COLLAPSED)
       : [],
     foldTodos: stored.foldTodos === true,
-    todoExceptions: Array.isArray(stored.todoExceptions)
-      ? stored.todoExceptions
-          .filter((entry): entry is number => Number.isInteger(entry))
-          .slice(-MAX_COLLAPSED)
-      : [],
+    todoExceptions: pickIds(stored.todoExceptions),
+    boardOpened: pickIds(stored.boardOpened),
   };
 }
 
 /** Whether a todo shows only its top lines. */
 export function isTodoFolded(view: QueueView, id: number): boolean {
+  if (view.layout === "board") return !view.boardOpened.includes(id);
   return view.foldTodos !== view.todoExceptions.includes(id);
 }
 
 /** Fold one todo or open it, leaving the others as they are. */
 export function foldTodo(view: QueueView, id: number, folded: boolean): QueueView {
+  if (view.layout === "board") {
+    const opened = view.boardOpened.filter((entry) => entry !== id);
+    return {
+      ...view,
+      boardOpened: folded ? opened : [...opened, id].slice(-MAX_COLLAPSED),
+    };
+  }
   const others = view.todoExceptions.filter((entry) => entry !== id);
   return {
     ...view,
@@ -392,6 +414,30 @@ export function groupTodos(
     key,
     label,
     todos: members,
+  }));
+}
+
+/**
+ * Split an already sorted list into the board's columns. An empty column
+ * stays. Done has the todo finished last on top, whatever the sort.
+ */
+export function boardColumns(todos: readonly Todo[], nowMs: number): TodoGroup[] {
+  const columns: Record<"open" | "deferred" | "done", Todo[]> = {
+    open: [],
+    deferred: [],
+    done: [],
+  };
+  for (const todo of todos) {
+    if (todo.status !== "open") columns.done.push(todo);
+    else if (isDeferred(todo, nowMs)) columns.deferred.push(todo);
+    else columns.open.push(todo);
+  }
+  const closedAt = (todo: Todo) => todo.closedAtMs ?? todo.updatedAtMs;
+  columns.done.sort((a, b) => closedAt(b) - closedAt(a));
+  return (["open", "deferred", "done"] as const).map((key) => ({
+    key,
+    label: STATUS_LABELS[key],
+    todos: columns[key],
   }));
 }
 

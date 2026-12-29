@@ -1,5 +1,6 @@
 import {
   DEFAULT_VIEW,
+  boardColumns,
   countActiveFilters,
   filterTodos,
   MAX_COLLAPSED,
@@ -211,5 +212,59 @@ describe("relativeTime", () => {
     expect(relativeTime(now - 5 * 60_000, now)).toBe("5m ago");
     expect(relativeTime(now - 3 * 3_600_000, now)).toBe("3h ago");
     expect(relativeTime(now - 2 * 86_400_000, now)).toBe("2d ago");
+  });
+});
+
+describe("the board", () => {
+  const board = view({ layout: "board" });
+
+  it("splits todos into open, deferred and done, and keeps empty columns", () => {
+    const columns = boardColumns(
+      [
+        makeTodo({ id: 1 }),
+        makeTodo({ id: 2, deferredUntilMs: NOW + 1 }),
+        makeTodo({ id: 3, status: "dismissed" }),
+        makeTodo({ id: 4 }),
+      ],
+      NOW,
+    );
+    expect(columns.map(({ key, todos }) => [key, ids(todos)])).toEqual([
+      ["open", [1, 4]],
+      ["deferred", [2]],
+      ["done", [3]],
+    ]);
+    expect(boardColumns([], NOW).map((column) => column.label)).toEqual([
+      "Open",
+      "Deferred",
+      "Done",
+    ]);
+  });
+
+  it("puts the todo finished last on top of Done", () => {
+    const done = boardColumns(
+      [
+        makeTodo({ id: 1, status: "answered", priority: "urgent", closedAtMs: 100 }),
+        makeTodo({ id: 2, status: "answered", closedAtMs: 300 }),
+        makeTodo({ id: 3, status: "withdrawn", closedAtMs: 200 }),
+      ],
+      NOW,
+    )[2];
+    expect(ids(done?.todos ?? [])).toEqual([2, 3, 1]);
+  });
+
+  it("starts every todo folded and leaves the list's folds alone", () => {
+    expect(isTodoFolded(board, 1)).toBe(true);
+    const opened = foldTodo(board, 1, false);
+    expect(isTodoFolded(opened, 1)).toBe(false);
+    expect(isTodoFolded(opened, 2)).toBe(true);
+    expect(isTodoFolded(foldTodo(opened, 1, true), 1)).toBe(true);
+    expect(isTodoFolded({ ...foldTodo(opened, 1, true), layout: "list" }, 1)).toBe(false);
+  });
+
+  it("is remembered, and a view stored before it is a list", () => {
+    const stored = foldTodo(board, 7, false);
+    expect(parseView(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
+    expect(parseView({ status: "open" }).layout).toBe("list");
+    expect(parseView({ layout: "table" }).layout).toBe("list");
   });
 });
