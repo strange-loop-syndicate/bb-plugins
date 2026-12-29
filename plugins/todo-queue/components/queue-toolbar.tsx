@@ -177,6 +177,7 @@ function Toggle({
 const LAYOUT_INFO: Record<Layout, { label: string; icon: string }> = {
   list: { label: "List view", icon: "ListView" },
   board: { label: "Board view", icon: "Columns2" },
+  feed: { label: "Feed view", icon: "News01" },
 };
 
 function toggled<T>(list: readonly T[], value: T): T[] {
@@ -209,12 +210,14 @@ export function QueueToolbar({
   folds: ReactNode;
 }) {
   const board = view.layout === "board";
-  // Columns per status show every status.
-  const picksStatus = !board || view.group !== "status";
+  const feed = view.layout === "feed";
+  // Columns per status show every status, and so does the feed.
+  const picksStatus = !feed && (!board || view.group !== "status");
   // The search box is in sight; what the panel hides is counted on its button.
   const hidden =
     countActiveFilters({ ...view, query: "" }) +
     (picksStatus && view.status !== DEFAULT_VIEW.status ? 1 : 0);
+  const clearable = hidden > 0 || view.query !== "";
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -338,7 +341,7 @@ export function QueueToolbar({
               labels={GROUP_LABELS}
               onChange={(boardGroup) => onChange({ boardGroup })}
             />
-          ) : compact ? null : (
+          ) : compact || feed ? null : (
             <Select
               label="Group by"
               value={view.group}
@@ -356,13 +359,15 @@ export function QueueToolbar({
               onChange={(groupSort) => onChange({ groupSort })}
             />
           )}
-          <Select
-            label="Sort todos"
-            value={view.sort}
-            choices={SORT_KEYS.filter((key) => !compact || key !== "thread")}
-            labels={SORT_LABELS}
-            onChange={(sort) => onChange({ sort })}
-          />
+          {feed ? null : (
+            <Select
+              label="Sort todos"
+              value={view.sort}
+              choices={SORT_KEYS.filter((key) => !compact || key !== "thread")}
+              labels={SORT_LABELS}
+              onChange={(sort) => onChange({ sort })}
+            />
+          )}
           <Field label="Type">
             <div role="group" aria-label="Type" className="flex flex-wrap gap-1">
               {TODO_TYPES.map((type) => (
@@ -419,28 +424,30 @@ export function QueueToolbar({
               />
             </>
           )}
-          <div className="flex flex-wrap items-center gap-3 border-t border-border pt-2.5">
-            {folds}
-            {hidden > 0 || view.query !== "" ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="ml-auto text-muted-foreground"
-                onClick={() =>
-                  onChange({
-                    status: DEFAULT_VIEW.status,
-                    types: DEFAULT_VIEW.types,
-                    priorities: DEFAULT_VIEW.priorities,
-                    projectIds: DEFAULT_VIEW.projectIds,
-                    threadIds: DEFAULT_VIEW.threadIds,
-                    query: DEFAULT_VIEW.query,
-                  })
-                }
-              >
-                Clear filters
-              </Button>
-            ) : null}
-          </div>
+          {folds === null && !clearable ? null : (
+            <div className="flex flex-wrap items-center gap-3 border-t border-border pt-2.5">
+              {folds}
+              {clearable ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="ml-auto text-muted-foreground"
+                  onClick={() =>
+                    onChange({
+                      status: DEFAULT_VIEW.status,
+                      types: DEFAULT_VIEW.types,
+                      priorities: DEFAULT_VIEW.priorities,
+                      projectIds: DEFAULT_VIEW.projectIds,
+                      threadIds: DEFAULT_VIEW.threadIds,
+                      query: DEFAULT_VIEW.query,
+                    })
+                  }
+                >
+                  Clear filters
+                </Button>
+              ) : null}
+            </div>
+          )}
         </div>
       ) : null}
     </div>

@@ -1,6 +1,7 @@
 import {
   DEFAULT_VIEW,
   countActiveFilters,
+  feedOf,
   filterTodos,
   MAX_COLLAPSED,
   groupId,
@@ -16,7 +17,7 @@ import {
   isTodoFolded,
 } from "../lib/queue";
 import type { Todo } from "../shared/model";
-import { makeTodo } from "./fixtures";
+import { historyEntry, makeTodo } from "./fixtures";
 
 const label = (todo: Todo) => todo.threadTitle ?? "";
 const project = (todo: Todo) => `Project ${todo.projectId}`;
@@ -306,5 +307,101 @@ describe("the board", () => {
     expect(parseView({ layout: "table" }).layout).toBe("list");
     // A board always has columns.
     expect(parseView({ boardGroup: "none" }).boardGroup).toBe("status");
+  });
+});
+
+describe("feedOf", () => {
+  const told = (list: Todo[]) =>
+    feedOf(list).map((event) => [event.todo.id, event.kind, event.entry.atMs]);
+
+  it("lists what happened to every todo, newest first", () => {
+    const list = [
+      makeTodo({
+        id: 1,
+        createdAtMs: 100,
+        history: [
+          historyEntry({ atMs: 300 }),
+          historyEntry({ atMs: 500, by: "user", kind: "note", text: "Why?" }),
+        ],
+      }),
+      makeTodo({
+        id: 2,
+        createdAtMs: 200,
+        history: [historyEntry({ atMs: 400, kind: "reply", text: "Because" })],
+      }),
+    ];
+    expect(told(list)).toEqual([
+      [1, "note", 500],
+      [2, "reply", 400],
+      [1, "update", 300],
+      [2, "filed", 200],
+      [1, "filed", 100],
+    ]);
+  });
+
+  it("puts the later of two entries of one moment on top", () => {
+    const todo = makeTodo({
+      createdAtMs: 100,
+      history: [historyEntry({ atMs: 100 }), historyEntry({ atMs: 100, kind: "reply" })],
+    });
+    expect(told([todo]).map(([, kind]) => kind)).toEqual(["reply", "update", "filed"]);
+  });
+
+  it("tells how a todo was closed, which its history leaves out", () => {
+    const image = { path: "a.png", name: "a.png", mimeType: "image/png", sourceProjectId: null };
+    const [answer] = feedOf([
+      makeTodo({
+        status: "answered",
+        closedAtMs: 9_000,
+        answers: [
+          { option: 1, optionLabel: "pg-boss", text: "after 6pm", images: [image] },
+        ],
+      }),
+    ]);
+    expect(answer).toMatchObject({ kind: "answer", entry: { atMs: 9_000, by: "user" } });
+    expect(answer!.entry.text).toBe("pg-boss — after 6pm");
+    expect(answer!.entry.images).toEqual([image]);
+
+    const closed = (status: "dismissed" | "withdrawn", closeReason: string | null) =>
+      feedOf([makeTodo({ status, closedAtMs: 9_000, closeReason })])[0];
+    expect(closed("dismissed", null)).toMatchObject({
+      kind: "dismiss",
+      entry: { by: "user", text: "" },
+    });
+    expect(closed("withdrawn", "Not needed")).toMatchObject({
+      kind: "withdraw",
+      entry: { by: "agent", text: "Not needed" },
+    });
+  });
+
+  it("leaves out a quoted question only where the title says the same", () => {
+    const text = (quoted: string) =>
+      feedOf([
+        makeTodo({
+          createdAtMs: 100,
+          history: [
+            historyEntry({ by: "user", kind: "answer", text: `> ${quoted}\npg-boss` }),
+          ],
+        }),
+      ])[0]!.entry.text;
+    expect(text("Pick the queue backend")).toBe("pg-boss");
+    expect(text("Pick a backend")).toBe("> Pick a backend\npg-boss");
+  });
+
+  it("marks the agent's newest entry of a todo the user has not seen", () => {
+    const history = [
+      historyEntry({ atMs: 300 }),
+      historyEntry({ atMs: 400, kind: "reply" }),
+      historyEntry({ atMs: 500, by: "user", kind: "note" }),
+    ];
+    const marked = (todo: Todo) =>
+      feedOf([todo]).filter((event) => event.unseen).map((event) => event.kind);
+    expect(marked(makeTodo({ createdAtMs: 100, history, replyUnseen: true }))).toEqual(["reply"]);
+    expect(marked(makeTodo({ createdAtMs: 100, history }))).toEqual([]);
+    expect(marked(makeTodo({ seenRevision: 0 }))).toEqual(["filed"]);
+  });
+
+  it("is a layout the view remembers", () => {
+    expect(parseView({ layout: "feed" }).layout).toBe("feed");
   });
 });

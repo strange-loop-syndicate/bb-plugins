@@ -604,7 +604,7 @@ describe("the Todos page", () => {
     const toolbar = within(slot.getByRole("toolbar"));
     expect(
       toolbar.getAllByRole("button").map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["View options", "List view", "Board view"]);
+    ).toEqual(["View options", "List view", "Board view", "Feed view"]);
     expect(toolbar.queryAllByRole("combobox")).toHaveLength(0);
     expect(slot.queryByRole("button", { name: "Collapse todos" })).toBeNull();
 
@@ -1060,6 +1060,103 @@ describe("the Todos page", () => {
     expect(slot.inspection.navigateCalls).toEqual([
       { method: "toThread", threadId: "thr_a" },
     ]);
+  });
+});
+
+describe("the feed", () => {
+  const showFeed = (slot: Slot) =>
+    fireEvent.click(slot.getByRole("button", { name: "Feed view" }));
+  const rows = (slot: Slot) =>
+    within(slot.getByRole("list", { name: "Feed" }))
+      .getAllByRole("listitem")
+      .map((row) => `${row.getAttribute("data-kind")} ${row.getAttribute("data-todo")}`);
+  const queue = () => [
+    makeTodo({
+      id: 1,
+      title: "Waiting now",
+      createdAtMs: 100,
+      history: [
+        historyEntry({ atMs: 400, text: "Numbers are **in**" }),
+        historyEntry({ atMs: 600, by: "user", kind: "note", text: "Which ones?" }),
+      ],
+    }),
+    makeTodo({
+      id: 2,
+      title: "Finished",
+      type: "review",
+      status: "dismissed",
+      createdAtMs: 200,
+      closedAtMs: 500,
+      closeReason: "Too late",
+    }),
+  ];
+
+  it("lists messages and updates of open and finished todos, and is remembered", async () => {
+    const first = renderPage(queue());
+    await first.slot.findByText("Waiting now");
+    showFeed(first.slot);
+    await first.slot.findByText("Too late");
+    const all = ["note 1", "dismiss 2", "update 1", "filed 2", "filed 1"];
+    expect(rows(first.slot)).toEqual(all);
+    expect(first.slot.getByText("Which ones?")).toBeTruthy();
+    expect(first.slot.queryAllByRole("article")).toHaveLength(0);
+
+    // The order is the time and every status shows: nothing to group or sort.
+    const panel = openOptions(first.slot);
+    expect(within(panel).queryByRole("group", { name: "Status" })).toBeNull();
+    expect(within(panel).queryAllByRole("combobox")).toHaveLength(0);
+    fireEvent.click(within(panel).getByRole("button", { name: /^Review/u }));
+    expect(rows(first.slot)).toEqual(["dismiss 2", "filed 2"]);
+    fireEvent.click(within(panel).getByRole("button", { name: "Clear filters" }));
+    cleanup();
+
+    const second = renderPage(queue());
+    await second.slot.findByText("Too late");
+    expect(rows(second.slot)).toEqual(all);
+  });
+
+  it("opens the todo of a row in a modal, and goes back to the row", async () => {
+    const { slot } = renderPage(queue());
+    await slot.findByText("Waiting now");
+    showFeed(slot);
+    await slot.findByText("Too late");
+    const [newest] = slot.getAllByRole("button", { name: "Open todo 1: Waiting now" });
+    newest!.focus();
+    fireEvent.click(newest!);
+    const modal = slot.getByRole("dialog", { name: "Todo #1" });
+    expect(within(modal).getAllByRole("radio").length).toBeGreaterThan(0);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(slot.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(newest);
+  });
+
+  it("marks what is unseen until its todo is opened", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, title: "Unseen one", seenRevision: 0 }),
+      makeTodo({ id: 2, title: "Seen one" }),
+    ]);
+    await slot.findByText("Unseen one");
+    showFeed(slot);
+    await waitFor(() => expect(rows(slot)).toHaveLength(2));
+    backend.seen.length = 0;
+    expect(slot.getAllByLabelText("Not seen yet")).toHaveLength(1);
+    fireEvent.click(slot.getByRole("button", { name: "Open todo 1: Unseen one" }));
+    await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 3_000 });
+  });
+
+  it("shows the newest 50 rows, and more on request", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot } = renderPage(
+      Array.from({ length: 53 }, (_, index) =>
+        makeTodo({ id: index + 1, createdAtMs: index + 1, recommendation: null }),
+      ),
+    );
+    await slot.findByRole("list", { name: "Feed" });
+    expect(rows(slot)).toHaveLength(50);
+    expect(rows(slot)[0]).toBe("filed 53");
+    fireEvent.click(slot.getByRole("button", { name: "Show 3 more" }));
+    expect(rows(slot)).toHaveLength(53);
+    expect(slot.queryByRole("button", { name: /^Show \d/u })).toBeNull();
   });
 });
 

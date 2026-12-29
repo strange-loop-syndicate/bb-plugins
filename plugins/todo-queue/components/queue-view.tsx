@@ -25,6 +25,7 @@ import {
   DEFAULT_VIEW,
   countActiveFilters,
   countFacets,
+  feedOf,
   filterTodos,
   foldAllTodos,
   foldTodo,
@@ -47,6 +48,7 @@ import { useKeymap } from "@/hooks/use-keymap";
 import { actionOf, keyLegend } from "../shared/keymap";
 import { parseLinkRules } from "@/lib/references";
 import { isUnseen, type Todo } from "../shared/model";
+import { Feed } from "./feed";
 import { QueueToolbar, type FilterChoice } from "./queue-toolbar";
 import type { LinkContext } from "./rich-text";
 import {
@@ -68,6 +70,8 @@ const HOLD_ENTER_MS = 600;
 
 /** Todos a column of the board shows at first, and adds on each request. */
 const COLUMN_STEP = 30;
+/** The same for the rows of the feed. */
+const FEED_STEP = 50;
 
 const CARD = "article[data-todo-id]";
 
@@ -213,6 +217,8 @@ export function QueueView({
         }
       : view;
     if (shown.layout === "list") return shown;
+    // The feed tells what happened to every todo, by time alone.
+    if (shown.layout === "feed") return { ...shown, group: "none", status: "all" };
     return {
       ...shown,
       group: shown.boardGroup,
@@ -220,6 +226,7 @@ export function QueueView({
     };
   }, [compact, focused, view]);
   const board = effectiveView.layout === "board";
+  const feed = effectiveView.layout === "feed";
 
   const { todos, truncated, error, rpc, refetch } = useTodoList({
     ...(threadId === undefined ? {} : { threadId }),
@@ -268,7 +275,7 @@ export function QueueView({
     [projectNames],
   );
 
-  const { groups, shownCount, projects, threads, facets } = useMemo(() => {
+  const { groups, events, shownCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
     const filtered = focused
       ? all.filter((todo) => todo.id === focusId)
@@ -291,8 +298,9 @@ export function QueueView({
     const byLabel = (a: FilterChoice, b: FilterChoice) =>
       a.label.localeCompare(b.label);
     const inThread = (choice: FilterChoice) => facets?.threads.get(choice.id) ?? 0;
+    // Rows of the feed are not cards: no groups, so nothing to select.
     const grouped = groupTodos(
-      sorted,
+      feed ? [] : sorted,
       effectiveView.group,
       threadLabel,
       projectLabel,
@@ -303,6 +311,7 @@ export function QueueView({
     return {
       // An empty column stays in its place; an empty group of a list is noise.
       groups: board ? grouped : grouped.filter((group) => group.todos.length > 0),
+      events: feed ? feedOf(filtered) : [],
       shownCount: sorted.length,
       projects: [...projectChoices.values()].sort(byLabel),
       threads: [...threadChoices.values()].sort(
@@ -310,7 +319,7 @@ export function QueueView({
       ),
       facets,
     };
-  }, [todos, effectiveView, board, threadLabel, projectLabel, projectNames, nowMs, focused, focusId]);
+  }, [todos, effectiveView, board, feed, threadLabel, projectLabel, projectNames, nowMs, focused, focusId]);
 
   const folded = useMemo(
     () => new Set(effectiveView.collapsed),
@@ -320,6 +329,7 @@ export function QueueView({
     effectiveView.group !== "none" && folded.has(groupId(effectiveView.group, key));
   // How many todos each column shows, once the user asked for more.
   const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
+  const [feedLimit, setFeedLimit] = useState(FEED_STEP);
   const limitOf = (key: string) =>
     columnLimits[groupId(effectiveView.group, key)] ?? COLUMN_STEP;
   // The cards actually rendered: a folded group shows none of its todos.
@@ -338,11 +348,13 @@ export function QueueView({
       ? groups.map((group) => [group.key, idsOf(cardsOf(group))])
       : [["all", idsOf(onScreen)]],
   );
-  // The todo the board shows in full, over its columns.
+  // The todo shown in full over the board or the feed, and what opened it.
   const [openedId, setOpenedId] = useState<number | null>(null);
-  const opened = board ? todos?.find((todo) => todo.id === openedId) : undefined;
+  const opener = useRef<HTMLElement | null>(null);
+  const opened =
+    board || feed ? todos?.find((todo) => todo.id === openedId) : undefined;
   // A folded todo shows only its title, so it does not count as seen.
-  const readableKey = board
+  const readableKey = board || feed
     ? String(opened?.id ?? "")
     : onScreen
         .filter((todo) => focused || !isTodoFolded(effectiveView, todo.id))
@@ -524,7 +536,8 @@ export function QueueView({
     return () => {
       const focused = document.activeElement;
       if (focused !== null && focused !== document.body) return;
-      cardOf(selection.current.id)?.focus({ preventScroll: true });
+      const back = cardOf(selection.current.id) ?? opener.current;
+      back?.focus({ preventScroll: true });
     };
   }, [openedId]);
   // A link to one todo selects it once it is on screen, and again on the next
@@ -722,7 +735,7 @@ export function QueueView({
     group.todos.every((todo) => isTodoFolded(effectiveView, todo.id)),
   );
   const folds =
-    shownCount === 0 ? null : (
+    shownCount === 0 || feed ? null : (
       <>
         {effectiveView.group !== "none" && groups.length > 1 ? (
           <button
@@ -843,6 +856,34 @@ export function QueueView({
         })}
       </div>
     );
+  } else if (feed) {
+    const more = events.length - feedLimit;
+    body = (
+      <>
+        <Feed
+          events={events.slice(0, feedLimit)}
+          nowMs={nowMs}
+          links={links}
+          placeLabel={(todo) =>
+            compact ? null : `${projectLabel(todo)} › ${threadLabel(todo)}`
+          }
+          onOpen={(todo, from) => {
+            opener.current = from;
+            setOpenedId(todo.id);
+          }}
+          onOpenThread={actions.openThread}
+        />
+        {more > 0 ? (
+          <button
+            type="button"
+            onClick={() => setFeedLimit((limit) => limit + FEED_STEP)}
+            className={FOLD_BUTTON}
+          >
+            Show {Math.min(more, FEED_STEP)} more
+          </button>
+        ) : null}
+      </>
+    );
   } else {
     body = groups.map((group) => (
       <section
@@ -890,7 +931,9 @@ export function QueueView({
       )}
       {truncated && !(board && effectiveView.group === "status") ? (
         <p className="text-xs text-muted-foreground">
-          Showing the first 500 todos. Narrow the status to see the rest.
+          {feed
+            ? "The feed covers 500 todos: the open ones first, then the last finished."
+            : "Showing the first 500 todos. Narrow the status to see the rest."}
         </p>
       ) : null}
       {body}

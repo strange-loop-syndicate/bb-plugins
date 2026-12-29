@@ -6,11 +6,14 @@ import {
   TODO_TYPES,
   TYPE_INFO,
   isDeferred,
+  isUnseen,
   type StatusScope,
   type Todo,
+  type TodoHistoryEntry,
   type TodoPriority,
   type TodoType,
 } from "../shared/model";
+import { imagesOf, recordAnswers } from "../server/format";
 
 export const SORT_KEYS = [
   "priority",
@@ -81,8 +84,8 @@ export const STATUS_LABELS: Record<ViewStatus, string> = {
   all: "All",
 };
 
-/** One list, or a board with a column per group. */
-export const LAYOUTS = ["list", "board"] as const;
+/** One list, a board with a column per group, or what happened, by time. */
+export const LAYOUTS = ["list", "board", "feed"] as const;
 export type Layout = (typeof LAYOUTS)[number];
 
 /** The server list a view reads: deferred todos are open ones. */
@@ -317,6 +320,85 @@ function matchesView(
       view.threadIds.includes(todo.threadId)) &&
     (query === "" || matchesQuery(todo, query, threadLabel(todo)))
   );
+}
+
+/** What a row of the feed tells: a history entry, or how a todo came or went. */
+export type FeedKind = TodoHistoryEntry["kind"] | "filed" | "dismiss" | "withdraw";
+
+export interface FeedEvent {
+  key: string;
+  todo: Todo;
+  kind: FeedKind;
+  entry: Pick<TodoHistoryEntry, "atMs" | "by" | "text" | "messageSeq" | "images">;
+  /** The agent's newest word on a todo the user has not seen since. */
+  unseen: boolean;
+}
+
+/** How a finished todo was closed: its history holds that only once reopened. */
+function closingEvent(todo: Todo): Pick<FeedEvent, "kind" | "entry"> | null {
+  if (todo.status === "open" || todo.closedAtMs === null) return null;
+  const at = { atMs: todo.closedAtMs, messageSeq: null };
+  if (todo.status === "answered") {
+    const answers = todo.answers ?? [];
+    return {
+      kind: "answer",
+      entry: {
+        ...at,
+        by: "user",
+        text: recordAnswers(todo, answers),
+        images: imagesOf(answers),
+      },
+    };
+  }
+  const text = todo.closeReason ?? "";
+  return todo.status === "dismissed"
+    ? { kind: "dismiss", entry: { ...at, by: "user", text } }
+    : { kind: "withdraw", entry: { ...at, by: "agent", text } };
+}
+
+/** Everything that happened to the todos, newest first. */
+export function feedOf(todos: readonly Todo[]): FeedEvent[] {
+  return todos
+    .flatMap((todo) => {
+      const closing = closingEvent(todo);
+      // An answer quotes what was asked; the row's title says that already.
+      const asked = `${todo.title
+        .split("\n")
+        .map((line) => `> ${line}`)
+        .join("\n")}\n`;
+      const unquoted = <T extends FeedEvent["entry"]>(entry: T): T =>
+        entry.by === "user" && entry.text.startsWith(asked)
+          ? { ...entry, text: entry.text.slice(asked.length) }
+          : entry;
+      const events: Pick<FeedEvent, "kind" | "entry">[] = [
+        {
+          kind: "filed",
+          entry: {
+            atMs: todo.createdAtMs,
+            by: "agent",
+            text: todo.recommendation ?? "",
+            messageSeq: null,
+          },
+        },
+        ...todo.history.map((entry) => ({ kind: entry.kind, entry })),
+        ...(closing === null ? [] : [closing]),
+      ];
+      // Newest first, and the later one first within one moment.
+      const ordered = events
+        .map(({ kind, entry }, index) => ({
+          key: `${todo.id}:${index}`,
+          todo,
+          kind,
+          entry: unquoted(entry),
+        }))
+        .reverse()
+        .sort((a, b) => b.entry.atMs - a.entry.atMs);
+      const latest = isUnseen(todo)
+        ? ordered.find((event) => event.entry.by === "agent")
+        : undefined;
+      return ordered.map((event) => ({ ...event, unseen: event === latest }));
+    })
+    .sort((a, b) => b.entry.atMs - a.entry.atMs);
 }
 
 /** Apply the view's filters. */
