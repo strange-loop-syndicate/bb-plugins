@@ -5,6 +5,7 @@ import {
   MAX_COLLAPSED,
   groupId,
   groupTodos,
+  moveColumn,
   parseView,
   setCollapsed,
   relativeTime,
@@ -146,6 +147,39 @@ describe("the order of groups", () => {
     expect(order("priority", "name")).toEqual(["High", "Normal", "Urgent"]);
   });
 
+  it("keeps the order the user dragged columns into", () => {
+    const at = (order: string[]) =>
+      groupTodos(todos, "priority", label, project, NOW, "manual", order).map(
+        (entry) => entry.key,
+      );
+    expect(at([])).toEqual(["urgent", "high", "normal"]);
+    expect(at(["priority:normal", "status:high", "priority:urgent"])).toEqual([
+      "normal",
+      "urgent",
+      "high",
+    ]);
+  });
+
+  it("moves a column beside another, starting from the order on screen", () => {
+    const shown = ["type:a", "type:b", "type:c"];
+    expect(moveColumn([], shown, "type:c", "type:a", false)).toEqual([
+      "type:c",
+      "type:a",
+      "type:b",
+    ]);
+    expect(moveColumn([], shown, "type:a", "type:b", true)).toEqual([
+      "type:b",
+      "type:a",
+      "type:c",
+    ]);
+    // Dropped on itself, nothing moves.
+    expect(moveColumn(shown, shown, "type:b", "type:b", true)).toEqual(shown);
+    // Another grouping's order and a column that is empty now are kept.
+    expect(
+      moveColumn(["thread:x", "type:b", "type:gone", "type:a"], ["type:b", "type:a"], "type:a", "type:b", false),
+    ).toEqual(["thread:x", "type:a", "type:b", "type:gone"]);
+  });
+
   it("shows the todo finished last first, unless another order was picked", () => {
     const finished = [
       makeTodo({ id: 1, status: "answered", createdAtMs: 1, closedAtMs: 100 }),
@@ -168,7 +202,8 @@ describe("parseView", () => {
       query: "deploy",
       projectIds: ["proj_2", "proj_1"],
       threadIds: ["thr_a"],
-      groupSort: "most",
+      groupSort: "manual",
+      columnOrder: ["project:proj_2", "project:proj_1"],
       boardGroup: "project",
       collapsed: ["thread:thr_a", "type:ask"],
       foldTodos: true,
@@ -247,8 +282,6 @@ describe("relativeTime", () => {
 });
 
 describe("the board", () => {
-  const board = view({ layout: "board" });
-
   it("splits todos into open, deferred and done, and keeps empty ones", () => {
     const byStatus = (list: Todo[]) => groupTodos(list, "status", label, project, NOW);
     expect(
@@ -266,21 +299,9 @@ describe("the board", () => {
     expect(byStatus([]).map((group) => group.label)).toEqual(["Open", "Deferred", "Done"]);
   });
 
-  it("starts every todo folded and leaves the list's folds alone", () => {
-    expect(isTodoFolded(board, 1)).toBe(true);
-    const opened = foldTodo(board, 1, false);
-    expect(isTodoFolded(opened, 1)).toBe(false);
-    expect(isTodoFolded(opened, 2)).toBe(true);
-    expect(isTodoFolded(foldTodo(opened, 1, true), 1)).toBe(true);
-    expect(isTodoFolded({ ...foldTodo(opened, 1, true), layout: "list" }, 1)).toBe(false);
-    const all = foldAllTodos(board, false, [1, 2]);
-    expect([1, 2].map((id) => isTodoFolded(all, id))).toEqual([false, false]);
-    expect(isTodoFolded(foldAllTodos(all, true), 1)).toBe(true);
-  });
-
   it("is remembered, and a view stored before it is a list", () => {
-    const stored = foldTodo(board, 7, false);
-    expect(parseView(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
+    const board = view({ layout: "board" });
+    expect(parseView(JSON.parse(JSON.stringify(board)))).toEqual(board);
     expect(parseView({ status: "open" }).layout).toBe("list");
     expect(parseView({ layout: "table" }).layout).toBe("list");
     // A board always has columns.

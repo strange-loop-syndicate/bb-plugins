@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
@@ -31,6 +32,7 @@ import {
   groupId,
   groupTodos,
   isTodoFolded,
+  moveColumn,
   parseView,
   setCollapsed,
   sortTodos,
@@ -47,7 +49,13 @@ import { parseLinkRules } from "@/lib/references";
 import { isUnseen, type Todo } from "../shared/model";
 import { QueueToolbar, type FilterChoice } from "./queue-toolbar";
 import type { LinkContext } from "./rich-text";
-import { TodoCard, type Freshness, type TodoCardActions } from "./todo-card";
+import {
+  TodoCard,
+  type Freshness,
+  type TodoCardActions,
+  type TodoCardProps,
+} from "./todo-card";
+import { TodoModal } from "./todo-modal";
 
 /** How long a todo is on screen before it counts as seen. */
 const SEEN_AFTER_MS = 1500;
@@ -290,6 +298,7 @@ export function QueueView({
       projectLabel,
       nowMs,
       effectiveView.groupSort,
+      effectiveView.columnOrder,
     );
     return {
       // An empty column stays in its place; an empty group of a list is noise.
@@ -329,11 +338,16 @@ export function QueueView({
       ? groups.map((group) => [group.key, idsOf(cardsOf(group))])
       : [["all", idsOf(onScreen)]],
   );
+  // The todo the board shows in full, over its columns.
+  const [openedId, setOpenedId] = useState<number | null>(null);
+  const opened = board ? todos?.find((todo) => todo.id === openedId) : undefined;
   // A folded todo shows only its title, so it does not count as seen.
-  const readableKey = onScreen
-    .filter((todo) => focused || !isTodoFolded(effectiveView, todo.id))
-    .map((todo) => todo.id)
-    .join(",");
+  const readableKey = board
+    ? String(opened?.id ?? "")
+    : onScreen
+        .filter((todo) => focused || !isTodoFolded(effectiveView, todo.id))
+        .map((todo) => todo.id)
+        .join(",");
 
   // "New" and "Updated" markers. A todo counts as seen once it has been on
   // screen for a moment, but its marker stays for this visit so the user can
@@ -377,6 +391,7 @@ export function QueueView({
           revision: todo.revision,
           answers,
         });
+        setOpenedId(null);
         refetch();
         if (answered.delivery === "failed") {
           toast.error(`Answer to #${todo.id} saved, but not delivered to its thread`);
@@ -399,6 +414,7 @@ export function QueueView({
       },
       async defer(todo, untilMs) {
         const deferred = await rpc.call("defer", { id: todo.id, untilMs });
+        if (untilMs !== null) setOpenedId(null);
         refetch();
         toast.success(
           deferred.deferredUntilMs === null
@@ -408,6 +424,7 @@ export function QueueView({
       },
       async dismiss(todo, note) {
         await rpc.call("dismiss", { id: todo.id, note });
+        setOpenedId(null);
         refetch();
         toast.success(`Todo #${todo.id} dismissed`);
       },
@@ -426,6 +443,7 @@ export function QueueView({
         }
       },
       openThread(todo, messageSeq) {
+        setOpenedId(null);
         if (messageSeq === undefined) navigate.toThread(todo.threadId);
         else navigate.toThread(todo.threadId, { messageSeq });
       },
@@ -488,12 +506,27 @@ export function QueueView({
     }
     setSelectedId(nextId);
     setHeld({ id: nextId, untilMs: Date.now() + HOLD_ENTER_MS });
-    // Focus went with the card that left; elsewhere it is not ours to move.
+    // Focus went with the card that left, or to its new column; elsewhere it
+    // is not ours to move.
     const focused = document.activeElement;
-    if (focused === null || focused === document.body) {
+    if (focused === null || focused === document.body || focused === cardOf(selectedId)) {
       cardOf(nextId)?.focus({ preventScroll: true });
     }
   }, [columnsKey, selectedId]);
+  // A todo that left the list while it was open must not come back open. A
+  // closed modal hands the focus to the todo that is selected now.
+  const openedGone = openedId !== null && todos !== null && opened === undefined;
+  useEffect(() => {
+    if (openedGone) setOpenedId(null);
+  }, [openedGone]);
+  useEffect(() => {
+    if (openedId === null) return;
+    return () => {
+      const focused = document.activeElement;
+      if (focused !== null && focused !== document.body) return;
+      cardOf(selection.current.id)?.focus({ preventScroll: true });
+    };
+  }, [openedId]);
   // A link to one todo selects it once it is on screen, and again on the next
   // visit to the same todo.
   const focusShown = focused && onScreenKey === String(focusId);
@@ -548,9 +581,10 @@ export function QueueView({
     return () => document.removeEventListener("keydown", onKey);
   }, [compact, visible, hotkeys, keymap, moveSelection]);
 
-  // A link to one todo always shows all of it.
-  const foldsTodos = !focused;
-  const renderCard = (todo: Todo) => (
+  const renderCard = (
+    todo: Todo,
+    shown: Pick<TodoCardProps, "folded" | "preview" | "onFoldChange">,
+  ) => (
     <TodoCard
       key={todo.id}
       todo={todo}
@@ -564,14 +598,49 @@ export function QueueView({
       selected={selectedId === todo.id}
       onSelect={() => setSelectedId(todo.id)}
       holdEnterUntilMs={held.id === todo.id ? held.untilMs : 0}
-      folded={foldsTodos && isTodoFolded(effectiveView, todo.id)}
-      onFoldChange={
-        foldsTodos
-          ? (fold) => updateView((current) => foldTodo(current, todo.id, fold))
-          : undefined
-      }
+      {...shown}
     />
   );
+  // A link to one todo always shows all of it.
+  const renderListCard = (todo: Todo) =>
+    renderCard(
+      todo,
+      focused
+        ? {}
+        : {
+            folded: isTodoFolded(effectiveView, todo.id),
+            onFoldChange: (fold) =>
+              updateView((current) => foldTodo(current, todo.id, fold)),
+          },
+    );
+  const renderBoardCard = (todo: Todo) =>
+    renderCard(todo, {
+      folded: true,
+      preview: true,
+      onFoldChange: () => setOpenedId(todo.id),
+    });
+
+  // Dragging a column by its heading: which one, and the place it would take.
+  const [drag, setDrag] = useState<{ id: string; over: string; after: boolean } | null>(
+    null,
+  );
+  const overColumn = (event: DragEvent<HTMLElement>, id: string) => {
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    return { over: id, after: event.clientX > left + width / 2 };
+  };
+  const dropColumn = (event: DragEvent<HTMLElement>, id: string) => {
+    if (drag === null) return;
+    event.preventDefault();
+    const { over, after } = overColumn(event, id);
+    setDrag(null);
+    if (over === drag.id) return;
+    const shown = groups.map((group) => groupId(effectiveView.group, group.key));
+    updateView((current) => ({
+      ...current,
+      groupSort: "manual",
+      columnOrder: moveColumn(current.columnOrder, shown, drag.id, over, after),
+    }));
+  };
 
   /** A group's name and count, with what a folded one must not hide. */
   const renderHeading = (group: TodoGroup, shut: boolean, count: string) => {
@@ -583,8 +652,25 @@ export function QueueView({
     const strip = board && shut;
     return (
       <h2
+        draggable={board}
+        title={board ? "Drag to move the column" : undefined}
+        onDragStart={
+          board
+            ? (event) => {
+                const id = groupId(effectiveView.group, group.key);
+                event.dataTransfer.effectAllowed = "move";
+                // Some browsers start no drag without data.
+                event.dataTransfer.setData("application/x-todo-column", id);
+                const column = event.currentTarget.closest("section");
+                if (column !== null) event.dataTransfer.setDragImage(column, 16, 16);
+                setDrag({ id, over: id, after: false });
+              }
+            : undefined
+        }
+        onDragEnd={() => setDrag(null)}
         className={cn(
           "flex items-center gap-2 text-xs font-medium text-muted-foreground",
+          board ? "cursor-grab active:cursor-grabbing" : "",
           // A shut column is a narrow strip that reads from top to bottom.
           strip ? "[writing-mode:vertical-rl]" : board ? "px-1" : "pt-1",
         )}
@@ -652,21 +738,17 @@ export function QueueView({
             {allFolded ? "Expand groups" : "Collapse groups"}
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={() =>
-            updateView((current) =>
-              foldAllTodos(
-                current,
-                !allTodosFolded,
-                onScreen.map((todo) => todo.id),
-              ),
-            )
-          }
-          className={FOLD_BUTTON}
-        >
-          {allTodosFolded ? "Expand todos" : "Collapse todos"}
-        </button>
+        {board ? null : (
+          <button
+            type="button"
+            onClick={() =>
+              updateView((current) => foldAllTodos(current, !allTodosFolded))
+            }
+            className={FOLD_BUTTON}
+          >
+            {allTodosFolded ? "Expand todos" : "Collapse todos"}
+          </button>
+        )}
       </>
     );
 
@@ -702,6 +784,8 @@ export function QueueView({
       <div data-todo-board className="flex items-start gap-3 overflow-x-auto pb-1">
         {groups.map((column) => {
           const shut = isFolded(column.key);
+          const id = groupId(effectiveView.group, column.key);
+          const target = drag !== null && drag.over === id && drag.id !== id;
           const more = column.todos.length - limitOf(column.key);
           // The read stops at its limit, and drops finished todos first.
           const cut =
@@ -710,13 +794,33 @@ export function QueueView({
             <section
               key={column.key}
               aria-label={column.label ?? undefined}
+              onDragOver={(event) => {
+                if (drag === null) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                const next = overColumn(event, id);
+                if (next.over === drag.over && next.after === drag.after) return;
+                setDrag({ ...drag, ...next });
+              }}
+              onDrop={(event) => dropColumn(event, id)}
               className={cn(
-                "space-y-2 rounded-lg bg-muted/40 p-2",
+                "relative space-y-2 rounded-lg bg-muted/40 p-2",
                 shut ? "shrink-0" : "min-w-64 flex-1",
+                drag?.id === id ? "opacity-50" : "",
               )}
             >
+              {target ? (
+                // In the gap beside the column, where the dragged one lands.
+                <span
+                  aria-hidden
+                  className={cn(
+                    "absolute inset-y-0 w-0.5 rounded-full bg-primary",
+                    drag.after ? "-right-[7px]" : "-left-[7px]",
+                  )}
+                />
+              ) : null}
               {renderHeading(column, shut, `${column.todos.length}${cut ? "+" : ""}`)}
-              {cardsOf(column).map(renderCard)}
+              {cardsOf(column).map(renderBoardCard)}
               {column.todos.length === 0 && !shut ? (
                 <p className="px-1 pb-1 text-xs text-muted-foreground">None</p>
               ) : null}
@@ -726,8 +830,7 @@ export function QueueView({
                   onClick={() =>
                     setColumnLimits((current) => ({
                       ...current,
-                      [groupId(effectiveView.group, column.key)]:
-                        limitOf(column.key) + COLUMN_STEP,
+                      [id]: limitOf(column.key) + COLUMN_STEP,
                     }))
                   }
                   className={cn(FOLD_BUTTON, "px-1")}
@@ -750,7 +853,7 @@ export function QueueView({
         {group.label === null
           ? null
           : renderHeading(group, isFolded(group.key), String(group.todos.length))}
-        {cardsOf(group).map(renderCard)}
+        {cardsOf(group).map(renderListCard)}
       </section>
     ));
   }
@@ -791,6 +894,11 @@ export function QueueView({
         </p>
       ) : null}
       {body}
+      {opened === undefined ? null : (
+        <TodoModal title={`Todo #${opened.id}`} onClose={() => setOpenedId(null)}>
+          {renderCard(opened, {})}
+        </TodoModal>
+      )}
       {/* Below the list and pinned to the bottom edge: a legend that came in
           above the cards would move them under the pointer in the middle of
           the click that selected one, and that click would be lost. */}

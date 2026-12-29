@@ -56,7 +56,7 @@ export const BOARD_GROUP_KEYS = GROUP_KEYS.filter(
 );
 export type BoardGroupKey = Exclude<GroupKey, "none">;
 
-export const GROUP_SORT_KEYS = ["default", "name", "most", "updated"] as const;
+export const GROUP_SORT_KEYS = ["default", "name", "most", "updated", "manual"] as const;
 export type GroupSortKey = (typeof GROUP_SORT_KEYS)[number];
 
 export const GROUP_SORT_LABELS: Record<GroupSortKey, string> = {
@@ -64,6 +64,7 @@ export const GROUP_SORT_LABELS: Record<GroupSortKey, string> = {
   name: "Name",
   most: "Most todos first",
   updated: "Recently updated",
+  manual: "Manual (drag columns)",
 };
 
 /**
@@ -106,6 +107,8 @@ export interface QueueView {
   sort: SortKey;
   /** The order of the groups or the board's columns. */
   groupSort: GroupSortKey;
+  /** The manual order, as ids from `groupId`, for every grouping at once. */
+  columnOrder: string[];
   group: GroupKey;
   boardGroup: BoardGroupKey;
   /** Groups the user folded shut, as ids from `groupId`. */
@@ -114,12 +117,12 @@ export interface QueueView {
   foldTodos: boolean;
   /** Todos the user opened or folded one by one, against `foldTodos`. */
   todoExceptions: number[];
-  /** Todos the user opened on the board, where the others stay folded. */
-  boardOpened: number[];
 }
 
 /** Folded groups remembered at most; the oldest are forgotten first. */
 export const MAX_COLLAPSED = 200;
+/** Columns whose manual place is remembered at most. */
+const MAX_ORDERED = 500;
 
 export const DEFAULT_VIEW: QueueView = {
   layout: "list",
@@ -131,12 +134,12 @@ export const DEFAULT_VIEW: QueueView = {
   query: "",
   sort: "priority",
   groupSort: "default",
+  columnOrder: [],
   group: "none",
   boardGroup: "status",
   collapsed: [],
   foldTodos: false,
   todoExceptions: [],
-  boardOpened: [],
 };
 
 function pick<T extends string>(
@@ -178,30 +181,22 @@ export function parseView(raw: unknown): QueueView {
     query: typeof stored.query === "string" ? stored.query : "",
     sort: pick(stored.sort, SORT_KEYS, DEFAULT_VIEW.sort),
     groupSort: pick(stored.groupSort, GROUP_SORT_KEYS, DEFAULT_VIEW.groupSort),
+    columnOrder: pickStrings(stored.columnOrder).slice(0, MAX_ORDERED),
     group: pick(stored.group, GROUP_KEYS, DEFAULT_VIEW.group),
     boardGroup: pick(stored.boardGroup, BOARD_GROUP_KEYS, DEFAULT_VIEW.boardGroup),
     collapsed: pickStrings(stored.collapsed).slice(-MAX_COLLAPSED),
     foldTodos: stored.foldTodos === true,
     todoExceptions: pickIds(stored.todoExceptions),
-    boardOpened: pickIds(stored.boardOpened),
   };
 }
 
 /** Whether a todo shows only its top lines. */
 export function isTodoFolded(view: QueueView, id: number): boolean {
-  if (view.layout === "board") return !view.boardOpened.includes(id);
   return view.foldTodos !== view.todoExceptions.includes(id);
 }
 
 /** Fold one todo or open it, leaving the others as they are. */
 export function foldTodo(view: QueueView, id: number, folded: boolean): QueueView {
-  if (view.layout === "board") {
-    const opened = view.boardOpened.filter((entry) => entry !== id);
-    return {
-      ...view,
-      boardOpened: folded ? opened : [...opened, id].slice(-MAX_COLLAPSED),
-    };
-  }
   const others = view.todoExceptions.filter((entry) => entry !== id);
   return {
     ...view,
@@ -210,18 +205,8 @@ export function foldTodo(view: QueueView, id: number, folded: boolean): QueueVie
   };
 }
 
-/**
- * Fold every todo or open every one; one-by-one choices are dropped. The board
- * remembers opened todos by id, so opening them all takes the ids on it.
- */
-export function foldAllTodos(
-  view: QueueView,
-  folded: boolean,
-  ids: readonly number[] = [],
-): QueueView {
-  if (view.layout === "board") {
-    return { ...view, boardOpened: folded ? [] : ids.slice(-MAX_COLLAPSED) };
-  }
+/** Fold every todo or open every one; one-by-one choices are dropped. */
+export function foldAllTodos(view: QueueView, folded: boolean): QueueView {
   return { ...view, foldTodos: folded, todoExceptions: [] };
 }
 
@@ -241,6 +226,29 @@ export function setCollapsed(
 ): string[] {
   const kept = collapsed.filter((entry) => !ids.includes(entry));
   return folded ? [...kept, ...ids].slice(-MAX_COLLAPSED) : kept;
+}
+
+/**
+ * The manual order after a column was dropped beside another one. `shown` is
+ * the order on screen, which the drag started from; columns that are not on
+ * screen now keep their place after it.
+ */
+export function moveColumn(
+  order: readonly string[],
+  shown: readonly string[],
+  moved: string,
+  target: string,
+  after: boolean,
+): string[] {
+  if (moved === target) return [...order];
+  const next = shown.filter((id) => id !== moved);
+  next.splice(next.indexOf(target) + (after ? 1 : 0), 0, moved);
+  // The columns on screen take the place of the first of them in the order.
+  const first = order.findIndex((id) => shown.includes(id));
+  const before = first === -1 ? [...order] : order.slice(0, first);
+  const rest =
+    first === -1 ? [] : order.slice(first).filter((id) => !shown.includes(id));
+  return [...before, ...next, ...rest].slice(0, MAX_ORDERED);
 }
 
 /** How many filters narrow the list, not counting status, sort or grouping. */
@@ -426,6 +434,7 @@ export function groupTodos(
   projectLabel: (todo: Todo) => string,
   nowMs = 0,
   groupSort: GroupSortKey = "default",
+  columnOrder: readonly string[] = [],
 ): TodoGroup[] {
   if (group === "none") {
     return todos.length === 0 ? [] : [{ key: "all", label: null, todos: [...todos] }];
@@ -476,6 +485,14 @@ export function groupTodos(
   if (groupSort === "most") ordered.sort((a, b) => b.todos.length - a.todos.length);
   if (groupSort === "updated") {
     ordered.sort((a, b) => updatedAt(b.todos) - updatedAt(a.todos));
+  }
+  if (groupSort === "manual") {
+    // A group without a place yet comes after the ones that have one.
+    const place = ({ key }: { key: string }) => {
+      const at = columnOrder.indexOf(groupId(group, key));
+      return at === -1 ? columnOrder.length : at;
+    };
+    ordered.sort((a, b) => place(a) - place(b));
   }
   return ordered.map(({ key, label, todos: members }) => ({
     key,

@@ -302,7 +302,7 @@ export function QueueToolbar({
           tabIndex={-1}
           // The list around the toolbar has keys of its own.
           onKeyDown={(event) => {
-            event.stopPropagation();
+            if (!event.metaKey && !event.ctrlKey) event.stopPropagation();
             if (event.key !== "Escape") return;
             event.preventDefault();
             setOpen(false);
