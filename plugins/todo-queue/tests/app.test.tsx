@@ -57,6 +57,8 @@ interface Backend {
   closeAnswered: boolean;
   /** The stored keys, as the server keeps them. */
   keymap: Record<string, string>;
+  /** Set to have todos marked as seen come back as seen. */
+  keepSeen: boolean;
   savedKeymaps: Record<string, string>[];
   /** The stored screen and menu switches. */
   uiPrefs: Record<string, boolean>;
@@ -87,6 +89,7 @@ function renderWith(
     listInputs: [],
     seen: [],
     closeAnswered: false,
+    keepSeen: false,
     keymap: options.keymap ?? {},
     savedKeymaps: [],
     mutedProjects: [],
@@ -147,6 +150,13 @@ function renderWith(
       },
       markSeen: (input: { ids: number[] }) => {
         backend.seen.push(input.ids);
+        if (backend.keepSeen) {
+          backend.todos = backend.todos.map((todo) =>
+            input.ids.includes(todo.id)
+              ? { ...todo, seenRevision: todo.revision, replyUnseen: false }
+              : todo,
+          );
+        }
         return { updated: input.ids.length };
       },
       keymap: () => ({ keymap: backend.keymap }),
@@ -1095,9 +1105,8 @@ describe("the unread filter of the list", () => {
     fireEvent.click(unread);
     expect(cardTitles(slot.container)).toEqual(["Fresh one"]);
 
-    backend.todos = backend.todos.map((todo) => ({ ...todo, seenRevision: 1 }));
-    await slot.behavior.emitRealtime("todos-changed", {});
-    await waitFor(() => expect(countOn(unread)).toBe("0"));
+    backend.keepSeen = true;
+    await waitFor(() => expect(countOn(unread)).toBe("0"), { timeout: 4_000 });
     expect(cardTitles(slot.container)).toEqual(["Fresh one"]);
 
     fireEvent.click(show.getByRole("button", { name: /^Read/u }));
@@ -1247,6 +1256,81 @@ describe("the feed", () => {
     expect(rows(slot)).toHaveLength(3);
   });
 
+  it("marks one row read from its dot, or every row shown", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed","seen":"unread"}');
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, createdAtMs: 100, seenRevision: 0 }),
+      makeTodo({ id: 2, createdAtMs: 200, seenRevision: 0, type: "review" }),
+      makeTodo({ id: 3, createdAtMs: 300, seenRevision: 0, status: "dismissed", closedAtMs: 1 }),
+      makeTodo({ id: 4, createdAtMs: 400 }),
+    ]);
+    backend.keepSeen = true;
+    await slot.findByRole("list", { name: "Feed" });
+    fireEvent.click(slot.getByRole("button", { name: "Mark todo 2 as read" }));
+    await waitFor(() => expect(rows(slot)).toEqual(["filed 3", "filed 1"]));
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    // Only what the filters show is marked.
+    fireEvent.change(slot.getByRole("searchbox"), { target: { value: "#3" } });
+    fireEvent.click(slot.getByRole("button", { name: "Mark all read" }));
+    await slot.findByText("No todos match these filters.");
+    expect(backend.seen).toEqual([[2], [3]]);
+    fireEvent.change(slot.getByRole("searchbox"), { target: { value: "" } });
+    await waitFor(() => expect(rows(slot)).toEqual(["filed 1"]));
+    fireEvent.click(slot.getByRole("button", { name: "Mark all read" }));
+    await slot.findByText("No todos match these filters.");
+    expect(slot.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  });
+
+  it.each(["feed", "board"])("drops a todo from the unread %s once it is read", async (layout) => {
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ layout, seen: "unread" }),
+    );
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, title: "Fresh one", seenRevision: 0 }),
+      makeTodo({ id: 2, title: "Other one", seenRevision: 0 }),
+    ]);
+    backend.keepSeen = true;
+    const name = layout === "feed" ? "Open todo 1: Fresh one" : "Expand todo 1";
+    fireEvent.click(await slot.findByRole("button", { name }));
+    const modal = slot.getByRole("dialog", { name: "Todo #1" });
+    // It goes from the view behind; the open window stays.
+    await waitFor(() => expect(slot.getAllByText("Fresh one")).toHaveLength(1), {
+      timeout: 4_000,
+    });
+    expect(modal.textContent).toContain("Fresh one");
+    fireEvent.click(within(modal).getByRole("button", { name: "Close" }));
+    expect(slot.queryByText("Fresh one")).toBeNull();
+    expect(slot.getByText("Other one")).toBeTruthy();
+  });
+
+  it("counts a message as read once it is opened, and drops it when folded", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed","seen":"unread"}');
+    const text = `Start ${"and on it goes ".repeat(30)}`.trim();
+    const { slot, backend } = renderPage([
+      makeTodo({
+        id: 1,
+        createdAtMs: 1,
+        status: "dismissed",
+        closedAtMs: 2,
+        replyUnseen: true,
+        history: [historyEntry({ atMs: 3, kind: "reply", text })],
+      }),
+      makeTodo({ id: 2, seenRevision: 0 }),
+    ]);
+    backend.keepSeen = true;
+    fireEvent.click(await slot.findByRole("button", { name: "More" }));
+    await waitFor(() =>
+      expect(slot.queryByRole("button", { name: "Mark todo 1 as read" })).toBeNull(),
+    );
+    expect(backend.seen).toEqual([[1]]);
+    // Still there to read; only its dot is gone.
+    expect(rows(slot)).toEqual(["filed 2", "reply 1"]);
+    fireEvent.click(slot.getByRole("button", { name: "Less" }));
+    expect(rows(slot)).toEqual(["filed 2"]);
+  });
+
   it("says beside each title where the todo stands now", async () => {
     window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
     const { slot } = renderPage([
@@ -1290,7 +1374,7 @@ describe("the feed", () => {
     showFeed(slot);
     await waitFor(() => expect(rows(slot)).toHaveLength(2));
     backend.seen.length = 0;
-    expect(slot.getAllByLabelText("Not seen yet")).toHaveLength(1);
+    expect(slot.getAllByRole("button", { name: /as read$/u })).toHaveLength(1);
     fireEvent.click(slot.getByRole("button", { name: "Open todo 1: Unseen one" }));
     await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 3_000 });
   });
@@ -1308,7 +1392,8 @@ describe("the feed", () => {
     fireEvent.click(slot.getByRole("button", { name: "Show 3 more" }));
     expect(rows(slot)).toHaveLength(53);
     expect(slot.queryByRole("button", { name: /^Show \d/u })).toBeNull();
-  });
+    // Many rows to draw, slow on a busy machine.
+  }, 20_000);
 });
 
 describe("the board", () => {

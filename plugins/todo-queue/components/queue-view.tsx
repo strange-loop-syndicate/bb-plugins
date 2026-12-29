@@ -167,8 +167,11 @@ export function QueueView({
     if (prefs.keepDrafts) sweepDrafts(pluginId, Date.now());
     else clearDrafts(pluginId);
   }, [pluginId, prefs.keepDrafts]);
+  // Feed rows opened in full: read, but kept in the unread rows until folded.
+  const [reading, setReading] = useState<ReadonlySet<number>>(new Set());
   const changeView = useCallback(
     (patch: Partial<View>) => {
+      setReading(new Set());
       setView((current) => {
         const next = { ...current, ...patch };
         saveView(storageKey, next);
@@ -275,16 +278,20 @@ export function QueueView({
     [projectNames],
   );
 
-  // A todo read under the Unread or Read filter stays where it is until the
-  // filter changes: it must not go away under the user's eyes.
+  // An open card of the list counts as read after a moment. Under the Unread
+  // or Read filter it stays until the filter changes, not to go away while the
+  // user reads it. The board and the feed show no todo in full, so there it goes.
   const wasUnread = useRef({ seen: effectiveView.seen, ids: new Set<number>() });
   const { groups, events, shownCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
     const { seen } = effectiveView;
-    if (wasUnread.current.seen !== seen) wasUnread.current = { seen, ids: new Set() };
+    const holds = seen !== "all" && !board && !feed;
+    if (!holds || wasUnread.current.seen !== seen) {
+      wasUnread.current = { seen, ids: new Set() };
+    }
     const { ids } = wasUnread.current;
-    if (seen !== "all") for (const todo of all) if (isUnseen(todo)) ids.add(todo.id);
-    const isUnread = (todo: Todo) => ids.has(todo.id) || isUnseen(todo);
+    if (holds) for (const todo of all) if (isUnseen(todo)) ids.add(todo.id);
+    const isUnread = (todo: Todo) => ids.has(todo.id) || (feed && reading.has(todo.id)) || isUnseen(todo);
     // In the feed one row of a todo is unread, and the older ones are read.
     const todoView =
       feed && seen === "read" ? { ...effectiveView, seen: "all" as const } : effectiveView;
@@ -336,7 +343,7 @@ export function QueueView({
       ),
       facets,
     };
-  }, [todos, effectiveView, board, feed, threadLabel, projectLabel, projectNames, nowMs, focused, focusId]);
+  }, [todos, effectiveView, board, feed, reading, threadLabel, projectLabel, projectNames, nowMs, focused, focusId]);
 
   const folded = useMemo(
     () => new Set(effectiveView.collapsed),
@@ -404,13 +411,16 @@ export function QueueView({
     const timer = window.setTimeout(() => {
       if (document.visibilityState !== "visible") return;
       for (const todo of unseen) reported.current.set(todo.id, todo.revision);
-      rpc.call("markSeen", { ids: unseen.map((todo) => todo.id) }).catch(() => {
-        // Seen state is cosmetic; the next visit reports it again.
-        for (const todo of unseen) reported.current.delete(todo.id);
-      });
+      rpc
+        .call("markSeen", { ids: unseen.map((todo) => todo.id) })
+        .then(refetch)
+        .catch(() => {
+          // Seen state is cosmetic; the next visit reports it again.
+          for (const todo of unseen) reported.current.delete(todo.id);
+        });
     }, SEEN_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [todos, visible, rpc, readableKey]);
+  }, [todos, visible, rpc, refetch, readableKey]);
 
   const actions = useMemo<TodoCardActions>(
     () => ({
@@ -479,6 +489,21 @@ export function QueueView({
     }),
     [rpc, refetch, navigate],
   );
+
+  const markRead = (ids: number[]) => {
+    rpc
+      .call("markSeen", { ids })
+      .then(refetch)
+      .catch((cause: unknown) => {
+        toast.error(
+          `Could not mark as read: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      });
+  };
+  // One row of a todo can be unread, so these are the todos behind the dots.
+  const unreadIds = events
+    .filter(({ newest, todo }) => newest && isUnseen(todo))
+    .map(({ todo }) => todo.id);
 
   // The todo the hotkeys act on. Up and Down move it through the cards on
   // screen; the card itself handles the other keys.
@@ -890,6 +915,14 @@ export function QueueView({
           }}
           onOpenThread={actions.openThread}
           onReply={actions.ask}
+          onRead={(todo) => markRead([todo.id])}
+          onReading={(todo, open) => {
+            const next = new Set(reading);
+            if (open) next.add(todo.id);
+            else next.delete(todo.id);
+            setReading(next);
+            if (open && isUnseen(todo)) markRead([todo.id]);
+          }}
         />
         {more > 0 ? (
           <button
@@ -947,12 +980,27 @@ export function QueueView({
           Could not load todos: {error}
         </p>
       )}
-      {truncated && !(board && effectiveView.group === "status") ? (
-        <p className="text-xs text-muted-foreground">
-          {feed
-            ? "The feed covers 500 todos: the open ones first, then the last finished."
-            : "Showing the first 500 todos. Narrow the status to see the rest."}
-        </p>
+      {(truncated && !(board && effectiveView.group === "status")) ||
+      unreadIds.length > 0 ? (
+        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <p>
+            {!truncated
+              ? null
+              : feed
+                ? "The feed covers 500 todos: the open ones first, then the last finished."
+                : "Showing the first 500 todos. Narrow the status to see the rest."}
+          </p>
+          {unreadIds.length === 0 ? null : (
+            <button
+              type="button"
+              title="Mark every unread row the filters show as read"
+              onClick={() => markRead(unreadIds)}
+              className={cn(FOLD_BUTTON, "shrink-0 font-medium text-foreground hover:underline")}
+            >
+              Mark all read
+            </button>
+          )}
+        </div>
       ) : null}
       {body}
       {opened === undefined ? null : (

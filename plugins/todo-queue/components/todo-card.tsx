@@ -1384,6 +1384,7 @@ export function ClampedEntry({
   links,
   render,
   roomy = false,
+  onExpand,
 }: {
   todo: Todo;
   entry: EntryContent;
@@ -1391,6 +1392,8 @@ export function ClampedEntry({
   render(text: string): ReactNode;
   /** The message is the main thing: larger text, and a click on it folds it. */
   roomy?: boolean;
+  /** Called when the user opens the whole message or folds it again. */
+  onExpand?: (expanded: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -1413,13 +1416,17 @@ export function ClampedEntry({
   }, [text, expanded]);
 
   const long = overflows ?? looksLong(text);
+  const toggle = () => {
+    setExpanded(!expanded);
+    onExpand?.(!expanded);
+  };
   const toggles = roomy && (long || expanded);
   const toggleOnClick = (event: MouseEvent<HTMLElement>) => {
     const control = (event.target as Element).closest(CONTROLS);
     if (control !== null && event.currentTarget.contains(control)) return;
     // The end of a drag over text is a click too.
     if (document.getSelection()?.isCollapsed === false) return;
-    setExpanded((value) => !value);
+    toggle();
   };
   return (
     <>
@@ -1449,7 +1456,7 @@ export function ClampedEntry({
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
+          onClick={toggle}
           className={cn(
             "cursor-pointer rounded font-medium text-foreground underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
             roomy ? "mt-2" : "mt-0.5",
@@ -1745,7 +1752,7 @@ export function TodoCard({
             data-testid="unseen-dot"
             aria-label={FRESHNESS_LABEL[freshness ?? "updated"]}
             title={`${FRESHNESS_LABEL[freshness ?? "updated"]}: open it to mark it seen`}
-            className="size-2 shrink-0 rounded-full bg-primary"
+            className="size-2 shrink-0 rounded-full bg-destructive"
           />
         ) : null}
         <Pill className="border-border text-foreground">

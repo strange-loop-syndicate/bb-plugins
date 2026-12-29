@@ -66,6 +66,9 @@ interface FeedProps {
   onOpenThread(todo: Todo, messageSeq?: number): void;
   /** Send the todo's thread a question; rejects when it did not go out. */
   onReply(todo: Todo, text: string): Promise<void>;
+  onRead(todo: Todo): void;
+  /** The user opened the todo's newest message in full, or folded it again. */
+  onReading(todo: Todo, reading: boolean): void;
 }
 
 function FeedRow({
@@ -76,6 +79,8 @@ function FeedRow({
   onOpen,
   onOpenThread,
   onReply,
+  onRead,
+  onReading,
 }: FeedProps & { event: FeedEvent }) {
   const row = useRef<HTMLLIElement>(null);
   const [spot, clearSpot] = useQuotableSelection(row, true);
@@ -111,12 +116,19 @@ function FeedRow({
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-1.5 text-[11px]">
           {newest && isUnseen(todo) ? (
-            <span
-              role="img"
-              aria-label="Not seen yet"
-              title="Not seen yet"
-              className="size-2 shrink-0 rounded-full bg-primary"
-            />
+            <button
+              type="button"
+              aria-label={`Mark todo ${todo.id} as read`}
+              title="Unread. Click to mark as read"
+              onClick={() => onRead(todo)}
+              // Larger than the dot it shows, to be easy to hit.
+              className={cn(
+                LINK,
+                "group -m-1.5 flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-state-hover",
+              )}
+            >
+              <span className="size-2 rounded-full bg-destructive transition-transform group-hover:scale-125" />
+            </button>
           ) : null}
           <span className="shrink-0">
             <span className="font-medium text-foreground">{WHO[kind]}</span> ·{" "}
@@ -172,6 +184,8 @@ function FeedRow({
                   })
                 }
                 roomy
+                // Older rows say nothing about what is new.
+                onExpand={newest ? (expanded) => onReading(todo, expanded) : undefined}
               />
             )}
           </div>
