@@ -73,6 +73,7 @@ bb plugin reload todo-queue
 | `.bb/plugins.json` | The collection manifest. It maps each plugin name to its folder |
 | `plugins/<name>/PLUGIN_OVERVIEW.md` | The text BB shows on the plugin's page |
 | `plugins/<name>/skills/` | Agent skills the plugin ships, where it has any |
+| `.bb/skills/verify/` | Agent skill and loopback preview template to check a built plugin UI page with fictional data |
 
 Plugins share no code and no dependencies. Change one without building the other.
 
@@ -88,6 +89,8 @@ Run these in the plugin's folder after `npm ci --include=dev`.
 | `google-drive` | `npm run typecheck` | `npm test` | `npm run build` |
 
 `npm run build` calls `bb plugin build`, so it needs BB on the machine. The typecheck and the tests do not.
+
+Before review, follow [.bb/skills/verify/SKILL.md](.bb/skills/verify/SKILL.md) to verify the built plugin UI in a headless browser with fictional data.
 
 ## Adding a plugin
 
