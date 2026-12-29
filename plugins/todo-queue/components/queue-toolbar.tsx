@@ -368,6 +368,20 @@ export function QueueToolbar({
               onChange={(sort) => onChange({ sort })}
             />
           )}
+          <Field label="Show">
+            <div role="group" aria-label="Show" className="flex flex-wrap gap-1">
+              {(["unread", "read"] as const).map((seen) => (
+                <Toggle
+                  key={seen}
+                  pressed={view.seen === seen}
+                  onToggle={() => onChange({ seen: view.seen === seen ? "all" : seen })}
+                >
+                  {seen === "unread" ? "Unread" : "Read"}
+                  {facets === null ? null : <Count value={facets.seen[seen]} />}
+                </Toggle>
+              ))}
+            </div>
+          </Field>
           <Field label="Type">
             <div role="group" aria-label="Type" className="flex flex-wrap gap-1">
               {TODO_TYPES.map((type) => (
@@ -439,6 +453,7 @@ export function QueueToolbar({
                       priorities: DEFAULT_VIEW.priorities,
                       projectIds: DEFAULT_VIEW.projectIds,
                       threadIds: DEFAULT_VIEW.threadIds,
+                      seen: DEFAULT_VIEW.seen,
                       query: DEFAULT_VIEW.query,
                     })
                   }

@@ -88,6 +88,10 @@ export const STATUS_LABELS: Record<ViewStatus, string> = {
 export const LAYOUTS = ["list", "board", "feed"] as const;
 export type Layout = (typeof LAYOUTS)[number];
 
+/** What the user has seen; "all" is no filter. */
+export const SEEN_FILTERS = ["all", "unread", "read"] as const;
+export type SeenFilter = (typeof SEEN_FILTERS)[number];
+
 /** The server list a view reads: deferred todos are open ones. */
 export function statusScope(status: ViewStatus): StatusScope {
   return status === "deferred" ? "open" : status;
@@ -105,6 +109,7 @@ export interface QueueView {
   projectIds: string[];
   /** Empty means every thread. */
   threadIds: string[];
+  seen: SeenFilter;
   query: string;
   /** The order of the todos inside a group. */
   sort: SortKey;
@@ -134,6 +139,7 @@ export const DEFAULT_VIEW: QueueView = {
   priorities: [],
   projectIds: [],
   threadIds: [],
+  seen: "all",
   query: "",
   sort: "priority",
   groupSort: "default",
@@ -181,6 +187,7 @@ export function parseView(raw: unknown): QueueView {
     priorities: pickMany(stored.priorities, TODO_PRIORITIES),
     projectIds: pickStrings(stored.projectIds),
     threadIds: pickStrings(stored.threadIds),
+    seen: pick(stored.seen, SEEN_FILTERS, DEFAULT_VIEW.seen),
     query: typeof stored.query === "string" ? stored.query : "",
     sort: pick(stored.sort, SORT_KEYS, DEFAULT_VIEW.sort),
     groupSort: pick(stored.groupSort, GROUP_SORT_KEYS, DEFAULT_VIEW.groupSort),
@@ -261,6 +268,7 @@ export function countActiveFilters(view: QueueView): number {
     (view.priorities.length > 0 ? 1 : 0) +
     (view.projectIds.length > 0 ? 1 : 0) +
     (view.threadIds.length > 0 ? 1 : 0) +
+    (view.seen === "all" ? 0 : 1) +
     (view.query.trim() === "" ? 0 : 1)
   );
 }
@@ -287,7 +295,7 @@ function matchesQuery(todo: Todo, query: string, threadLabel: string): boolean {
 }
 
 /** A filter of the view that `matchesView` can leave out. */
-type Facet = "type" | "priority" | "project" | "thread";
+type Facet = "type" | "priority" | "project" | "thread" | "seen";
 
 /**
  * True when a todo passes the view's filters. The server already returned the
@@ -300,6 +308,7 @@ function matchesView(
   view: QueueView,
   threadLabel: (todo: Todo) => string,
   nowMs: number,
+  isUnread: (todo: Todo) => boolean,
   skip?: Facet,
 ): boolean {
   const query = view.query.trim();
@@ -318,6 +327,9 @@ function matchesView(
     (skip === "thread" ||
       view.threadIds.length === 0 ||
       view.threadIds.includes(todo.threadId)) &&
+    (skip === "seen" ||
+      view.seen === "all" ||
+      (view.seen === "unread") === isUnread(todo)) &&
     (query === "" || matchesQuery(todo, query, threadLabel(todo)))
   );
 }
@@ -330,8 +342,8 @@ export interface FeedEvent {
   todo: Todo;
   kind: FeedKind;
   entry: Pick<TodoHistoryEntry, "atMs" | "by" | "text" | "messageSeq" | "images">;
-  /** The agent's newest word on a todo the user has not seen since. */
-  unseen: boolean;
+  /** The agent's newest word on the todo: the row that can be unread. */
+  newest: boolean;
 }
 
 /** How a finished todo was closed: its history holds that only once reopened. */
@@ -413,22 +425,21 @@ export function feedOf(todos: readonly Todo[]): FeedEvent[] {
         }))
         .reverse()
         .sort((a, b) => b.entry.atMs - a.entry.atMs);
-      const latest = isUnseen(todo)
-        ? ordered.find((event) => event.entry.by === "agent")
-        : undefined;
-      return ordered.map((event) => ({ ...event, unseen: event === latest }));
+      const newest = ordered.find((event) => event.entry.by === "agent");
+      return ordered.map((event) => ({ ...event, newest: event === newest }));
     })
     .sort((a, b) => b.entry.atMs - a.entry.atMs);
 }
 
-/** Apply the view's filters. */
+/** Apply the view's filters. `isUnread` can hold on to what was just read. */
 export function filterTodos(
   todos: readonly Todo[],
   view: QueueView,
   threadLabel: (todo: Todo) => string,
   nowMs: number,
+  isUnread: (todo: Todo) => boolean = isUnseen,
 ): Todo[] {
-  return todos.filter((todo) => matchesView(todo, view, threadLabel, nowMs));
+  return todos.filter((todo) => matchesView(todo, view, threadLabel, nowMs, isUnread));
 }
 
 /** How many todos each filter value would show with the other filters kept. */
@@ -437,6 +448,7 @@ export interface FacetCounts {
   priorities: Record<TodoPriority, number>;
   projects: Map<string, number>;
   threads: Map<string, number>;
+  seen: Record<Exclude<SeenFilter, "all">, number>;
 }
 
 export function countFacets(
@@ -444,23 +456,26 @@ export function countFacets(
   view: QueueView,
   threadLabel: (todo: Todo) => string,
   nowMs: number,
+  isUnread: (todo: Todo) => boolean = isUnseen,
 ): FacetCounts {
   const counts: FacetCounts = {
     types: { ask: 0, decide: 0, review: 0, approve: 0, do: 0, fyi: 0 },
     priorities: { urgent: 0, high: 0, normal: 0 },
     projects: new Map(),
     threads: new Map(),
+    seen: { unread: 0, read: 0 },
   };
   const bump = (map: Map<string, number>, key: string) => {
     map.set(key, (map.get(key) ?? 0) + 1);
   };
   for (const todo of todos) {
     const passes = (skip: Facet) =>
-      matchesView(todo, view, threadLabel, nowMs, skip);
+      matchesView(todo, view, threadLabel, nowMs, isUnread, skip);
     if (passes("type")) counts.types[todo.type] += 1;
     if (passes("priority")) counts.priorities[todo.priority] += 1;
     if (passes("project")) bump(counts.projects, todo.projectId);
     if (passes("thread")) bump(counts.threads, todo.threadId);
+    if (passes("seen")) counts.seen[isUnseen(todo) ? "unread" : "read"] += 1;
   }
   return counts;
 }

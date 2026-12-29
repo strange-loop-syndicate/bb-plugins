@@ -1081,6 +1081,30 @@ describe("the Todos page", () => {
   });
 });
 
+describe("the unread filter of the list", () => {
+  it("keeps a todo in place once it counts as seen, until the filter changes", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, title: "Fresh one", seenRevision: 0 }),
+      makeTodo({ id: 2, title: "Old one" }),
+    ]);
+    await slot.findByText("Fresh one");
+    openOptions(slot);
+    const show = within(slot.getByRole("group", { name: "Show" }));
+    const unread = show.getByRole("button", { name: /^Unread/u });
+    expect(countOn(unread)).toBe("1");
+    fireEvent.click(unread);
+    expect(cardTitles(slot.container)).toEqual(["Fresh one"]);
+
+    backend.todos = backend.todos.map((todo) => ({ ...todo, seenRevision: 1 }));
+    await slot.behavior.emitRealtime("todos-changed", {});
+    await waitFor(() => expect(countOn(unread)).toBe("0"));
+    expect(cardTitles(slot.container)).toEqual(["Fresh one"]);
+
+    fireEvent.click(show.getByRole("button", { name: /^Read/u }));
+    expect(cardTitles(slot.container).sort()).toEqual(["Fresh one", "Old one"]);
+  });
+});
+
 describe("the feed", () => {
   const showFeed = (slot: Slot) =>
     fireEvent.click(slot.getByRole("button", { name: "Feed view" }));
@@ -1197,6 +1221,30 @@ describe("the feed", () => {
     fireEvent.click(body);
     expect(slot.getByRole("button", { name: "More" })).toBeTruthy();
     document.getSelection()?.removeAllRanges();
+  });
+
+  it("shows only unread rows, or only read ones", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot } = renderPage([
+      makeTodo({
+        id: 1,
+        createdAtMs: 100,
+        seenRevision: 1,
+        revision: 2,
+        history: [historyEntry({ atMs: 400 })],
+      }),
+      makeTodo({ id: 2, createdAtMs: 200 }),
+    ]);
+    await slot.findByRole("list", { name: "Feed" });
+    const choose = (name: RegExp) =>
+      fireEvent.click(within(slot.getByRole("group", { name: "Show" })).getByRole("button", { name }));
+    openOptions(slot);
+    choose(/^Unread/u);
+    expect(rows(slot)).toEqual(["update 1"]);
+    choose(/^Read/u);
+    expect(rows(slot)).toEqual(["filed 2", "filed 1"]);
+    choose(/^Read/u);
+    expect(rows(slot)).toHaveLength(3);
   });
 
   it("says beside each title where the todo stands now", async () => {

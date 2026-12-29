@@ -275,11 +275,28 @@ export function QueueView({
     [projectNames],
   );
 
+  // A todo read under the Unread or Read filter stays where it is until the
+  // filter changes: it must not go away under the user's eyes.
+  const wasUnread = useRef({ seen: effectiveView.seen, ids: new Set<number>() });
   const { groups, events, shownCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
+    const { seen } = effectiveView;
+    if (wasUnread.current.seen !== seen) wasUnread.current = { seen, ids: new Set() };
+    const { ids } = wasUnread.current;
+    if (seen !== "all") for (const todo of all) if (isUnseen(todo)) ids.add(todo.id);
+    const isUnread = (todo: Todo) => ids.has(todo.id) || isUnseen(todo);
+    // In the feed one row of a todo is unread, and the older ones are read.
+    const todoView =
+      feed && seen === "read" ? { ...effectiveView, seen: "all" as const } : effectiveView;
     const filtered = focused
       ? all.filter((todo) => todo.id === focusId)
-      : filterTodos(all, effectiveView, threadLabel, nowMs);
+      : filterTodos(all, todoView, threadLabel, nowMs, isUnread);
+    const events = feed
+      ? feedOf(filtered).filter(
+          ({ newest, todo }) =>
+            seen === "all" || (seen === "unread") === (newest && isUnread(todo)),
+        )
+      : [];
     const sorted = sortTodos(filtered, effectiveView.sort, threadLabel);
     const projectChoices = new Map<string, FilterChoice>();
     const threadChoices = new Map<string, FilterChoice>();
@@ -294,7 +311,7 @@ export function QueueView({
       });
     }
     const facets =
-      todos === null ? null : countFacets(all, effectiveView, threadLabel, nowMs);
+      todos === null ? null : countFacets(all, todoView, threadLabel, nowMs, isUnread);
     const byLabel = (a: FilterChoice, b: FilterChoice) =>
       a.label.localeCompare(b.label);
     const inThread = (choice: FilterChoice) => facets?.threads.get(choice.id) ?? 0;
@@ -311,8 +328,8 @@ export function QueueView({
     return {
       // An empty column stays in its place; an empty group of a list is noise.
       groups: board ? grouped : grouped.filter((group) => group.todos.length > 0),
-      events: feed ? feedOf(filtered) : [],
-      shownCount: sorted.length,
+      events,
+      shownCount: feed ? events.length : sorted.length,
       projects: [...projectChoices.values()].sort(byLabel),
       threads: [...threadChoices.values()].sort(
         (a, b) => inThread(b) - inThread(a) || byLabel(a, b),

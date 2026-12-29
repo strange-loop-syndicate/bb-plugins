@@ -1,6 +1,7 @@
 import {
   DEFAULT_VIEW,
   countActiveFilters,
+  countFacets,
   feedOf,
   filterTodos,
   MAX_COLLAPSED,
@@ -311,6 +312,34 @@ describe("the board", () => {
   });
 });
 
+describe("the read and unread filter", () => {
+  const list = [
+    makeTodo({ id: 1, seenRevision: 0 }),
+    makeTodo({ id: 2, replyUnseen: true }),
+    makeTodo({ id: 3 }),
+  ];
+  const shown = (seen: QueueView["seen"], isUnread?: (todo: Todo) => boolean) =>
+    ids(filterTodos(list, view({ seen }), label, NOW, isUnread));
+
+  it("keeps what the user has not seen, or only what they have", () => {
+    expect(shown("all")).toEqual([1, 2, 3]);
+    expect(shown("unread")).toEqual([1, 2]);
+    expect(shown("read")).toEqual([3]);
+    // The caller can hold on to a todo the user has just read.
+    expect(shown("unread", () => true)).toEqual([1, 2, 3]);
+  });
+
+  it("is counted, remembered and told apart from no filter", () => {
+    expect(countFacets(list, view({ seen: "read" }), label, NOW).seen).toEqual({
+      unread: 2,
+      read: 1,
+    });
+    expect(countActiveFilters(view({ seen: "unread" }))).toBe(1);
+    expect(parseView({ seen: "unread" }).seen).toBe("unread");
+    expect(parseView({ seen: "maybe" }).seen).toBe("all");
+  });
+});
+
 describe("splitChoices", () => {
   const picked = (text: string) =>
     splitChoices(text, makeTodo())
@@ -412,17 +441,16 @@ describe("feedOf", () => {
     expect(text("Pick a backend")).toBe("> Pick a backend\npg-boss");
   });
 
-  it("marks the agent's newest entry of a todo the user has not seen", () => {
+  it("marks the agent's newest entry of each todo", () => {
     const history = [
       historyEntry({ atMs: 300 }),
       historyEntry({ atMs: 400, kind: "reply" }),
       historyEntry({ atMs: 500, by: "user", kind: "note" }),
     ];
     const marked = (todo: Todo) =>
-      feedOf([todo]).filter((event) => event.unseen).map((event) => event.kind);
-    expect(marked(makeTodo({ createdAtMs: 100, history, replyUnseen: true }))).toEqual(["reply"]);
-    expect(marked(makeTodo({ createdAtMs: 100, history }))).toEqual([]);
-    expect(marked(makeTodo({ seenRevision: 0 }))).toEqual(["filed"]);
+      feedOf([todo]).filter((event) => event.newest).map((event) => event.kind);
+    expect(marked(makeTodo({ createdAtMs: 100, history }))).toEqual(["reply"]);
+    expect(marked(makeTodo())).toEqual(["filed"]);
   });
 
   it("is a layout the view remembers", () => {

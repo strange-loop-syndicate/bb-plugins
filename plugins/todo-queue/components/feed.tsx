@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { relativeTime, splitChoices, type FeedEvent, type FeedKind } from "@/lib/queue";
 import { cn } from "@/lib/utils";
-import { isDeferred, previewLine, type Todo } from "../shared/model";
+import { isDeferred, isUnseen, previewLine, type Todo } from "../shared/model";
 import { ReplyBox, ReplyPill, useQuotableSelection, type QuoteSpot } from "./quote-reply";
 import { RichText, type LinkContext } from "./rich-text";
 import {
@@ -69,7 +69,7 @@ interface FeedProps {
 }
 
 function FeedRow({
-  event: { todo, kind, entry, unseen },
+  event: { todo, kind, entry, newest },
   nowMs,
   links,
   placeLabel,
@@ -110,7 +110,7 @@ function FeedRow({
       />
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-1.5 text-[11px]">
-          {unseen ? (
+          {newest && isUnseen(todo) ? (
             <span
               role="img"
               aria-label="Not seen yet"
