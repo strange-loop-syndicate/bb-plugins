@@ -41,7 +41,8 @@ export interface TodoListState {
   todos: Todo[] | null;
   truncated: boolean;
   error: string | null;
-  refetch(): void;
+  /** Settles once the read is in, or was overtaken by a newer one. */
+  refetch(): Promise<void>;
   rpc: Rpc;
 }
 
@@ -87,9 +88,9 @@ export function useTodoList(input: {
   const key = listKey(threadId, status);
 
   const refetch = useCallback(() => {
-    if (!enabled) return;
+    if (!enabled) return Promise.resolve();
     const request = ++latestRequest.current;
-    rpc
+    return rpc
       .call("list", { ...(threadId === undefined ? {} : { threadId }), status })
       .then(
         (next) => {

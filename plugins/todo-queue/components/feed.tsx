@@ -66,6 +66,7 @@ interface FeedProps {
   onOpenThread(todo: Todo, messageSeq?: number): void;
   /** Send the todo's thread a question; rejects when it did not go out. */
   onReply(todo: Todo, text: string): Promise<void>;
+  pendingMark(todo: Todo): PendingMark | null;
   onRead(todo: Todo): void;
   onUnread(todo: Todo): void;
   /** The user opened the todo's newest message in full, or folded it again. */
@@ -80,6 +81,7 @@ function FeedRow({
   onOpen,
   onOpenThread,
   onReply,
+  pendingMark,
   onRead,
   onUnread,
   onReading,
@@ -101,14 +103,20 @@ function FeedRow({
     });
   };
   const place = placeLabel(todo);
-  const unseen = isUnseen(todo);
+  const pending = newest ? pendingMark(todo) : null;
+  // Shown as asked for at once; it blinks until the server agrees.
+  const unseen = pending?.unseen ?? isUnseen(todo);
   const { messageSeq } = entry;
   return (
     <li
       ref={row}
       data-kind={kind}
       data-todo={todo.id}
-      className="relative flex gap-3 px-4 py-5 text-xs text-muted-foreground"
+      data-leaving={pending?.leaves ? "true" : undefined}
+      className={cn(
+        "relative flex gap-3 px-4 py-5 text-xs text-muted-foreground transition-opacity duration-500",
+        pending?.leaves ? "opacity-30" : "",
+      )}
     >
       <Icon
         name={ICON[kind]}
@@ -123,7 +131,12 @@ function FeedRow({
               type="button"
               aria-label={`Mark todo ${todo.id} as ${unseen ? "read" : "unread"}`}
               title={unseen ? "Unread. Click to mark as read" : "Read. Click to mark as unread"}
-              onClick={() => (unseen ? onRead(todo) : onUnread(todo))}
+              aria-busy={pending === null ? undefined : true}
+              onClick={() => {
+                if (pending !== null) return;
+                if (unseen) onRead(todo);
+                else onUnread(todo);
+              }}
               // Larger than the dot it shows, to be easy to hit.
               className={cn(
                 LINK,
@@ -134,6 +147,7 @@ function FeedRow({
                 className={cn(
                   "size-2 rounded-full transition-transform group-hover:scale-125",
                   unseen ? "bg-destructive" : "bg-muted-foreground/40",
+                  pending === null ? "" : "animate-pulse",
                 )}
               />
             </button>
@@ -235,6 +249,14 @@ function FeedRow({
       )}
     </li>
   );
+}
+
+/** A click on a dot the server has not confirmed yet. */
+export interface PendingMark {
+  /** What the todo is about to be. */
+  unseen: boolean;
+  /** True when the filters will then drop the row. */
+  leaves: boolean;
 }
 
 export function Feed({ events, ...rest }: FeedProps & { events: readonly FeedEvent[] }) {

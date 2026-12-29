@@ -59,6 +59,8 @@ interface Backend {
   keymap: Record<string, string>;
   /** Set to have todos marked as seen come back as seen. */
   keepSeen: boolean;
+  /** Set to have marking todos as seen fail with this message. */
+  seenError: string | null;
   savedKeymaps: Record<string, string>[];
   /** The stored screen and menu switches. */
   uiPrefs: Record<string, boolean>;
@@ -90,6 +92,7 @@ function renderWith(
     seen: [],
     closeAnswered: false,
     keepSeen: false,
+    seenError: null,
     keymap: options.keymap ?? {},
     savedKeymaps: [],
     mutedProjects: [],
@@ -150,6 +153,7 @@ function renderWith(
       },
       markSeen: (input: { ids: number[] }) => {
         backend.seen.push(input.ids);
+        if (backend.seenError !== null) throw new Error(backend.seenError);
         if (backend.keepSeen) {
           backend.todos = backend.todos.map((todo) =>
             input.ids.includes(todo.id)
@@ -1334,7 +1338,7 @@ describe("the feed", () => {
     // Still there to read; only its dot is gone.
     expect(rows(slot)).toEqual(["filed 2", "reply 1"]);
     fireEvent.click(slot.getByRole("button", { name: "Less" }));
-    expect(rows(slot)).toEqual(["filed 2"]);
+    await waitFor(() => expect(rows(slot)).toEqual(["filed 2"]), { timeout: 4_000 });
   });
 
   it("greys the dot of a read todo, and a click turns it unread again", async () => {
@@ -1366,6 +1370,30 @@ describe("the feed", () => {
     await waitFor(() => expect(backend.seen).toEqual([[1], [1]]), { timeout: 4_000 });
     fireEvent.click(slot.getByRole("button", { name: "Close" }));
     await slot.findByRole("button", unread);
+  }, 20_000);
+
+  it("answers a click on a dot at once, and takes it back when it fails", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed","seen":"unread"}');
+    const { slot, backend } = renderPage([makeTodo({ id: 1, seenRevision: 0 })]);
+    const read = { name: "Mark todo 1 as read" };
+    const unread = { name: "Mark todo 1 as unread" };
+    backend.seenError = "server is away";
+    fireEvent.click(await slot.findByRole("button", read));
+    // Grey and blinking before the server has said anything; the row fades.
+    const dot = slot.getByRole("button", unread);
+    expect(dot.getAttribute("aria-busy")).toBe("true");
+    expect(dot.closest("li")?.getAttribute("data-leaving")).toBe("true");
+    // A second click while it waits does nothing.
+    fireEvent.click(dot);
+    const back = await slot.findByRole("button", read, { timeout: 4_000 });
+    expect(back.getAttribute("aria-busy")).toBeNull();
+    expect(back.closest("li")?.getAttribute("data-leaving")).toBeNull();
+    expect(backend.seen).toEqual([[1]]);
+
+    backend.seenError = null;
+    backend.keepSeen = true;
+    fireEvent.click(back);
+    await slot.findByText("No todos match these filters.", {}, { timeout: 4_000 });
   }, 20_000);
 
   it("says beside each title where the todo stands now", async () => {

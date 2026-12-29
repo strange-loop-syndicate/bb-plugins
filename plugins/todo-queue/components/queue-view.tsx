@@ -48,7 +48,7 @@ import { useKeymap } from "@/hooks/use-keymap";
 import { actionOf, keyLegend } from "../shared/keymap";
 import { parseLinkRules } from "@/lib/references";
 import { isUnseen, type Todo } from "../shared/model";
-import { Feed } from "./feed";
+import { Feed, type PendingMark } from "./feed";
 import { QueueToolbar, type FilterChoice } from "./queue-toolbar";
 import type { LinkContext } from "./rich-text";
 import {
@@ -67,6 +67,9 @@ const SEEN_AFTER_MS = 1500;
  * the todo before it was just sent: long enough to swallow a double press.
  */
 const HOLD_ENTER_MS = 600;
+
+/** How long a row that was just marked read or unread shows it, at least. */
+const MARK_SHOWN_MS = 600;
 
 /** Todos a column of the board shows at first, and adds on each request. */
 const COLUMN_STEP = 30;
@@ -492,25 +495,35 @@ export function QueueView({
     [rpc, refetch, navigate],
   );
 
-  const markRead = (ids: number[]) => {
-    rpc
-      .call("markSeen", { ids })
+  // Todos being marked read (false) or unread (true) in the feed.
+  const [marking, setMarking] = useState<ReadonlyMap<number, boolean>>(new Map());
+  const mark = (ids: number[], unseen: boolean, send: () => Promise<unknown>) => {
+    setMarking((current) => new Map([...current, ...ids.map((id) => [id, unseen] as const)]));
+    // Long enough to see what the click did before a row goes away.
+    const shown = new Promise((resolve) => window.setTimeout(resolve, MARK_SHOWN_MS));
+    Promise.all([send(), shown])
       .then(refetch)
       .catch((cause: unknown) => {
         toast.error(
-          `Could not mark as read: ${cause instanceof Error ? cause.message : String(cause)}`,
+          `Could not mark as ${unseen ? "unread" : "read"}: ${
+            cause instanceof Error ? cause.message : String(cause)
+          }`,
         );
-      });
+      })
+      .finally(() =>
+        setMarking((current) => new Map([...current].filter(([id]) => !ids.includes(id)))),
+      );
   };
-  const markUnread = (todo: Todo) => {
-    rpc
-      .call("markUnseen", { id: todo.id })
-      .then(refetch)
-      .catch((cause: unknown) => {
-        toast.error(
-          `Could not mark as unread: ${cause instanceof Error ? cause.message : String(cause)}`,
-        );
-      });
+  const markRead = (ids: number[]) => mark(ids, false, () => rpc.call("markSeen", { ids }));
+  const markUnread = ({ id }: Todo) => mark([id], true, () => rpc.call("markUnseen", { id }));
+  const pendingMark = (todo: Todo): PendingMark | null => {
+    const unseen = marking.get(todo.id);
+    if (unseen === undefined) return null;
+    const { seen } = effectiveView;
+    return {
+      unseen,
+      leaves: seen === "unread" ? !unseen && !reading.has(todo.id) : seen === "read" && unseen,
+    };
   };
   // One row of a todo can be unread, so these are the todos behind the dots.
   const unreadIds = events
@@ -928,6 +941,7 @@ export function QueueView({
           }}
           onOpenThread={actions.openThread}
           onReply={actions.ask}
+          pendingMark={pendingMark}
           onRead={(todo) => markRead([todo.id])}
           onUnread={markUnread}
           onReading={(todo, open) => {
@@ -1008,8 +1022,12 @@ export function QueueView({
             <button
               type="button"
               title="Mark every unread row the filters show as read"
+              disabled={marking.size > 0}
               onClick={() => markRead(unreadIds)}
-              className={cn(FOLD_BUTTON, "shrink-0 font-medium text-foreground hover:underline")}
+              className={cn(
+                FOLD_BUTTON,
+                "shrink-0 font-medium text-foreground hover:underline disabled:pointer-events-none disabled:opacity-50",
+              )}
             >
               Mark all read
             </button>
