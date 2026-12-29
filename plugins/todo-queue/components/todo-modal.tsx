@@ -65,7 +65,8 @@ export function TodoModal({
       data-bb-portaled-overlay=""
       data-bb-plugin-root=""
       data-bb-plugin={pluginId}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-3 md:p-8"
+      // Clear of a phone's status bar and home bar.
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] md:p-8"
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
