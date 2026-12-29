@@ -57,6 +57,8 @@ interface Backend {
   closeAnswered: boolean;
   /** The stored keys, as the server keeps them. */
   keymap: Record<string, string>;
+  /** Set to have todos marked as seen come back as seen. */
+  keepSeen: boolean;
   savedKeymaps: Record<string, string>[];
   /** The stored screen and menu switches. */
   uiPrefs: Record<string, boolean>;
@@ -87,6 +89,7 @@ function renderWith(
     listInputs: [],
     seen: [],
     closeAnswered: false,
+    keepSeen: false,
     keymap: options.keymap ?? {},
     savedKeymaps: [],
     mutedProjects: [],
@@ -147,6 +150,13 @@ function renderWith(
       },
       markSeen: (input: { ids: number[] }) => {
         backend.seen.push(input.ids);
+        if (backend.keepSeen) {
+          backend.todos = backend.todos.map((todo) =>
+            input.ids.includes(todo.id)
+              ? { ...todo, seenRevision: todo.revision, replyUnseen: false }
+              : todo,
+          );
+        }
         return { updated: input.ids.length };
       },
       keymap: () => ({ keymap: backend.keymap }),
@@ -212,6 +222,24 @@ function countOn(control: HTMLElement): string | null {
 }
 
 type Slot = ReturnType<typeof renderPage>["slot"];
+
+/** Select the whole of a text node's text, as a drag over it would. */
+function select(element: HTMLElement, text: string) {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node !== null && !(node.textContent ?? "").includes(text)) node = walker.nextNode();
+  if (node === null) throw new Error(`no text node with "${text}"`);
+  const start = (node.textContent ?? "").indexOf(text);
+  const range = document.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, start + text.length);
+  const selection = document.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  act(() => {
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+}
 
 /** Open the panel behind the toolbar's "..." button. */
 function openOptions(slot: Slot): HTMLElement {
@@ -604,7 +632,7 @@ describe("the Todos page", () => {
     const toolbar = within(slot.getByRole("toolbar"));
     expect(
       toolbar.getAllByRole("button").map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["View options", "List view", "Board view"]);
+    ).toEqual(["View options", "List view", "Board view", "Feed view"]);
     expect(toolbar.queryAllByRole("combobox")).toHaveLength(0);
     expect(slot.queryByRole("button", { name: "Collapse todos" })).toBeNull();
 
@@ -1061,6 +1089,311 @@ describe("the Todos page", () => {
       { method: "toThread", threadId: "thr_a" },
     ]);
   });
+});
+
+describe("the unread filter of the list", () => {
+  it("keeps a todo in place once it counts as seen, until the filter changes", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, title: "Fresh one", seenRevision: 0 }),
+      makeTodo({ id: 2, title: "Old one" }),
+    ]);
+    await slot.findByText("Fresh one");
+    openOptions(slot);
+    const show = within(slot.getByRole("group", { name: "Show" }));
+    const unread = show.getByRole("button", { name: /^Unread/u });
+    expect(countOn(unread)).toBe("1");
+    fireEvent.click(unread);
+    expect(cardTitles(slot.container)).toEqual(["Fresh one"]);
+
+    backend.keepSeen = true;
+    await waitFor(() => expect(countOn(unread)).toBe("0"), { timeout: 4_000 });
+    expect(cardTitles(slot.container)).toEqual(["Fresh one"]);
+
+    fireEvent.click(show.getByRole("button", { name: /^Read/u }));
+    expect(cardTitles(slot.container).sort()).toEqual(["Fresh one", "Old one"]);
+  });
+});
+
+describe("the feed", () => {
+  const showFeed = (slot: Slot) =>
+    fireEvent.click(slot.getByRole("button", { name: "Feed view" }));
+  const rows = (slot: Slot) =>
+    within(slot.getByRole("list", { name: "Feed" }))
+      .getAllByRole("listitem")
+      .map((row) => `${row.getAttribute("data-kind")} ${row.getAttribute("data-todo")}`);
+  const queue = () => [
+    makeTodo({
+      id: 1,
+      title: "Waiting now",
+      createdAtMs: 100,
+      history: [
+        historyEntry({ atMs: 400, text: "Numbers are **in**" }),
+        historyEntry({ atMs: 600, by: "user", kind: "note", text: "Which ones?" }),
+      ],
+    }),
+    makeTodo({
+      id: 2,
+      title: "Finished",
+      type: "review",
+      status: "dismissed",
+      createdAtMs: 200,
+      closedAtMs: 500,
+      closeReason: "Too late",
+    }),
+  ];
+
+  it("lists messages and updates of open and finished todos, and is remembered", async () => {
+    const first = renderPage(queue());
+    await first.slot.findByText("Waiting now");
+    showFeed(first.slot);
+    await first.slot.findByText("Too late");
+    const all = ["note 1", "dismiss 2", "update 1", "filed 2", "filed 1"];
+    expect(rows(first.slot)).toEqual(all);
+    expect(first.slot.getByText("Which ones?")).toBeTruthy();
+    expect(first.slot.queryAllByRole("article")).toHaveLength(0);
+
+    // The order is the time and every status shows: nothing to group or sort.
+    const panel = openOptions(first.slot);
+    expect(within(panel).queryByRole("group", { name: "Status" })).toBeNull();
+    expect(within(panel).queryAllByRole("combobox")).toHaveLength(0);
+    fireEvent.click(within(panel).getByRole("button", { name: /^Review/u }));
+    expect(rows(first.slot)).toEqual(["dismiss 2", "filed 2"]);
+    fireEvent.click(within(panel).getByRole("button", { name: "Clear filters" }));
+    cleanup();
+
+    const second = renderPage(queue());
+    await second.slot.findByText("Too late");
+    expect(rows(second.slot)).toEqual(all);
+  });
+
+  it("sets the option the user picked apart from their note", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot } = renderPage([
+      makeTodo({
+        status: "answered",
+        closedAtMs: 5_000,
+        answers: [{ option: 2, optionLabel: "BullMQ", text: "we have Redis" }],
+      }),
+    ]);
+    const choice = await slot.findByText("BullMQ");
+    expect(choice.closest("strong")?.textContent).toBe("BullMQ");
+    expect(choice.closest("p")?.textContent).toBe("BullMQ — we have Redis");
+  });
+
+  it("replies to a row's message, or to the text selected in it", async () => {
+    const { slot, backend } = renderPage(queue());
+    await slot.findByText("Waiting now");
+    showFeed(slot);
+    const closed = (await slot.findByText("Too late")).closest("li")!;
+    fireEvent.click(within(closed).getByRole("button", { name: "Reply" }));
+    let box = within(closed).getByRole("dialog", { name: "Reply about todo 2" });
+    const type = (text: string) => {
+      const field = within(box).getByRole("textbox", { name: "Your reply" });
+      fireEvent.change(field, { target: { value: text } });
+      fireEvent.click(within(box).getByRole("button", { name: "Send" }));
+    };
+    type("Tomorrow then?");
+    await waitFor(() => expect(backend.asked).toHaveLength(1));
+    expect(backend.asked[0]).toEqual({ id: 2, text: "> Too late\n\nTomorrow then?" });
+    await waitFor(() => expect(slot.queryByRole("dialog")).toBeNull());
+
+    const note = slot.getByText("Which ones?").closest("li")!;
+    select(note, "Which");
+    fireEvent.click(
+      await within(note).findByRole("button", { name: "Reply to the selected text" }),
+    );
+    box = within(note).getByRole("dialog", { name: "Reply about todo 1" });
+    type("All of them");
+    await waitFor(() => expect(backend.asked).toHaveLength(2));
+    expect(backend.asked[1]).toEqual({ id: 1, text: "> Which\n\nAll of them" });
+    document.getSelection()?.removeAllRanges();
+  });
+
+  it("opens and folds a long message with a click on it", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const long = `Start ${"and on it goes ".repeat(30)}`.trim();
+    const { slot } = renderPage([
+      makeTodo({
+        createdAtMs: 1,
+        history: [historyEntry({ by: "user", kind: "note", text: `${long}\nhttps://example.com/a` })],
+      }),
+    ]);
+    const body = await slot.findByText(/^Start and on/u);
+    fireEvent.click(body);
+    expect(slot.getByRole("button", { name: "Less" })).toBeTruthy();
+    fireEvent.click(body);
+    expect(slot.getByRole("button", { name: "More" })).toBeTruthy();
+    // A link still is a link, and selecting text is not a click on it.
+    fireEvent.click(slot.getByRole("link", { name: /example\.com/u }));
+    expect(slot.getByRole("button", { name: "More" })).toBeTruthy();
+    select(body, "and on");
+    fireEvent.click(body);
+    expect(slot.getByRole("button", { name: "More" })).toBeTruthy();
+    document.getSelection()?.removeAllRanges();
+  });
+
+  it("shows only unread rows, or only read ones", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot } = renderPage([
+      makeTodo({
+        id: 1,
+        createdAtMs: 100,
+        seenRevision: 1,
+        revision: 2,
+        history: [historyEntry({ atMs: 400 })],
+      }),
+      makeTodo({ id: 2, createdAtMs: 200 }),
+    ]);
+    await slot.findByRole("list", { name: "Feed" });
+    const choose = (name: RegExp) =>
+      fireEvent.click(within(slot.getByRole("group", { name: "Show" })).getByRole("button", { name }));
+    openOptions(slot);
+    choose(/^Unread/u);
+    expect(rows(slot)).toEqual(["update 1"]);
+    choose(/^Read/u);
+    expect(rows(slot)).toEqual(["filed 2", "filed 1"]);
+    choose(/^Read/u);
+    expect(rows(slot)).toHaveLength(3);
+  });
+
+  it("marks one row read from its dot, or every row shown", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed","seen":"unread"}');
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, createdAtMs: 100, seenRevision: 0 }),
+      makeTodo({ id: 2, createdAtMs: 200, seenRevision: 0, type: "review" }),
+      makeTodo({ id: 3, createdAtMs: 300, seenRevision: 0, status: "dismissed", closedAtMs: 1 }),
+      makeTodo({ id: 4, createdAtMs: 400 }),
+    ]);
+    backend.keepSeen = true;
+    await slot.findByRole("list", { name: "Feed" });
+    fireEvent.click(slot.getByRole("button", { name: "Mark todo 2 as read" }));
+    await waitFor(() => expect(rows(slot)).toEqual(["filed 3", "filed 1"]));
+    expect(slot.queryByRole("dialog")).toBeNull();
+
+    // Only what the filters show is marked.
+    fireEvent.change(slot.getByRole("searchbox"), { target: { value: "#3" } });
+    fireEvent.click(slot.getByRole("button", { name: "Mark all read" }));
+    await slot.findByText("No todos match these filters.");
+    expect(backend.seen).toEqual([[2], [3]]);
+    fireEvent.change(slot.getByRole("searchbox"), { target: { value: "" } });
+    await waitFor(() => expect(rows(slot)).toEqual(["filed 1"]));
+    fireEvent.click(slot.getByRole("button", { name: "Mark all read" }));
+    await slot.findByText("No todos match these filters.");
+    expect(slot.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  });
+
+  it.each(["feed", "board"])("drops a todo from the unread %s once it is read", async (layout) => {
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ layout, seen: "unread" }),
+    );
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, title: "Fresh one", seenRevision: 0 }),
+      makeTodo({ id: 2, title: "Other one", seenRevision: 0 }),
+    ]);
+    backend.keepSeen = true;
+    const name = layout === "feed" ? "Open todo 1: Fresh one" : "Expand todo 1";
+    fireEvent.click(await slot.findByRole("button", { name }));
+    const modal = slot.getByRole("dialog", { name: "Todo #1" });
+    // It goes from the view behind; the open window stays.
+    await waitFor(() => expect(slot.getAllByText("Fresh one")).toHaveLength(1), {
+      timeout: 4_000,
+    });
+    expect(modal.textContent).toContain("Fresh one");
+    fireEvent.click(within(modal).getByRole("button", { name: "Close" }));
+    expect(slot.queryByText("Fresh one")).toBeNull();
+    expect(slot.getByText("Other one")).toBeTruthy();
+  });
+
+  it("counts a message as read once it is opened, and drops it when folded", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed","seen":"unread"}');
+    const text = `Start ${"and on it goes ".repeat(30)}`.trim();
+    const { slot, backend } = renderPage([
+      makeTodo({
+        id: 1,
+        createdAtMs: 1,
+        status: "dismissed",
+        closedAtMs: 2,
+        replyUnseen: true,
+        history: [historyEntry({ atMs: 3, kind: "reply", text })],
+      }),
+      makeTodo({ id: 2, seenRevision: 0 }),
+    ]);
+    backend.keepSeen = true;
+    fireEvent.click(await slot.findByRole("button", { name: "More" }));
+    await waitFor(() =>
+      expect(slot.queryByRole("button", { name: "Mark todo 1 as read" })).toBeNull(),
+    );
+    expect(backend.seen).toEqual([[1]]);
+    // Still there to read; only its dot is gone.
+    expect(rows(slot)).toEqual(["filed 2", "reply 1"]);
+    fireEvent.click(slot.getByRole("button", { name: "Less" }));
+    expect(rows(slot)).toEqual(["filed 2"]);
+  });
+
+  it("says beside each title where the todo stands now", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot } = renderPage([
+      makeTodo({ id: 1, createdAtMs: 5 }),
+      makeTodo({ id: 2, createdAtMs: 4, deferredUntilMs: Date.now() + 3_600_000 }),
+      makeTodo({ id: 3, createdAtMs: 3, status: "answered" }),
+      makeTodo({ id: 4, createdAtMs: 2, status: "dismissed" }),
+      makeTodo({ id: 5, createdAtMs: 1, status: "withdrawn" }),
+    ]);
+    await slot.findByRole("list", { name: "Feed" });
+    expect(slot.getAllByTestId("todo-state").map((chip) => chip.textContent)).toEqual([
+      "Open",
+      "Deferred",
+      "Answered",
+      "Dismissed",
+      "Withdrawn",
+    ]);
+  });
+
+  it("opens the todo of a row in a modal, and goes back to the row", async () => {
+    const { slot } = renderPage(queue());
+    await slot.findByText("Waiting now");
+    showFeed(slot);
+    await slot.findByText("Too late");
+    const [newest] = slot.getAllByRole("button", { name: "Open todo 1: Waiting now" });
+    newest!.focus();
+    fireEvent.click(newest!);
+    const modal = slot.getByRole("dialog", { name: "Todo #1" });
+    expect(within(modal).getAllByRole("radio").length).toBeGreaterThan(0);
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(slot.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(newest);
+  });
+
+  it("marks what is unseen until its todo is opened", async () => {
+    const { slot, backend } = renderPage([
+      makeTodo({ id: 1, title: "Unseen one", seenRevision: 0 }),
+      makeTodo({ id: 2, title: "Seen one" }),
+    ]);
+    await slot.findByText("Unseen one");
+    showFeed(slot);
+    await waitFor(() => expect(rows(slot)).toHaveLength(2));
+    backend.seen.length = 0;
+    expect(slot.getAllByRole("button", { name: /as read$/u })).toHaveLength(1);
+    fireEvent.click(slot.getByRole("button", { name: "Open todo 1: Unseen one" }));
+    await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 3_000 });
+  });
+
+  it("shows the newest 50 rows, and more on request", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot } = renderPage(
+      Array.from({ length: 53 }, (_, index) =>
+        makeTodo({ id: index + 1, createdAtMs: index + 1, recommendation: null }),
+      ),
+    );
+    await slot.findByRole("list", { name: "Feed" });
+    expect(rows(slot)).toHaveLength(50);
+    expect(rows(slot)[0]).toBe("filed 53");
+    fireEvent.click(slot.getByRole("button", { name: "Show 3 more" }));
+    expect(rows(slot)).toHaveLength(53);
+    expect(slot.queryByRole("button", { name: /^Show \d/u })).toBeNull();
+    // Many rows to draw, slow on a busy machine.
+  }, 20_000);
 });
 
 describe("the board", () => {
@@ -3258,24 +3591,6 @@ describe("switches in the settings", () => {
 
 
 describe("replying to selected text", () => {
-  /** Select the whole of a text node's text, as a drag over it would. */
-  function select(element: HTMLElement, text: string) {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode();
-    while (node !== null && !(node.textContent ?? "").includes(text)) node = walker.nextNode();
-    if (node === null) throw new Error(`no text node with "${text}"`);
-    const start = (node.textContent ?? "").indexOf(text);
-    const range = document.createRange();
-    range.setStart(node, start);
-    range.setEnd(node, start + text.length);
-    const selection = document.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    act(() => {
-      document.dispatchEvent(new Event("selectionchange"));
-    });
-  }
-
   afterEach(() => document.getSelection()?.removeAllRanges());
 
   it("sends a reply about text in the details straight to the thread", async () => {

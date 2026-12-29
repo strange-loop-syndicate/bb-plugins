@@ -1,6 +1,8 @@
 import {
   DEFAULT_VIEW,
   countActiveFilters,
+  countFacets,
+  feedOf,
   filterTodos,
   MAX_COLLAPSED,
   groupId,
@@ -10,13 +12,14 @@ import {
   setCollapsed,
   relativeTime,
   sortTodos,
+  splitChoices,
   type QueueView,
   foldAllTodos,
   foldTodo,
   isTodoFolded,
 } from "../lib/queue";
 import type { Todo } from "../shared/model";
-import { makeTodo } from "./fixtures";
+import { historyEntry, makeTodo } from "./fixtures";
 
 const label = (todo: Todo) => todo.threadTitle ?? "";
 const project = (todo: Todo) => `Project ${todo.projectId}`;
@@ -306,5 +309,151 @@ describe("the board", () => {
     expect(parseView({ layout: "table" }).layout).toBe("list");
     // A board always has columns.
     expect(parseView({ boardGroup: "none" }).boardGroup).toBe("status");
+  });
+});
+
+describe("the read and unread filter", () => {
+  const list = [
+    makeTodo({ id: 1, seenRevision: 0 }),
+    makeTodo({ id: 2, replyUnseen: true }),
+    makeTodo({ id: 3 }),
+  ];
+  const shown = (seen: QueueView["seen"], isUnread?: (todo: Todo) => boolean) =>
+    ids(filterTodos(list, view({ seen }), label, NOW, isUnread));
+
+  it("keeps what the user has not seen, or only what they have", () => {
+    expect(shown("all")).toEqual([1, 2, 3]);
+    expect(shown("unread")).toEqual([1, 2]);
+    expect(shown("read")).toEqual([3]);
+    // The caller can hold on to a todo the user has just read.
+    expect(shown("unread", () => true)).toEqual([1, 2, 3]);
+  });
+
+  it("is counted, remembered and told apart from no filter", () => {
+    expect(countFacets(list, view({ seen: "read" }), label, NOW).seen).toEqual({
+      unread: 2,
+      read: 1,
+    });
+    expect(countActiveFilters(view({ seen: "unread" }))).toBe(1);
+    expect(parseView({ seen: "unread" }).seen).toBe("unread");
+    expect(parseView({ seen: "maybe" }).seen).toBe("all");
+  });
+});
+
+describe("splitChoices", () => {
+  const picked = (text: string) =>
+    splitChoices(text, makeTodo())
+      .filter((part) => part.choice)
+      .map((part) => part.text);
+
+  it("finds the option the user picked, not the same words in a sentence", () => {
+    expect(splitChoices("pg-boss — after 6pm", makeTodo())).toEqual([
+      { choice: true, text: "pg-boss" },
+      { choice: false, text: " — after 6pm" },
+    ]);
+    expect(picked("pg-boss\nBullMQ — if it must")).toEqual(["pg-boss", "BullMQ"]);
+    expect(picked("pg-boss is fine")).toEqual([]);
+    expect(picked("Why not pg-boss")).toEqual([]);
+  });
+
+  it("leaves the text whole when the todo has no options", () => {
+    expect(splitChoices("Yes", makeTodo({ questions: [] }))).toEqual([
+      { choice: false, text: "Yes" },
+    ]);
+  });
+});
+
+describe("feedOf", () => {
+  const told = (list: Todo[]) =>
+    feedOf(list).map((event) => [event.todo.id, event.kind, event.entry.atMs]);
+
+  it("lists what happened to every todo, newest first", () => {
+    const list = [
+      makeTodo({
+        id: 1,
+        createdAtMs: 100,
+        history: [
+          historyEntry({ atMs: 300 }),
+          historyEntry({ atMs: 500, by: "user", kind: "note", text: "Why?" }),
+        ],
+      }),
+      makeTodo({
+        id: 2,
+        createdAtMs: 200,
+        history: [historyEntry({ atMs: 400, kind: "reply", text: "Because" })],
+      }),
+    ];
+    expect(told(list)).toEqual([
+      [1, "note", 500],
+      [2, "reply", 400],
+      [1, "update", 300],
+      [2, "filed", 200],
+      [1, "filed", 100],
+    ]);
+  });
+
+  it("puts the later of two entries of one moment on top", () => {
+    const todo = makeTodo({
+      createdAtMs: 100,
+      history: [historyEntry({ atMs: 100 }), historyEntry({ atMs: 100, kind: "reply" })],
+    });
+    expect(told([todo]).map(([, kind]) => kind)).toEqual(["reply", "update", "filed"]);
+  });
+
+  it("tells how a todo was closed, which its history leaves out", () => {
+    const image = { path: "a.png", name: "a.png", mimeType: "image/png", sourceProjectId: null };
+    const [answer] = feedOf([
+      makeTodo({
+        status: "answered",
+        closedAtMs: 9_000,
+        answers: [
+          { option: 1, optionLabel: "pg-boss", text: "after 6pm", images: [image] },
+        ],
+      }),
+    ]);
+    expect(answer).toMatchObject({ kind: "answer", entry: { atMs: 9_000, by: "user" } });
+    expect(answer!.entry.text).toBe("pg-boss — after 6pm");
+    expect(answer!.entry.images).toEqual([image]);
+
+    const closed = (status: "dismissed" | "withdrawn", closeReason: string | null) =>
+      feedOf([makeTodo({ status, closedAtMs: 9_000, closeReason })])[0];
+    expect(closed("dismissed", null)).toMatchObject({
+      kind: "dismiss",
+      entry: { by: "user", text: "" },
+    });
+    expect(closed("withdrawn", "Not needed")).toMatchObject({
+      kind: "withdraw",
+      entry: { by: "agent", text: "Not needed" },
+    });
+  });
+
+  it("leaves out a quoted question only where the title says the same", () => {
+    const text = (quoted: string) =>
+      feedOf([
+        makeTodo({
+          createdAtMs: 100,
+          history: [
+            historyEntry({ by: "user", kind: "answer", text: `> ${quoted}\npg-boss` }),
+          ],
+        }),
+      ])[0]!.entry.text;
+    expect(text("Pick the queue backend")).toBe("pg-boss");
+    expect(text("Pick a backend")).toBe("> Pick a backend\npg-boss");
+  });
+
+  it("marks the agent's newest entry of each todo", () => {
+    const history = [
+      historyEntry({ atMs: 300 }),
+      historyEntry({ atMs: 400, kind: "reply" }),
+      historyEntry({ atMs: 500, by: "user", kind: "note" }),
+    ];
+    const marked = (todo: Todo) =>
+      feedOf([todo]).filter((event) => event.newest).map((event) => event.kind);
+    expect(marked(makeTodo({ createdAtMs: 100, history }))).toEqual(["reply"]);
+    expect(marked(makeTodo())).toEqual(["filed"]);
+  });
+
+  it("is a layout the view remembers", () => {
+    expect(parseView({ layout: "feed" }).layout).toBe("feed");
   });
 });

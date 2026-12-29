@@ -1,0 +1,240 @@
+// What happened to the todos, one row per message or update, newest first.
+import { useRef, useState } from "react";
+import { Icon } from "@/components/ui/icon";
+import { relativeTime, splitChoices, type FeedEvent, type FeedKind } from "@/lib/queue";
+import { cn } from "@/lib/utils";
+import { isDeferred, isUnseen, previewLine, type Todo } from "../shared/model";
+import { ReplyBox, ReplyPill, useQuotableSelection, type QuoteSpot } from "./quote-reply";
+import { RichText, type LinkContext } from "./rich-text";
+import {
+  ClampedEntry,
+  GOOD_BORDER,
+  GOOD_FILL,
+  HISTORY_ICON,
+  HISTORY_WHO,
+  Pill,
+} from "./todo-card";
+
+const WHO: Record<FeedKind, string> = {
+  ...HISTORY_WHO,
+  filed: "New todo",
+  dismiss: "You dismissed",
+  withdraw: "Agent withdrew",
+};
+
+const ICON: Record<FeedKind, string> = {
+  ...HISTORY_ICON,
+  filed: "ListTodo",
+  note: "Sent",
+  answer: "Check",
+  dismiss: "X",
+  withdraw: "X",
+};
+
+const LINK =
+  "cursor-pointer rounded focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
+
+/** Where the todo stands now, whatever the row tells about. */
+function StateChip({ todo, nowMs }: { todo: Todo; nowMs: number }) {
+  const [label, tone] =
+    todo.status === "answered"
+      ? ["Answered", cn(GOOD_BORDER, GOOD_FILL, "text-foreground")]
+      : todo.status === "dismissed"
+        ? ["Dismissed", "border-border text-muted-foreground"]
+        : todo.status === "withdrawn"
+          ? ["Withdrawn", "border-border text-muted-foreground"]
+          : isDeferred(todo, nowMs)
+            ? ["Deferred", "border-border text-muted-foreground"]
+            : ["Open", "border-primary/40 bg-primary/10 text-primary"];
+  return (
+    <Pill className={tone}>
+      <span data-testid="todo-state">{label}</span>
+    </Pill>
+  );
+}
+
+/** A reply to the whole message quotes this much of it. */
+const QUOTE_CHARS = 200;
+
+interface FeedProps {
+  nowMs: number;
+  links: LinkContext;
+  /** The todo's project and thread; null in a thread's own tab. */
+  placeLabel(todo: Todo): string | null;
+  /** Show the todo in full. `from` is the control to come back to. */
+  onOpen(todo: Todo, from: HTMLElement): void;
+  onOpenThread(todo: Todo, messageSeq?: number): void;
+  /** Send the todo's thread a question; rejects when it did not go out. */
+  onReply(todo: Todo, text: string): Promise<void>;
+  onRead(todo: Todo): void;
+  /** The user opened the todo's newest message in full, or folded it again. */
+  onReading(todo: Todo, reading: boolean): void;
+}
+
+function FeedRow({
+  event: { todo, kind, entry, newest },
+  nowMs,
+  links,
+  placeLabel,
+  onOpen,
+  onOpenThread,
+  onReply,
+  onRead,
+  onReading,
+}: FeedProps & { event: FeedEvent }) {
+  const row = useRef<HTMLLIElement>(null);
+  const [spot, clearSpot] = useQuotableSelection(row, true);
+  const [replying, setReplying] = useState<QuoteSpot | null>(null);
+  const rowWidth = row.current?.clientWidth ?? 0;
+  const replyToAll = (button: HTMLElement) => {
+    const box = row.current?.getBoundingClientRect();
+    if (box === undefined) return;
+    const said = previewLine(entry.text) || todo.title;
+    setReplying({
+      text: said.length > QUOTE_CHARS ? `${said.slice(0, QUOTE_CHARS).trimEnd()}…` : said,
+      top: button.getBoundingClientRect().bottom - box.top + 6,
+      left: box.width,
+      right: box.width,
+      range: null,
+    });
+  };
+  const place = placeLabel(todo);
+  const { messageSeq } = entry;
+  return (
+    <li
+      ref={row}
+      data-kind={kind}
+      data-todo={todo.id}
+      className="relative flex gap-3 px-4 py-5 text-xs text-muted-foreground"
+    >
+      <Icon
+        name={ICON[kind]}
+        fallback="MessageSquare"
+        className="mt-0.5 size-3.5 shrink-0"
+        aria-hidden
+      />
+      <div className="min-w-0 flex-1">
+        <p className="flex items-center gap-1.5 text-[11px]">
+          {newest && isUnseen(todo) ? (
+            <button
+              type="button"
+              aria-label={`Mark todo ${todo.id} as read`}
+              title="Unread. Click to mark as read"
+              onClick={() => onRead(todo)}
+              // Larger than the dot it shows, to be easy to hit.
+              className={cn(
+                LINK,
+                "group -m-1.5 flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-state-hover",
+              )}
+            >
+              <span className="size-2 rounded-full bg-destructive transition-transform group-hover:scale-125" />
+            </button>
+          ) : null}
+          <span className="shrink-0">
+            <span className="font-medium text-foreground">{WHO[kind]}</span> ·{" "}
+            {relativeTime(entry.atMs, nowMs)}
+          </span>
+          {place === null ? null : (
+            <button
+              type="button"
+              title="Open the thread"
+              onClick={() => onOpenThread(todo, messageSeq ?? undefined)}
+              className={cn(LINK, "ml-auto min-w-0 truncate hover:text-foreground")}
+            >
+              {place}
+            </button>
+          )}
+        </p>
+        <div className="mt-3 flex items-start gap-2">
+          <button
+            type="button"
+            aria-label={`Open todo ${todo.id}: ${todo.title}`}
+            onClick={(event) => onOpen(todo, event.currentTarget)}
+            className={cn(
+              LINK,
+              "min-w-0 break-words text-left text-[15px] font-semibold leading-snug text-foreground hover:underline",
+            )}
+          >
+            <span className="font-normal text-muted-foreground">#{todo.id}</span>{" "}
+            {todo.title}
+          </button>
+          <StateChip todo={todo} nowMs={nowMs} />
+        </div>
+        <div className="mt-2.5 flex items-end gap-4">
+          {/* The size container keeps a wide table inside the row. */}
+          <div className="min-w-0 flex-1 [container-type:inline-size]">
+            {entry.text === "" && (entry.images ?? []).length === 0 ? null : (
+              <ClampedEntry
+                todo={todo}
+                entry={entry}
+                links={links}
+                render={(text) =>
+                  splitChoices(text, todo).map((part, index) => {
+                    const words = (
+                      <RichText key={index} text={part.text} todo={todo} links={links} />
+                    );
+                    return part.choice ? (
+                      // Not text-foreground: the soft message around it mutes that.
+                      <strong key={index} className="font-semibold text-(--foreground)">
+                        {words}
+                      </strong>
+                    ) : (
+                      words
+                    );
+                  })
+                }
+                roomy
+                // Older rows say nothing about what is new.
+                onExpand={newest ? (expanded) => onReading(todo, expanded) : undefined}
+              />
+            )}
+          </div>
+          <button
+            type="button"
+            data-no-quote
+            aria-label="Reply"
+            title="Reply in the thread"
+            onClick={(event) => replyToAll(event.currentTarget)}
+            className={cn(
+              LINK,
+              "-mb-1 flex h-7 shrink-0 items-center gap-1 border border-border px-2 font-medium hover:bg-state-hover hover:text-foreground",
+            )}
+          >
+            <Icon name="MessageSquare" className="size-3.5" aria-hidden />
+            <span className="max-sm:hidden">Reply</span>
+          </button>
+        </div>
+      </div>
+      {spot === null || replying !== null ? null : (
+        <ReplyPill
+          spot={spot}
+          cardWidth={rowWidth}
+          onOpen={() => {
+            setReplying(spot);
+            clearSpot();
+            document.getSelection()?.removeAllRanges();
+          }}
+        />
+      )}
+      {replying === null ? null : (
+        <ReplyBox
+          spot={replying}
+          cardWidth={rowWidth}
+          todoId={todo.id}
+          send={(text) => onReply(todo, text)}
+          onClose={() => setReplying(null)}
+        />
+      )}
+    </li>
+  );
+}
+
+export function Feed({ events, ...rest }: FeedProps & { events: readonly FeedEvent[] }) {
+  return (
+    <ol aria-label="Feed" className="divide-y divide-border rounded-lg border border-border">
+      {events.map((event) => (
+        <FeedRow key={event.key} event={event} {...rest} />
+      ))}
+    </ol>
+  );
+}

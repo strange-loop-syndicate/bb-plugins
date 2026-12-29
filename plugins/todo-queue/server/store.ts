@@ -467,7 +467,12 @@ export class TodoStore {
         messageSeq: input.messageSeq,
       });
       this.db
-        .prepare("UPDATE todos SET history = ?, updated_at_ms = ? WHERE id = ?")
+        .prepare(
+          `UPDATE todos SET
+            history = ?, updated_at_ms = ?, seen_revision = revision,
+            reply_unseen = 0
+           WHERE id = ?`,
+        )
         .run(JSON.stringify(history), input.nowMs, input.id);
       return this.require(input.id);
     });
@@ -578,14 +583,8 @@ export class TodoStore {
           revision: null,
           messageSeq: null,
         });
-        // A finished todo has nothing left to mark as new.
         this.db
-          .prepare(
-            `UPDATE todos SET
-              history = ?,
-              reply_unseen = CASE WHEN status = 'open' THEN 1 ELSE 0 END
-             WHERE id = ?`,
-          )
+          .prepare("UPDATE todos SET history = ?, reply_unseen = 1 WHERE id = ?")
           .run(JSON.stringify(next), row.id);
         recorded.push(this.require(row.id));
       }

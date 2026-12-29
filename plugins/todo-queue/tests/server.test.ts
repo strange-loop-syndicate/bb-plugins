@@ -898,8 +898,8 @@ describe("the agent's chat reply", () => {
         messageSeq: null,
       },
     ]);
-    // A finished todo has nothing to flag as new.
-    expect(todo.replyUnseen).toBe(false);
+    // The user closed it before the reply came, so the reply is news.
+    expect(todo.replyUnseen).toBe(true);
 
     // Only the first turn after the answer is the reply.
     await harness.behavior.emitThreadEvent("thread.idle", idle("thr_a", "Unrelated work"));
@@ -2205,8 +2205,8 @@ describe("questions about a todo", () => {
       kind: "reply",
       text: "The main Postgres, db-1.",
     });
-    // A finished todo has nothing to flag as new.
-    expect(todo.replyUnseen).toBe(false);
+    // The user closed it before the reply came, so the reply is news.
+    expect(todo.replyUnseen).toBe(true);
   });
 
   it("takes the next turn as the reply when the agent leaves out the marker", async () => {
@@ -2244,6 +2244,9 @@ describe("questions about a todo", () => {
     expect(todo.history.at(-1)).toMatchObject({ kind: "reply", text: "The shared one, redis-2." });
     // On an open todo the answer is flagged as new.
     expect(todo.replyUnseen).toBe(true);
+    // Asking on shows that the user has read it.
+    await rpc("ask", { id: 1, text: "Is it backed up?" });
+    expect((await only()).replyUnseen).toBe(false);
     // The user can still answer the revision they saw.
     await rpc("answer", { id: 1, revision: 1, answers: [{ option: 2, text: null }] });
   });

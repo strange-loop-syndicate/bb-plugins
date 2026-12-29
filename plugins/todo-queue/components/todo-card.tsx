@@ -91,8 +91,8 @@ const PRIORITY_TONE: Record<TodoPriority, string> = {
 
 // Green for the recommended option and an answered todo, made from the host's
 // success colour, so it follows the light and the dark theme alike.
-const GOOD_BORDER = "border-[color-mix(in_oklch,var(--success)_45%,transparent)]";
-const GOOD_FILL = "bg-[color-mix(in_oklch,var(--success)_14%,transparent)]";
+export const GOOD_BORDER = "border-[color-mix(in_oklch,var(--success)_45%,transparent)]";
+export const GOOD_FILL = "bg-[color-mix(in_oklch,var(--success)_14%,transparent)]";
 const GOOD_WASH = "bg-[color-mix(in_oklch,var(--success)_7%,transparent)]";
 
 // A light amber tint for the recommendation; faint enough for either theme.
@@ -100,7 +100,7 @@ const WARM_BORDER = "border-amber-500/35";
 const WARM_LINE = "bg-amber-500/35";
 const WARM_FILL = "bg-amber-400/15";
 
-function Pill({ className, children }: { className?: string; children: ReactNode }) {
+export function Pill({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <span
       className={cn(
@@ -1150,7 +1150,7 @@ function AnswerForm({
 const SOFT_HISTORY = "text-[13px] text-muted-foreground [&_.text-foreground]:text-inherit";
 const SOFT_LATEST = "text-xs text-muted-foreground [&_.text-foreground]:text-inherit";
 
-const HISTORY_WHO: Record<TodoHistoryEntry["kind"], string> = {
+export const HISTORY_WHO: Record<TodoHistoryEntry["kind"], string> = {
   update: "Agent updated",
   note: "You sent",
   reply: "Agent replied in chat",
@@ -1158,13 +1158,15 @@ const HISTORY_WHO: Record<TodoHistoryEntry["kind"], string> = {
   reopen: "Agent reopened",
 };
 
-const HISTORY_ICON: Record<TodoHistoryEntry["kind"], string> = {
+export const HISTORY_ICON: Record<TodoHistoryEntry["kind"], string> = {
   update: "Edit",
   note: "User",
   reply: "MessageSquare",
   answer: "User",
   reopen: "RotateCcw",
 };
+
+type EntryContent = Pick<TodoHistoryEntry, "atMs" | "by" | "text" | "images">;
 
 /**
  * What one history entry says. The agent writes Markdown, as in chat; the
@@ -1178,7 +1180,7 @@ function EntryBody({
   className,
 }: {
   todo: Todo;
-  entry: TodoHistoryEntry;
+  entry: EntryContent;
   links: LinkContext;
   render(text: string): ReactNode;
   className: string;
@@ -1371,28 +1373,33 @@ function looksLong(text: string): boolean {
   return text.length > LONG_ACTIVITY_CHARS || lines > LONG_ACTIVITY_LINES;
 }
 
-/**
- * Under the title, the newest thing said about the todo: who and when, then
- * the message itself. A long one shows its first lines, with More to read
- * the rest in place.
- */
-function LatestActivity({
+/** What keeps its own click inside a message, widgets included. */
+const CONTROLS =
+  "a, button, input, select, textarea, label, summary, img, svg, [role]";
+
+/** What one entry says. A long one shows its first lines, with More for the rest. */
+export function ClampedEntry({
   todo,
-  nowMs,
+  entry,
   links,
   render,
+  roomy = false,
+  onExpand,
 }: {
   todo: Todo;
-  nowMs: number;
+  entry: EntryContent;
   links: LinkContext;
   render(text: string): ReactNode;
+  /** The message is the main thing: larger text, and a click on it folds it. */
+  roomy?: boolean;
+  /** Called when the user opens the whole message or folds it again. */
+  onExpand?: (expanded: boolean) => void;
 }) {
-  const latest = todo.history.at(-1);
   const [expanded, setExpanded] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   // Null where there is no layout to measure; the text's length decides then.
   const [overflows, setOverflows] = useState<boolean | null>(null);
-  const text = latest?.text ?? "";
+  const { text } = entry;
   useLayoutEffect(() => {
     const node = body.current;
     if (node === null || expanded) return;
@@ -1407,18 +1414,29 @@ function LatestActivity({
     observer.observe(node);
     return () => observer.disconnect();
   }, [text, expanded]);
-  if (latest === undefined) return null;
 
-  const when = relativeTime(latest.atMs, nowMs);
-  const lead = `${LATEST_LEAD[latest.kind]} ${when}`;
   const long = overflows ?? looksLong(text);
+  const toggle = () => {
+    setExpanded(!expanded);
+    onExpand?.(!expanded);
+  };
+  const toggles = roomy && (long || expanded);
+  const toggleOnClick = (event: MouseEvent<HTMLElement>) => {
+    const control = (event.target as Element).closest(CONTROLS);
+    if (control !== null && event.currentTarget.contains(control)) return;
+    // The end of a drag over text is a click too.
+    if (document.getSelection()?.isCollapsed === false) return;
+    toggle();
+  };
   return (
-    <div className="text-xs text-muted-foreground" data-testid="latest-activity">
-      <p className="text-[11px] font-medium uppercase tracking-wide">{lead}</p>
+    <>
       <div
         ref={body}
+        // More and Less do the same for the keyboard.
+        onClick={toggles ? toggleOnClick : undefined}
         className={cn(
           "mt-0.5",
+          toggles ? "cursor-pointer" : "",
           expanded ? "" : "max-h-[3.75rem] overflow-hidden",
           // The fade says there is more below the cut.
           !expanded && long
@@ -1428,22 +1446,49 @@ function LatestActivity({
       >
         <EntryBody
           todo={todo}
-          entry={latest}
+          entry={entry}
           links={links}
           render={render}
-          className={SOFT_LATEST}
+          className={roomy ? SOFT_HISTORY : SOFT_LATEST}
         />
       </div>
       {long || expanded ? (
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-          className="mt-0.5 cursor-pointer rounded font-medium text-foreground underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          onClick={toggle}
+          className={cn(
+            "cursor-pointer rounded font-medium text-foreground underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+            roomy ? "mt-2" : "mt-0.5",
+          )}
         >
           {expanded ? "Less" : "More"}
         </button>
       ) : null}
+    </>
+  );
+}
+
+/** Under the title, the newest thing said about the todo: who, when and what. */
+function LatestActivity({
+  todo,
+  nowMs,
+  links,
+  render,
+}: {
+  todo: Todo;
+  nowMs: number;
+  links: LinkContext;
+  render(text: string): ReactNode;
+}) {
+  const latest = todo.history.at(-1);
+  if (latest === undefined) return null;
+  return (
+    <div className="text-xs text-muted-foreground" data-testid="latest-activity">
+      <p className="text-[11px] font-medium uppercase tracking-wide">
+        {`${LATEST_LEAD[latest.kind]} ${relativeTime(latest.atMs, nowMs)}`}
+      </p>
+      <ClampedEntry todo={todo} entry={latest} links={links} render={render} />
     </div>
   );
 }
@@ -1707,7 +1752,7 @@ export function TodoCard({
             data-testid="unseen-dot"
             aria-label={FRESHNESS_LABEL[freshness ?? "updated"]}
             title={`${FRESHNESS_LABEL[freshness ?? "updated"]}: open it to mark it seen`}
-            className="size-2 shrink-0 rounded-full bg-primary"
+            className="size-2 shrink-0 rounded-full bg-destructive"
           />
         ) : null}
         <Pill className="border-border text-foreground">
