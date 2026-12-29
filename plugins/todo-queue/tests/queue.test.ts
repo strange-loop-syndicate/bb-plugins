@@ -1,6 +1,5 @@
 import {
   DEFAULT_VIEW,
-  boardColumns,
   countActiveFilters,
   filterTodos,
   MAX_COLLAPSED,
@@ -49,10 +48,14 @@ describe("filterTodos", () => {
   it("filters by type, priority, project and thread together", () => {
     expect(ids(filterTodos(todos, view({ types: ["ask", "review"] }), label, NOW))).toEqual([3, 4]);
     expect(ids(filterTodos(todos, view({ priorities: ["urgent"] }), label, NOW))).toEqual([2, 4]);
-    expect(ids(filterTodos(todos, view({ projectId: "proj_2" }), label, NOW))).toEqual([2]);
-    expect(ids(filterTodos(todos, view({ threadId: "thr_a" }), label, NOW))).toEqual([1, 3, 4]);
+    expect(ids(filterTodos(todos, view({ projectIds: ["proj_2"] }), label, NOW))).toEqual([2]);
+    expect(ids(filterTodos(todos, view({ threadIds: ["thr_a"] }), label, NOW))).toEqual([1, 3, 4]);
+    // Several values of one filter widen it.
     expect(
-      ids(filterTodos(todos, view({ priorities: ["urgent"], threadId: "thr_a" }), label, NOW)),
+      ids(filterTodos(todos, view({ threadIds: ["thr_a", "thr_b"] }), label, NOW)),
+    ).toEqual([1, 2, 3, 4]);
+    expect(
+      ids(filterTodos(todos, view({ priorities: ["urgent"], threadIds: ["thr_a"] }), label, NOW)),
     ).toEqual([4]);
   });
 
@@ -129,6 +132,31 @@ describe("groupTodos", () => {
   });
 });
 
+describe("the order of groups", () => {
+  const order = (group: "thread" | "priority", sort: QueueView["groupSort"]) =>
+    groupTodos(sortTodos(todos, "newest", label), group, label, project, NOW, sort).map(
+      (entry) => entry.label,
+    );
+
+  it("sorts groups on their own, whatever the todos inside are sorted by", () => {
+    expect(order("thread", "default")).toEqual(["Deploy", "Queue work"]);
+    expect(order("thread", "most")).toEqual(["Queue work", "Deploy"]);
+    expect(order("thread", "updated")).toEqual(["Queue work", "Deploy"]);
+    expect(order("priority", "default")).toEqual(["Urgent", "High", "Normal"]);
+    expect(order("priority", "name")).toEqual(["High", "Normal", "Urgent"]);
+  });
+
+  it("shows the todo finished last first, unless another order was picked", () => {
+    const finished = [
+      makeTodo({ id: 1, status: "answered", createdAtMs: 1, closedAtMs: 100 }),
+      makeTodo({ id: 2, status: "answered", createdAtMs: 2, closedAtMs: 300 }),
+      makeTodo({ id: 3, status: "withdrawn", createdAtMs: 3, closedAtMs: 200 }),
+    ];
+    expect(ids(sortTodos(finished, "priority", label))).toEqual([2, 3, 1]);
+    expect(ids(sortTodos(finished, "oldest", label))).toEqual([1, 2, 3]);
+  });
+});
+
 describe("parseView", () => {
   it("restores a stored view", () => {
     const stored = view({
@@ -138,7 +166,10 @@ describe("parseView", () => {
       sort: "newest",
       group: "thread",
       query: "deploy",
-      projectId: "proj_2",
+      projectIds: ["proj_2", "proj_1"],
+      threadIds: ["thr_a"],
+      groupSort: "most",
+      boardGroup: "project",
       collapsed: ["thread:thr_a", "type:ask"],
       foldTodos: true,
       todoExceptions: [4, 9],
@@ -201,7 +232,7 @@ describe("folded groups", () => {
 describe("countActiveFilters", () => {
   it("ignores status, sort and grouping", () => {
     expect(countActiveFilters(view({ status: "all", sort: "type", group: "type" }))).toBe(0);
-    expect(countActiveFilters(view({ types: ["ask"], query: " x ", threadId: "t" }))).toBe(3);
+    expect(countActiveFilters(view({ types: ["ask"], query: " x ", threadIds: ["t", "u"] }))).toBe(3);
   });
 });
 
@@ -218,38 +249,21 @@ describe("relativeTime", () => {
 describe("the board", () => {
   const board = view({ layout: "board" });
 
-  it("splits todos into open, deferred and done, and keeps empty columns", () => {
-    const columns = boardColumns(
-      [
+  it("splits todos into open, deferred and done, and keeps empty ones", () => {
+    const byStatus = (list: Todo[]) => groupTodos(list, "status", label, project, NOW);
+    expect(
+      byStatus([
         makeTodo({ id: 1 }),
         makeTodo({ id: 2, deferredUntilMs: NOW + 1 }),
         makeTodo({ id: 3, status: "dismissed" }),
         makeTodo({ id: 4 }),
-      ],
-      NOW,
-    );
-    expect(columns.map(({ key, todos }) => [key, ids(todos)])).toEqual([
+      ]).map(({ key, todos }) => [key, ids(todos)]),
+    ).toEqual([
       ["open", [1, 4]],
       ["deferred", [2]],
       ["done", [3]],
     ]);
-    expect(boardColumns([], NOW).map((column) => column.label)).toEqual([
-      "Open",
-      "Deferred",
-      "Done",
-    ]);
-  });
-
-  it("puts the todo finished last on top of Done", () => {
-    const done = boardColumns(
-      [
-        makeTodo({ id: 1, status: "answered", priority: "urgent", closedAtMs: 100 }),
-        makeTodo({ id: 2, status: "answered", closedAtMs: 300 }),
-        makeTodo({ id: 3, status: "withdrawn", closedAtMs: 200 }),
-      ],
-      NOW,
-    )[2];
-    expect(ids(done?.todos ?? [])).toEqual([2, 3, 1]);
+    expect(byStatus([]).map((group) => group.label)).toEqual(["Open", "Deferred", "Done"]);
   });
 
   it("starts every todo folded and leaves the list's folds alone", () => {
@@ -259,6 +273,9 @@ describe("the board", () => {
     expect(isTodoFolded(opened, 2)).toBe(true);
     expect(isTodoFolded(foldTodo(opened, 1, true), 1)).toBe(true);
     expect(isTodoFolded({ ...foldTodo(opened, 1, true), layout: "list" }, 1)).toBe(false);
+    const all = foldAllTodos(board, false, [1, 2]);
+    expect([1, 2].map((id) => isTodoFolded(all, id))).toEqual([false, false]);
+    expect(isTodoFolded(foldAllTodos(all, true), 1)).toBe(true);
   });
 
   it("is remembered, and a view stored before it is a list", () => {
@@ -266,5 +283,7 @@ describe("the board", () => {
     expect(parseView(JSON.parse(JSON.stringify(stored)))).toEqual(stored);
     expect(parseView({ status: "open" }).layout).toBe("list");
     expect(parseView({ layout: "table" }).layout).toBe("list");
+    // A board always has columns.
+    expect(parseView({ boardGroup: "none" }).boardGroup).toBe("status");
   });
 });

@@ -22,7 +22,6 @@ import { clearDrafts, sweepDrafts } from "@/lib/draft-store";
 import { useUiPrefs } from "@/hooks/use-ui-prefs";
 import {
   DEFAULT_VIEW,
-  boardColumns,
   countActiveFilters,
   countFacets,
   filterTodos,
@@ -37,6 +36,7 @@ import {
   sortTodos,
   statusScope,
   type QueueView as View,
+  type TodoGroup,
   type ViewStatus,
 } from "@/lib/queue";
 import { ownsKeys } from "@/lib/keys";
@@ -58,8 +58,8 @@ const SEEN_AFTER_MS = 1500;
  */
 const HOLD_ENTER_MS = 600;
 
-/** Finished todos the board shows; the list has the rest. */
-const BOARD_DONE = 30;
+/** Todos a column of the board shows at first, and adds on each request. */
+const COLUMN_STEP = 30;
 
 const CARD = "article[data-todo-id]";
 
@@ -186,22 +186,30 @@ export function QueueView({
   const focused = focusId !== null;
   // A thread's tab already is one thread: thread-wide filters do not apply.
   // A link to one todo looks in every status, with no filters.
-  // The board has every status, one per column, in place of groups.
+  // The board's groups are its columns; columns per status show every status.
   const effectiveView = useMemo<View>(() => {
     if (focused) {
       return { ...DEFAULT_VIEW, status: "all", sort: view.sort === "thread" ? "priority" : view.sort, collapsed: [] };
     }
-    const shown: View =
-      view.layout === "board" ? { ...view, status: "all", group: "none" } : view;
-    return compact
+    const shown: View = compact
       ? {
-          ...shown,
-          projectId: null,
-          threadId: null,
+          ...view,
+          projectIds: [],
+          threadIds: [],
           group: "none",
+          boardGroup:
+            view.boardGroup === "project" || view.boardGroup === "thread"
+              ? "status"
+              : view.boardGroup,
           sort: view.sort === "thread" ? "priority" : view.sort,
         }
-      : shown;
+      : view;
+    if (shown.layout === "list") return shown;
+    return {
+      ...shown,
+      group: shown.boardGroup,
+      status: shown.boardGroup === "status" ? "all" : shown.status,
+    };
   }, [compact, focused, view]);
   const board = effectiveView.layout === "board";
 
@@ -252,7 +260,7 @@ export function QueueView({
     [projectNames],
   );
 
-  const { groups, shownCount, doneCount, projects, threads, facets } = useMemo(() => {
+  const { groups, shownCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
     const filtered = focused
       ? all.filter((todo) => todo.id === focusId)
@@ -270,22 +278,28 @@ export function QueueView({
         label: threadLabel(todo),
       });
     }
+    const facets =
+      todos === null ? null : countFacets(all, effectiveView, threadLabel, nowMs);
     const byLabel = (a: FilterChoice, b: FilterChoice) =>
       a.label.localeCompare(b.label);
+    const inThread = (choice: FilterChoice) => facets?.threads.get(choice.id) ?? 0;
+    const grouped = groupTodos(
+      sorted,
+      effectiveView.group,
+      threadLabel,
+      projectLabel,
+      nowMs,
+      effectiveView.groupSort,
+    );
     return {
-      groups: board
-        ? boardColumns(sorted, nowMs).map((column) =>
-            column.key === "done"
-              ? { ...column, todos: column.todos.slice(0, BOARD_DONE) }
-              : column,
-          )
-        : groupTodos(sorted, effectiveView.group, threadLabel, projectLabel),
+      // An empty column stays in its place; an empty group of a list is noise.
+      groups: board ? grouped : grouped.filter((group) => group.todos.length > 0),
       shownCount: sorted.length,
-      doneCount: sorted.filter((todo) => todo.status !== "open").length,
       projects: [...projectChoices.values()].sort(byLabel),
-      threads: [...threadChoices.values()].sort(byLabel),
-      facets:
-        todos === null ? null : countFacets(all, effectiveView, threadLabel, nowMs),
+      threads: [...threadChoices.values()].sort(
+        (a, b) => inThread(b) - inThread(a) || byLabel(a, b),
+      ),
+      facets,
     };
   }, [todos, effectiveView, board, threadLabel, projectLabel, projectNames, nowMs, focused, focusId]);
 
@@ -295,15 +309,26 @@ export function QueueView({
   );
   const isFolded = (key: string) =>
     effectiveView.group !== "none" && folded.has(groupId(effectiveView.group, key));
+  // How many todos each column shows, once the user asked for more.
+  const [columnLimits, setColumnLimits] = useState<Record<string, number>>({});
+  const limitOf = (key: string) =>
+    columnLimits[groupId(effectiveView.group, key)] ?? COLUMN_STEP;
   // The cards actually rendered: a folded group shows none of its todos.
-  const onScreen = groups
-    .filter((group) => !isFolded(group.key))
-    .flatMap((group) => group.todos);
+  const cardsOf = (group: TodoGroup): Todo[] =>
+    isFolded(group.key)
+      ? []
+      : board
+        ? group.todos.slice(0, limitOf(group.key))
+        : group.todos;
+  const onScreen = groups.flatMap(cardsOf);
   const onScreenKey = onScreen.map((todo) => todo.id).join(",");
   // The same ids by column on the board; the list is one column.
-  const columnsKey = board
-    ? groups.map((group) => group.todos.map((todo) => todo.id).join(",")).join(";")
-    : onScreenKey;
+  const idsOf = (cards: Todo[]) => cards.map((todo) => todo.id);
+  const columnsKey = JSON.stringify(
+    board
+      ? groups.map((group) => [group.key, idsOf(cardsOf(group))])
+      : [["all", idsOf(onScreen)]],
+  );
   // A folded todo shows only its title, so it does not count as seen.
   const readableKey = onScreen
     .filter((todo) => focused || !isTodoFolded(effectiveView, todo.id))
@@ -413,7 +438,7 @@ export function QueueView({
   const root = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [held, setHeld] = useState({ id: 0, untilMs: 0 });
-  const selection = useRef({ id: selectedId, placedId: selectedId, column: 0, index: -1 });
+  const selection = useRef({ id: selectedId, placedId: selectedId, column: "", index: -1 });
   selection.current.id = selectedId;
   const cardOf = (id: number | null) =>
     id === null
@@ -444,17 +469,18 @@ export function QueueView({
   useEffect(() => {
     if (selectedId === null) return;
     const place = selection.current;
-    const columns = columnsKey
-      .split(";")
-      .map((ids) => (ids === "" ? [] : ids.split(",").map(Number)));
-    const now = columns.findIndex((ids) => ids.includes(selectedId));
-    if (now !== -1 && (now === place.column || place.placedId !== selectedId)) {
+    const columns = JSON.parse(columnsKey) as [string, number[]][];
+    const now = columns.find(([, ids]) => ids.includes(selectedId));
+    if (now !== undefined && (now[0] === place.column || place.placedId !== selectedId)) {
       place.placedId = selectedId;
-      place.column = now;
-      place.index = columns[now]?.indexOf(selectedId) ?? 0;
+      place.column = now[0];
+      place.index = now[1].indexOf(selectedId);
       return;
     }
-    const ids = columns[place.column] ?? [];
+    // A column that is gone with its last todo leaves the rest of the board.
+    const ids =
+      columns.find(([key]) => key === place.column)?.[1] ??
+      columns.flatMap(([, column]) => column);
     const nextId = ids[Math.min(Math.max(place.index, 0), ids.length - 1)];
     if (nextId === undefined) {
       setSelectedId(null);
@@ -547,6 +573,103 @@ export function QueueView({
     />
   );
 
+  /** A group's name and count, with what a folded one must not hide. */
+  const renderHeading = (group: TodoGroup, shut: boolean, count: string) => {
+    const urgent = group.todos.filter(
+      (todo) => todo.status === "open" && todo.priority === "urgent",
+    ).length;
+    const unseen = group.todos.filter(isUnseen).length;
+    const byThread = effectiveView.group === "thread";
+    const strip = board && shut;
+    return (
+      <h2
+        className={cn(
+          "flex items-center gap-2 text-xs font-medium text-muted-foreground",
+          // A shut column is a narrow strip that reads from top to bottom.
+          strip ? "[writing-mode:vertical-rl]" : board ? "px-1" : "pt-1",
+        )}
+      >
+        <button
+          type="button"
+          aria-expanded={!shut}
+          aria-label={`${shut ? "Expand" : "Collapse"} ${group.label}`}
+          onClick={() => foldGroups([groupId(effectiveView.group, group.key)], !shut)}
+          className="flex min-w-0 cursor-pointer items-center gap-1 rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <Icon
+            name={shut ? "ChevronRight" : "ChevronDown"}
+            className="size-3.5 shrink-0"
+            aria-hidden
+          />
+          {byThread && !strip ? null : <span className="truncate">{group.label}</span>}
+        </button>
+        {byThread && !strip ? (
+          // Cards in a thread group do not repeat the thread, so the
+          // heading is the way to open it.
+          <button
+            type="button"
+            onClick={() => navigate.toThread(group.key)}
+            className="min-w-0 cursor-pointer truncate rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            {group.label}
+          </button>
+        ) : null}
+        <span className="shrink-0">{count}</span>
+        {/* A folded group must not hide that something in it is
+            urgent or new. */}
+        {shut && urgent > 0 ? (
+          <span className="shrink-0 rounded-full border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-[11px] leading-none text-destructive">
+            {urgent} urgent
+          </span>
+        ) : null}
+        {shut && unseen > 0 ? (
+          <span className="shrink-0 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] leading-none text-primary">
+            {unseen} new
+          </span>
+        ) : null}
+      </h2>
+    );
+  };
+
+  const allFolded = groups.every((group) => isFolded(group.key));
+  const allTodosFolded = groups.every((group) =>
+    group.todos.every((todo) => isTodoFolded(effectiveView, todo.id)),
+  );
+  const folds =
+    shownCount === 0 ? null : (
+      <>
+        {effectiveView.group !== "none" && groups.length > 1 ? (
+          <button
+            type="button"
+            onClick={() =>
+              foldGroups(
+                groups.map((group) => groupId(effectiveView.group, group.key)),
+                !allFolded,
+              )
+            }
+            className={FOLD_BUTTON}
+          >
+            {allFolded ? "Expand groups" : "Collapse groups"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={() =>
+            updateView((current) =>
+              foldAllTodos(
+                current,
+                !allTodosFolded,
+                onScreen.map((todo) => todo.id),
+              ),
+            )
+          }
+          className={FOLD_BUTTON}
+        >
+          {allTodosFolded ? "Expand todos" : "Collapse todos"}
+        </button>
+      </>
+    );
+
   const filtersActive = countActiveFilters(effectiveView) > 0;
   let body: ReactNode;
   if (todos === null) {
@@ -578,33 +701,38 @@ export function QueueView({
       // The page drops its reading width while this is in it.
       <div data-todo-board className="flex items-start gap-3 overflow-x-auto pb-1">
         {groups.map((column) => {
-          const count = column.key === "done" ? doneCount : column.todos.length;
+          const shut = isFolded(column.key);
+          const more = column.todos.length - limitOf(column.key);
+          // The read stops at its limit, and drops finished todos first.
+          const cut =
+            truncated && effectiveView.group === "status" && column.key === "done";
           return (
             <section
               key={column.key}
               aria-label={column.label ?? undefined}
-              className="min-w-64 flex-1 space-y-2 rounded-lg bg-muted/40 p-2"
-            >
-              <h2 className="flex items-center gap-2 px-1 text-xs font-medium text-muted-foreground">
-                {column.label}
-                <span className="tabular-nums opacity-60">
-                  {count}
-                  {/* The read stops at its limit, and drops finished ones first. */}
-                  {truncated && column.key === "done" ? "+" : ""}
-                </span>
-              </h2>
-              {column.todos.length === 0 ? (
-                <p className="px-1 pb-1 text-xs text-muted-foreground">None</p>
-              ) : (
-                column.todos.map(renderCard)
+              className={cn(
+                "space-y-2 rounded-lg bg-muted/40 p-2",
+                shut ? "shrink-0" : "min-w-64 flex-1",
               )}
-              {count > column.todos.length ? (
+            >
+              {renderHeading(column, shut, `${column.todos.length}${cut ? "+" : ""}`)}
+              {cardsOf(column).map(renderCard)}
+              {column.todos.length === 0 && !shut ? (
+                <p className="px-1 pb-1 text-xs text-muted-foreground">None</p>
+              ) : null}
+              {more > 0 && !shut ? (
                 <button
                   type="button"
-                  onClick={() => changeView({ layout: "list", status: "done" })}
+                  onClick={() =>
+                    setColumnLimits((current) => ({
+                      ...current,
+                      [groupId(effectiveView.group, column.key)]:
+                        limitOf(column.key) + COLUMN_STEP,
+                    }))
+                  }
                   className={cn(FOLD_BUTTON, "px-1")}
                 >
-                  See all in the list
+                  Show {Math.min(more, COLUMN_STEP)} more
                 </button>
               ) : null}
             </section>
@@ -613,105 +741,18 @@ export function QueueView({
       </div>
     );
   } else {
-    const grouped = effectiveView.group !== "none";
-    const ids = groups.map((group) => groupId(effectiveView.group, group.key));
-    const allFolded = groups.every((group) => isFolded(group.key));
-    const foldsGroups = grouped && groups.length > 1;
-    const allTodosFolded = groups.every((group) =>
-      group.todos.every((todo) => isTodoFolded(effectiveView, todo.id)),
-    );
-    body = (
-      <>
-        {foldsGroups || foldsTodos ? (
-          <div className="flex justify-end gap-3">
-            {foldsGroups ? (
-              <button
-                type="button"
-                onClick={() => foldGroups(ids, !allFolded)}
-                className={FOLD_BUTTON}
-              >
-                {allFolded ? "Expand groups" : "Collapse groups"}
-              </button>
-            ) : null}
-            {foldsTodos ? (
-              <button
-                type="button"
-                onClick={() =>
-                  updateView((current) => foldAllTodos(current, !allTodosFolded))
-                }
-                className={FOLD_BUTTON}
-              >
-                {allTodosFolded ? "Expand todos" : "Collapse todos"}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        {groups.map((group) => {
-          const shut = isFolded(group.key);
-          const urgent = group.todos.filter(
-            (todo) => todo.status === "open" && todo.priority === "urgent",
-          ).length;
-          const unseen = group.todos.filter(isUnseen).length;
-          return (
-            <section
-              key={group.key}
-              className="space-y-2"
-              aria-label={group.label ?? "Todos"}
-            >
-              {group.label === null ? null : (
-                <h2 className="flex items-center gap-2 pt-1 text-xs font-medium text-muted-foreground">
-                  <button
-                    type="button"
-                    aria-expanded={!shut}
-                    aria-label={`${shut ? "Expand" : "Collapse"} ${group.label}`}
-                    onClick={() =>
-                      foldGroups([groupId(effectiveView.group, group.key)], !shut)
-                    }
-                    className="flex min-w-0 cursor-pointer items-center gap-1 rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  >
-                    <Icon
-                      name={shut ? "ChevronRight" : "ChevronDown"}
-                      className="size-3.5 shrink-0"
-                      aria-hidden
-                    />
-                    {effectiveView.group === "thread" ? null : (
-                      <span className="truncate">{group.label}</span>
-                    )}
-                  </button>
-                  {effectiveView.group === "thread" ? (
-                    // Cards in a thread group do not repeat the thread, so the
-                    // heading is the way to open it.
-                    <button
-                      type="button"
-                      onClick={() => navigate.toThread(group.key)}
-                      className="min-w-0 cursor-pointer truncate rounded hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      {group.label}
-                    </button>
-                  ) : null}
-                  <span className="shrink-0">{group.todos.length}</span>
-                  {/* A folded group must not hide that something in it is
-                      urgent or new. */}
-                  {shut && urgent > 0 ? (
-                    <span className="shrink-0 rounded-full border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-[11px] leading-none text-destructive">
-                      {urgent} urgent
-                    </span>
-                  ) : null}
-                  {shut && unseen > 0 ? (
-                    <span className="shrink-0 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] leading-none text-primary">
-                      {unseen} new
-                    </span>
-                  ) : null}
-                </h2>
-              )}
-              {shut
-                ? null
-                : group.todos.map(renderCard)}
-            </section>
-          );
-        })}
-      </>
-    );
+    body = groups.map((group) => (
+      <section
+        key={group.key}
+        className="space-y-2"
+        aria-label={group.label ?? "Todos"}
+      >
+        {group.label === null
+          ? null
+          : renderHeading(group, isFolded(group.key), String(group.todos.length))}
+        {cardsOf(group).map(renderCard)}
+      </section>
+    ));
   }
 
   return (
@@ -736,6 +777,7 @@ export function QueueView({
           threads={threads}
           statusCounts={statusCounts}
           facets={facets}
+          folds={folds}
         />
       )}
       {error === null ? null : (
@@ -743,7 +785,7 @@ export function QueueView({
           Could not load todos: {error}
         </p>
       )}
-      {truncated && !board ? (
+      {truncated && !(board && effectiveView.group === "status") ? (
         <p className="text-xs text-muted-foreground">
           Showing the first 500 todos. Narrow the status to see the rest.
         </p>

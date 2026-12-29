@@ -33,6 +33,7 @@ export const SORT_LABELS: Record<SortKey, string> = {
 
 export const GROUP_KEYS = [
   "none",
+  "status",
   "project",
   "thread",
   "type",
@@ -41,11 +42,28 @@ export const GROUP_KEYS = [
 export type GroupKey = (typeof GROUP_KEYS)[number];
 
 export const GROUP_LABELS: Record<GroupKey, string> = {
-  none: "No grouping",
-  project: "Group by project",
-  thread: "Group by thread",
-  type: "Group by type",
-  priority: "Group by priority",
+  none: "None",
+  status: "Status",
+  project: "Project",
+  thread: "Thread",
+  type: "Type",
+  priority: "Priority",
+};
+
+/** What the board's columns can be: a board without groups is a list. */
+export const BOARD_GROUP_KEYS = GROUP_KEYS.filter(
+  (key): key is BoardGroupKey => key !== "none",
+);
+export type BoardGroupKey = Exclude<GroupKey, "none">;
+
+export const GROUP_SORT_KEYS = ["default", "name", "most", "updated"] as const;
+export type GroupSortKey = (typeof GROUP_SORT_KEYS)[number];
+
+export const GROUP_SORT_LABELS: Record<GroupSortKey, string> = {
+  default: "Default order",
+  name: "Name",
+  most: "Most todos first",
+  updated: "Recently updated",
 };
 
 /**
@@ -62,7 +80,7 @@ export const STATUS_LABELS: Record<ViewStatus, string> = {
   all: "All",
 };
 
-/** One list, or a board with a column per status. */
+/** One list, or a board with a column per group. */
 export const LAYOUTS = ["list", "board"] as const;
 export type Layout = (typeof LAYOUTS)[number];
 
@@ -79,11 +97,17 @@ export interface QueueView {
   types: TodoType[];
   /** Empty means every priority. */
   priorities: TodoPriority[];
-  projectId: string | null;
-  threadId: string | null;
+  /** Empty means every project. */
+  projectIds: string[];
+  /** Empty means every thread. */
+  threadIds: string[];
   query: string;
+  /** The order of the todos inside a group. */
   sort: SortKey;
+  /** The order of the groups or the board's columns. */
+  groupSort: GroupSortKey;
   group: GroupKey;
+  boardGroup: BoardGroupKey;
   /** Groups the user folded shut, as ids from `groupId`. */
   collapsed: string[];
   /** Todos show only their top lines unless the user opened them. */
@@ -102,11 +126,13 @@ export const DEFAULT_VIEW: QueueView = {
   status: "open",
   types: [],
   priorities: [],
-  projectId: null,
-  threadId: null,
+  projectIds: [],
+  threadIds: [],
   query: "",
   sort: "priority",
+  groupSort: "default",
   group: "none",
+  boardGroup: "status",
   collapsed: [],
   foldTodos: false,
   todoExceptions: [],
@@ -126,6 +152,11 @@ function pickMany<T extends string>(value: unknown, allowed: readonly T[]): T[] 
   return allowed.filter((candidate) => value.includes(candidate));
 }
 
+function pickStrings(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
 function pickIds(value: unknown): number[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -142,16 +173,14 @@ export function parseView(raw: unknown): QueueView {
     status: pick(stored.status, VIEW_STATUSES, DEFAULT_VIEW.status),
     types: pickMany(stored.types, TODO_TYPES),
     priorities: pickMany(stored.priorities, TODO_PRIORITIES),
-    projectId: typeof stored.projectId === "string" ? stored.projectId : null,
-    threadId: typeof stored.threadId === "string" ? stored.threadId : null,
+    projectIds: pickStrings(stored.projectIds),
+    threadIds: pickStrings(stored.threadIds),
     query: typeof stored.query === "string" ? stored.query : "",
     sort: pick(stored.sort, SORT_KEYS, DEFAULT_VIEW.sort),
+    groupSort: pick(stored.groupSort, GROUP_SORT_KEYS, DEFAULT_VIEW.groupSort),
     group: pick(stored.group, GROUP_KEYS, DEFAULT_VIEW.group),
-    collapsed: Array.isArray(stored.collapsed)
-      ? stored.collapsed
-          .filter((entry): entry is string => typeof entry === "string")
-          .slice(-MAX_COLLAPSED)
-      : [],
+    boardGroup: pick(stored.boardGroup, BOARD_GROUP_KEYS, DEFAULT_VIEW.boardGroup),
+    collapsed: pickStrings(stored.collapsed).slice(-MAX_COLLAPSED),
     foldTodos: stored.foldTodos === true,
     todoExceptions: pickIds(stored.todoExceptions),
     boardOpened: pickIds(stored.boardOpened),
@@ -181,8 +210,18 @@ export function foldTodo(view: QueueView, id: number, folded: boolean): QueueVie
   };
 }
 
-/** Fold every todo or open every one; one-by-one choices are dropped. */
-export function foldAllTodos(view: QueueView, folded: boolean): QueueView {
+/**
+ * Fold every todo or open every one; one-by-one choices are dropped. The board
+ * remembers opened todos by id, so opening them all takes the ids on it.
+ */
+export function foldAllTodos(
+  view: QueueView,
+  folded: boolean,
+  ids: readonly number[] = [],
+): QueueView {
+  if (view.layout === "board") {
+    return { ...view, boardOpened: folded ? [] : ids.slice(-MAX_COLLAPSED) };
+  }
   return { ...view, foldTodos: folded, todoExceptions: [] };
 }
 
@@ -209,8 +248,8 @@ export function countActiveFilters(view: QueueView): number {
   return (
     (view.types.length > 0 ? 1 : 0) +
     (view.priorities.length > 0 ? 1 : 0) +
-    (view.projectId === null ? 0 : 1) +
-    (view.threadId === null ? 0 : 1) +
+    (view.projectIds.length > 0 ? 1 : 0) +
+    (view.threadIds.length > 0 ? 1 : 0) +
     (view.query.trim() === "" ? 0 : 1)
   );
 }
@@ -263,11 +302,11 @@ function matchesView(
       view.priorities.length === 0 ||
       view.priorities.includes(todo.priority)) &&
     (skip === "project" ||
-      view.projectId === null ||
-      todo.projectId === view.projectId) &&
+      view.projectIds.length === 0 ||
+      view.projectIds.includes(todo.projectId)) &&
     (skip === "thread" ||
-      view.threadId === null ||
-      todo.threadId === view.threadId) &&
+      view.threadIds.length === 0 ||
+      view.threadIds.includes(todo.threadId)) &&
     (query === "" || matchesQuery(todo, query, threadLabel(todo)))
   );
 }
@@ -322,6 +361,7 @@ const byPriority: Comparator = (a, b) =>
   PRIORITY_INFO[a.priority].rank - PRIORITY_INFO[b.priority].rank;
 const oldestFirst: Comparator = (a, b) => a.createdAtMs - b.createdAtMs;
 const byId: Comparator = (a, b) => a.id - b.id;
+const closedAt = (todo: Todo) => todo.closedAtMs ?? todo.updatedAtMs;
 
 function chain(...comparators: Comparator[]): Comparator {
   return (a, b) => {
@@ -333,7 +373,10 @@ function chain(...comparators: Comparator[]): Comparator {
   };
 }
 
-/** Sort a copy. Open todos always come before finished ones. */
+/**
+ * Sort a copy. Open todos always come before finished ones. A finished todo
+ * has no urgency left, so there "priority" means the one finished last first.
+ */
 export function sortTodos(
   todos: readonly Todo[],
   sort: SortKey,
@@ -342,7 +385,10 @@ export function sortTodos(
   const openFirst: Comparator = (a, b) =>
     Number(a.status !== "open") - Number(b.status !== "open");
   const comparators: Record<SortKey, Comparator> = {
-    priority: chain(byPriority, oldestFirst),
+    priority: (a, b) =>
+      a.status !== "open" && b.status !== "open"
+        ? closedAt(b) - closedAt(a)
+        : chain(byPriority, oldestFirst)(a, b),
     newest: (a, b) => b.createdAtMs - a.createdAtMs,
     oldest: oldestFirst,
     updated: (a, b) => b.updatedAtMs - a.updatedAtMs,
@@ -367,17 +413,29 @@ export interface TodoGroup {
   todos: Todo[];
 }
 
-/** Split an already sorted list into groups, keeping the order inside each. */
+const STATUS_GROUPS = ["open", "deferred", "done"] as const;
+
+/**
+ * Split an already sorted list into groups, keeping the order inside each.
+ * Grouping by status gives all three groups, the empty ones too.
+ */
 export function groupTodos(
   todos: readonly Todo[],
   group: GroupKey,
   threadLabel: (todo: Todo) => string,
   projectLabel: (todo: Todo) => string,
+  nowMs = 0,
+  groupSort: GroupSortKey = "default",
 ): TodoGroup[] {
   if (group === "none") {
     return todos.length === 0 ? [] : [{ key: "all", label: null, todos: [...todos] }];
   }
   const describe = (todo: Todo): { key: string; label: string; rank: number } => {
+    if (group === "status") {
+      const key =
+        todo.status !== "open" ? "done" : isDeferred(todo, nowMs) ? "deferred" : "open";
+      return { key, label: STATUS_LABELS[key], rank: STATUS_GROUPS.indexOf(key) };
+    }
     if (group === "project") {
       return { key: todo.projectId, label: projectLabel(todo), rank: 0 };
     }
@@ -397,47 +455,32 @@ export function groupTodos(
       rank: PRIORITY_INFO[todo.priority].rank,
     };
   };
-  const groups = new Map<string, TodoGroup & { rank: number }>();
+  const groups = new Map<string, { key: string; label: string; todos: Todo[]; rank: number }>();
+  if (group === "status") {
+    STATUS_GROUPS.forEach((key, rank) =>
+      groups.set(key, { key, label: STATUS_LABELS[key], todos: [], rank }),
+    );
+  }
   for (const todo of todos) {
     const { key, label, rank } = describe(todo);
     const existing = groups.get(key);
     if (existing === undefined) groups.set(key, { key, label, rank, todos: [todo] });
     else existing.todos.push(todo);
   }
-  // Projects and threads keep the order their first todo sorted into; types
-  // and priorities follow their fixed order.
-  const ordered = [...groups.values()];
-  if (group === "type" || group === "priority") {
-    ordered.sort((a, b) => a.rank - b.rank);
+  // Projects and threads keep the order their first todo sorted into; the
+  // others follow their fixed order. Ties in another order fall back to it.
+  const updatedAt = (todos: Todo[]) =>
+    todos.reduce((latest, todo) => Math.max(latest, todo.updatedAtMs), 0);
+  const ordered = [...groups.values()].sort((a, b) => a.rank - b.rank);
+  if (groupSort === "name") ordered.sort((a, b) => a.label.localeCompare(b.label));
+  if (groupSort === "most") ordered.sort((a, b) => b.todos.length - a.todos.length);
+  if (groupSort === "updated") {
+    ordered.sort((a, b) => updatedAt(b.todos) - updatedAt(a.todos));
   }
   return ordered.map(({ key, label, todos: members }) => ({
     key,
     label,
     todos: members,
-  }));
-}
-
-/**
- * Split an already sorted list into the board's columns. An empty column
- * stays. Done has the todo finished last on top, whatever the sort.
- */
-export function boardColumns(todos: readonly Todo[], nowMs: number): TodoGroup[] {
-  const columns: Record<"open" | "deferred" | "done", Todo[]> = {
-    open: [],
-    deferred: [],
-    done: [],
-  };
-  for (const todo of todos) {
-    if (todo.status !== "open") columns.done.push(todo);
-    else if (isDeferred(todo, nowMs)) columns.deferred.push(todo);
-    else columns.open.push(todo);
-  }
-  const closedAt = (todo: Todo) => todo.closedAtMs ?? todo.updatedAtMs;
-  columns.done.sort((a, b) => closedAt(b) - closedAt(a));
-  return (["open", "deferred", "done"] as const).map((key) => ({
-    key,
-    label: STATUS_LABELS[key],
-    todos: columns[key],
   }));
 }
 

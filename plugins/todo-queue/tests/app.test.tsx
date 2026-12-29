@@ -211,6 +211,14 @@ function countOn(control: HTMLElement): string | null {
   return control.querySelector("[data-count]")?.textContent ?? null;
 }
 
+type Slot = ReturnType<typeof renderPage>["slot"];
+
+/** Open the panel behind the toolbar's "..." button. */
+function openOptions(slot: Slot): HTMLElement {
+  fireEvent.click(slot.getByRole("button", { name: /^View options/u }));
+  return slot.getByRole("dialog", { name: "View options" });
+}
+
 function cardTitles(container: HTMLElement): string[] {
   return Array.from(container.querySelectorAll("article h3")).map(
     (heading) => heading.textContent ?? "",
@@ -534,7 +542,7 @@ describe("the Todos page", () => {
   it("filters by type and priority, and clears the filters", async () => {
     const { slot } = renderPage([makeTodo(), urgentApprove]);
     await slot.findByText("Approve the production deploy");
-    const toolbar = slot.getByRole("toolbar");
+    const toolbar = openOptions(slot);
 
     fireEvent.click(
       within(within(toolbar).getByRole("group", { name: "Type" })).getByRole(
@@ -557,36 +565,84 @@ describe("the Todos page", () => {
     expect(cardTitles(slot.container)).toHaveLength(2);
   });
 
-  it("filters by thread and searches", async () => {
-    const { slot } = renderPage([makeTodo(), urgentApprove]);
+  it("filters by several threads and projects, and searches", async () => {
+    const { slot } = renderPage([
+      makeTodo(),
+      makeTodo({ id: 3, title: "Second in the thread" }),
+      urgentApprove,
+      makeTodo({ id: 4, title: "Elsewhere", threadId: "thr_c", threadTitle: "Alone" }),
+    ]);
     await slot.findByText("Approve the production deploy");
+    const options = openOptions(slot);
+    const threads = within(within(options).getByRole("group", { name: "Threads" }));
+    const projects = within(within(options).getByRole("group", { name: "Projects" }));
 
-    fireEvent.change(slot.getByRole("combobox", { name: "Thread" }), {
-      target: { value: "thr_a" },
-    });
-    expect(cardTitles(slot.container)).toEqual(["Pick the queue backend"]);
+    // The thread with the most todos comes first, then by name.
+    expect(threads.getAllByRole("checkbox").map((box) => box.parentElement?.textContent)).toEqual(
+      ["Queue work (live title)2", "Alone1", "Deploy1"],
+    );
+    fireEvent.click(threads.getByRole("checkbox", { name: "Deploy" }));
+    expect(cardTitles(slot.container)).toEqual(["Approve the production deploy"]);
+    fireEvent.click(threads.getByRole("checkbox", { name: "Alone" }));
+    expect(cardTitles(slot.container)).toEqual(["Approve the production deploy", "Elsewhere"]);
+    fireEvent.click(projects.getByRole("checkbox", { name: "Platform" }));
+    expect(cardTitles(slot.container)).toEqual(["Elsewhere"]);
+    fireEvent.click(projects.getByRole("checkbox", { name: "Ops" }));
+    expect(cardTitles(slot.container)).toHaveLength(2);
+    // The button says that filters are on while the panel is shut.
+    expect(slot.getByRole("button", { name: "View options, 2 filters on" })).toBeTruthy();
 
-    fireEvent.change(slot.getByRole("combobox", { name: "Thread" }), {
-      target: { value: "" },
-    });
     fireEvent.change(slot.getByRole("searchbox", { name: "Search todos" }), {
       target: { value: "deploy" },
     });
     expect(cardTitles(slot.container)).toEqual(["Approve the production deploy"]);
   });
 
+  it("keeps one row of controls, the rest in a panel", async () => {
+    const { slot } = renderPage([makeTodo(), urgentApprove]);
+    await slot.findByText("Approve the production deploy");
+    const toolbar = within(slot.getByRole("toolbar"));
+    expect(
+      toolbar.getAllByRole("button").map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["View options", "List view", "Board view"]);
+    expect(toolbar.queryAllByRole("combobox")).toHaveLength(0);
+    expect(slot.queryByRole("button", { name: "Collapse todos" })).toBeNull();
+
+    openOptions(slot);
+    expect(toolbar.getAllByRole("combobox").length).toBeGreaterThan(1);
+    fireEvent.keyDown(slot.getByRole("dialog"), { key: "Escape" });
+    expect(slot.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(slot.getByRole("button", { name: "View options" }));
+
+    openOptions(slot);
+    fireEvent.pointerDown(slot.getByText("Approve the production deploy"));
+    expect(slot.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves the todo list's keys alone while the panel has focus", async () => {
+    const { slot } = renderPage([makeTodo()]);
+    await slot.findByRole("article");
+    const options = openOptions(slot);
+    fireEvent.keyDown(within(options).getByRole("button", { name: "Urgent" }), {
+      key: "ArrowDown",
+      code: "ArrowDown",
+    });
+    expect(slot.container.querySelector("[aria-current=true]")).toBeNull();
+  });
+
   it("re-sorts and groups, and remembers the view", async () => {
     const first = renderPage([makeTodo(), urgentApprove]);
     await first.slot.findByText("Approve the production deploy");
 
-    fireEvent.change(first.slot.getByRole("combobox", { name: "Sort" }), {
+    openOptions(first.slot);
+    fireEvent.change(first.slot.getByRole("combobox", { name: "Sort todos" }), {
       target: { value: "oldest" },
     });
     expect(cardTitles(first.slot.container)).toEqual([
       "Pick the queue backend",
       "Approve the production deploy",
     ]);
-    fireEvent.change(first.slot.getByRole("combobox", { name: "Group" }), {
+    fireEvent.change(first.slot.getByRole("combobox", { name: "Group by" }), {
       target: { value: "thread" },
     });
     expect(
@@ -596,7 +652,8 @@ describe("the Todos page", () => {
 
     const second = renderPage([makeTodo(), urgentApprove]);
     await second.slot.findByText("Approve the production deploy");
-    expect(second.slot.getByRole("combobox", { name: "Sort" })).toHaveProperty(
+    openOptions(second.slot);
+    expect(second.slot.getByRole("combobox", { name: "Sort todos" })).toHaveProperty(
       "value",
       "oldest",
     );
@@ -643,6 +700,7 @@ describe("the Todos page", () => {
     const { slot } = renderPage([makeTodo(), urgentApprove]);
     await slot.findByText("Approve the production deploy");
 
+    openOptions(slot);
     fireEvent.click(slot.getByRole("button", { name: "Collapse groups" }));
     expect(cardTitles(slot.container)).toEqual([]);
     expect(slot.getAllByRole("heading", { level: 2 })).toHaveLength(2);
@@ -650,7 +708,7 @@ describe("the Todos page", () => {
     fireEvent.click(slot.getByRole("button", { name: "Expand groups" }));
     expect(cardTitles(slot.container)).toHaveLength(2);
     // Folding belongs to grouped lists only.
-    fireEvent.change(slot.getByRole("combobox", { name: "Group" }), {
+    fireEvent.change(slot.getByRole("combobox", { name: "Group by" }), {
       target: { value: "none" },
     });
     expect(slot.queryByRole("button", { name: "Collapse groups" })).toBeNull();
@@ -662,6 +720,7 @@ describe("the Todos page", () => {
     const sendButtons = () => slot.queryAllByRole("button", { name: "Send and dismiss" });
     expect(sendButtons()).toHaveLength(2);
 
+    openOptions(slot);
     fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
     // The titles stay; what is under them goes.
     expect(cardTitles(slot.container)).toHaveLength(2);
@@ -705,6 +764,7 @@ describe("the Todos page", () => {
     // An open card shows the newest message in full, not the one-line preview.
     expect(within(cards[0]!).queryByTestId("folded-latest")).toBeNull();
 
+    openOptions(slot);
     fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
     const line = within(cards[0]!).getByTestId("folded-latest");
     expect(line.textContent).toBe("Agent replied 5m ago · 2,100 jobs a second on pg-boss 7 times what we need");
@@ -718,6 +778,7 @@ describe("the Todos page", () => {
     const todo = makeTodo({ history: [historyEntry({ atMs: Date.now() - 60_000 })] });
     const { slot } = renderPage([todo], { showLatest: false });
     await slot.findByRole("article");
+    openOptions(slot);
     fireEvent.click(slot.getByRole("button", { name: "Collapse todos" }));
     expect(slot.queryByTestId("folded-latest")).toBeNull();
   });
@@ -738,6 +799,7 @@ describe("the Todos page", () => {
   it("remembers folded todos across visits", async () => {
     const first = renderPage([makeTodo(), urgentApprove]);
     await first.slot.findByText("Approve the production deploy");
+    openOptions(first.slot);
     fireEvent.click(first.slot.getByRole("button", { name: "Collapse todos" }));
     fireEvent.click(first.slot.getByRole("button", { name: "Expand todo 1" }));
     cleanup();
@@ -760,6 +822,7 @@ describe("the Todos page", () => {
     ]);
     expect(cardTitles(slot.container)).toHaveLength(1);
     // One group needs no "Collapse groups".
+    openOptions(slot);
     expect(slot.queryByRole("button", { name: "Collapse groups" })).toBeNull();
   });
 
@@ -828,6 +891,7 @@ describe("the Todos page", () => {
     const { slot, backend } = renderPage([answered]);
 
     await slot.findByText("Nothing is waiting on you.");
+    openOptions(slot);
     fireEvent.click(
       within(slot.getByRole("group", { name: "Status" })).getByRole("button", {
         name: "Done",
@@ -1026,9 +1090,9 @@ describe("the board", () => {
       ["Deferred", ["Set aside"]],
       ["Done", ["Finished"]],
     ]);
-    // The columns are the statuses, so neither control has anything to do.
+    // The columns are the statuses, so there is no status to pick.
+    openOptions(first.slot);
     expect(first.slot.queryByRole("group", { name: "Status" })).toBeNull();
-    expect(first.slot.queryByRole("combobox", { name: "Group" })).toBeNull();
     cleanup();
 
     const second = renderPage(queue());
@@ -1067,7 +1131,7 @@ describe("the board", () => {
     expect(slot.getAllByText("None")).toHaveLength(2);
   });
 
-  it("shows the newest finished todos only and says how many there are", async () => {
+  it("shows the first 30 todos of a column, and more on request", async () => {
     const { slot } = renderPage([
       makeTodo({ id: 1, title: "Waiting now" }),
       ...Array.from({ length: 33 }, (_, index) =>
@@ -1087,8 +1151,9 @@ describe("the board", () => {
     expect(cardTitles(done)).toHaveLength(30);
     expect(cardTitles(done).at(-1)).toBe("Finished 3");
     expect(within(done).getByRole("heading", { level: 2 }).textContent).toBe("Done33");
-    fireEvent.click(within(done).getByRole("button", { name: "See all in the list" }));
-    await waitFor(() => expect(cardTitles(slot.container)).toHaveLength(33));
+    fireEvent.click(within(done).getByRole("button", { name: "Show 3 more" }));
+    expect(cardTitles(done)).toHaveLength(33);
+    expect(within(done).queryByRole("button", { name: /^Show/u })).toBeNull();
   });
 
   it("selects the next open todo, not the one that went to Done", async () => {
@@ -1113,6 +1178,55 @@ describe("the board", () => {
         slot.container.querySelector("[aria-current=true]")?.getAttribute("data-todo-id"),
       ).toBe("2"),
     );
+  });
+
+  it("groups its columns by project, with the status to pick again", async () => {
+    const { slot } = renderPage([...queue(), urgentApprove]);
+    await slot.findByText("Waiting now");
+    showBoard(slot);
+    await slot.findByText("Finished");
+    openOptions(slot);
+    const grouping = slot.getByRole("combobox", { name: "Group by" });
+    // A board without columns is a list.
+    expect(within(grouping).queryByRole("option", { name: "None" })).toBeNull();
+    fireEvent.change(grouping, { target: { value: "project" } });
+    await waitFor(() =>
+      expect(columns(slot)).toEqual([
+        ["Ops", ["Approve the production deploy"]],
+        ["Platform", ["Waiting now"]],
+      ]),
+    );
+    fireEvent.change(slot.getByRole("combobox", { name: "Sort groups" }), {
+      target: { value: "most" },
+    });
+    fireEvent.click(
+      within(slot.getByRole("group", { name: "Status" })).getByRole("button", { name: "All" }),
+    );
+    await waitFor(() =>
+      expect(columns(slot).map(([name]) => name)).toEqual(["Platform", "Ops"]),
+    );
+    // The list keeps its own grouping.
+    fireEvent.click(slot.getByRole("button", { name: "List view" }));
+    expect(slot.getByRole("combobox", { name: "Group by" })).toHaveProperty("value", "none");
+  });
+
+  it("collapses a column to a strip with its count, and remembers it", async () => {
+    const urgent = makeTodo({ id: 9, title: "Hurry", priority: "urgent", seenRevision: 0 });
+    const first = renderPage([...queue(), urgent]);
+    await first.slot.findByText("Waiting now");
+    showBoard(first.slot);
+    await first.slot.findByText("Finished");
+    fireEvent.click(first.slot.getByRole("button", { name: "Collapse Open" }));
+    expect(columns(first.slot)[0]).toEqual(["Open", []]);
+    cleanup();
+
+    const second = renderPage([...queue(), urgent]);
+    await second.slot.findByText("Finished");
+    const open = second.slot.getByRole("region", { name: "Open" });
+    // Shut, it still tells that something in it is urgent and new.
+    expect(open.textContent).toBe("Open21 urgent1 new");
+    fireEvent.click(within(open).getByRole("button", { name: "Expand Open" }));
+    expect(cardTitles(open)).toEqual(["Hurry", "Waiting now"]);
   });
 
   it("shows a linked todo alone, not on the board", async () => {
@@ -1590,6 +1704,7 @@ describe("deferring a todo", () => {
     // The server tells every client when the queue changes.
     await slot.behavior.emitRealtime("todos-changed", {});
 
+    openOptions(slot);
     const status = within(slot.getByRole("group", { name: "Status" }));
     await waitFor(() => {
       expect(countOn(status.getByRole("button", { name: "Deferred" }))).toBe("1");
@@ -1646,6 +1761,7 @@ describe("counts and grouping", () => {
     const { slot } = renderPage(mixed);
     await slot.findByText("Approve the production deploy");
 
+    openOptions(slot);
     const status = within(slot.getByRole("group", { name: "Status" }));
     expect(
       ["Open", "Deferred", "Done", "All"].map((name) =>
@@ -1670,6 +1786,7 @@ describe("counts and grouping", () => {
     const { slot } = renderPage(mixed);
     await slot.findByText("Approve the production deploy");
 
+    openOptions(slot);
     fireEvent.click(
       within(slot.getByRole("group", { name: "Priority" })).getByRole("button", {
         name: "Urgent",
@@ -1684,14 +1801,16 @@ describe("counts and grouping", () => {
     // A filter's own values keep showing what picking them would give.
     const priorities = within(slot.getByRole("group", { name: "Priority" }));
     expect(countOn(priorities.getByRole("button", { name: "High" }))).toBe("1");
-    expect(slot.getByRole("combobox", { name: "Project" }).textContent).toContain("Ops (1)");
+    const projects = within(slot.getByRole("group", { name: "Projects" }));
+    expect(countOn(projects.getByText("Ops").parentElement!)).toBe("1");
   });
 
   it("groups by project, keeping each card's thread", async () => {
     const { slot } = renderPage(mixed);
     await slot.findByText("Approve the production deploy");
 
-    fireEvent.change(slot.getByRole("combobox", { name: "Group" }), {
+    openOptions(slot);
+    fireEvent.change(slot.getByRole("combobox", { name: "Group by" }), {
       target: { value: "project" },
     });
 
@@ -3092,6 +3211,7 @@ describe("replying to selected text", () => {
     });
     const { slot, backend } = renderPage([closed]);
     await slot.findByText("Nothing is waiting on you.");
+    openOptions(slot);
     fireEvent.click(
       within(slot.getByRole("group", { name: "Status" })).getByRole("button", { name: "Done" }),
     );
