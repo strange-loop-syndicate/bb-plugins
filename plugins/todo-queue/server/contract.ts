@@ -125,6 +125,11 @@ export const rpcContract = defineRpcContract({
     input: z.object({ ids: z.array(todoId).max(500) }).strict(),
     output: z.object({ updated: z.number().int().nonnegative() }),
   },
+  /** The user wants to come back to a todo they have seen. */
+  markUnseen: {
+    input: z.object({ id: todoId }).strict(),
+    output: z.object({ updated: z.number().int().nonnegative() }),
+  },
   /**
    * Keep a request to file a todo about a chat message, so that its pill in
    * the composer can be turned into context for the agent when it is sent.

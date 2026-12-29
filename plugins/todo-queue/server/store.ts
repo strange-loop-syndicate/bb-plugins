@@ -671,6 +671,11 @@ export class TodoStore {
     return result.changes;
   }
 
+  /** Mark a todo as not seen, as a new reply does. Returns rows changed. */
+  markUnseen(id: number): number {
+    return this.db.prepare("UPDATE todos SET reply_unseen = 1 WHERE id = ?").run(id).changes;
+  }
+
   list(input: { threadId?: string; status: StatusScope }): {
     todos: Todo[];
     truncated: boolean;

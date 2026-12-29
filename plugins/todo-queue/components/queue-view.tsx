@@ -393,6 +393,8 @@ export function QueueView({
   useEffect(() => {
     if (!visible || todos === null) return;
     const readable = new Set(readableKey.split(","));
+    // Seen by now: a reply, or the user, can make the same revision unseen again.
+    for (const todo of todos) if (!isUnseen(todo)) reported.current.delete(todo.id);
     const unseen = todos.filter(
       (todo) =>
         readable.has(String(todo.id)) &&
@@ -497,6 +499,16 @@ export function QueueView({
       .catch((cause: unknown) => {
         toast.error(
           `Could not mark as read: ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      });
+  };
+  const markUnread = (todo: Todo) => {
+    rpc
+      .call("markUnseen", { id: todo.id })
+      .then(refetch)
+      .catch((cause: unknown) => {
+        toast.error(
+          `Could not mark as unread: ${cause instanceof Error ? cause.message : String(cause)}`,
         );
       });
   };
@@ -638,7 +650,7 @@ export function QueueView({
 
   const renderCard = (
     todo: Todo,
-    shown: Pick<TodoCardProps, "folded" | "preview" | "onFoldChange">,
+    shown: Pick<TodoCardProps, "folded" | "preview" | "onFoldChange" | "groupedBy">,
   ) => (
     <TodoCard
       key={todo.id}
@@ -646,7 +658,8 @@ export function QueueView({
       freshness={fresh.get(todo.id) ?? freshnessOf(todo)}
       threadLabel={threadLabel(todo)}
       projectLabel={projectNames.get(todo.projectId) ?? null}
-      showThread={!compact && effectiveView.group !== "thread"}
+      showThread={!compact}
+      groupedBy={effectiveView.group}
       nowMs={nowMs}
       actions={actions}
       links={links}
@@ -916,6 +929,7 @@ export function QueueView({
           onOpenThread={actions.openThread}
           onReply={actions.ask}
           onRead={(todo) => markRead([todo.id])}
+          onUnread={markUnread}
           onReading={(todo, open) => {
             const next = new Set(reading);
             if (open) next.add(todo.id);
@@ -1005,7 +1019,8 @@ export function QueueView({
       {body}
       {opened === undefined ? null : (
         <TodoModal title={`Todo #${opened.id}`} onClose={() => setOpenedId(null)}>
-          {renderCard(opened, {})}
+          {/* No heading of a group is in view here. */}
+          {renderCard(opened, { groupedBy: "none" })}
         </TodoModal>
       )}
       {/* Below the list and pinned to the bottom edge: a legend that came in

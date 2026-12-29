@@ -388,6 +388,10 @@ export class TodoService {
     return this.deps.store.markSeen(ids);
   }
 
+  markUnseen(id: number): number {
+    return this.deps.store.markUnseen(id);
+  }
+
   /** Record the user's answer and send it to the thread that asked. */
   async answer(input: {
     id: number;

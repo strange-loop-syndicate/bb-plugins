@@ -7,7 +7,7 @@ import Database from "better-sqlite3";
 import plugin from "../server";
 import { REQUEST_MAX_AGE_MS, RequestStore } from "../server/requests";
 import { MIGRATIONS, TodoStore } from "../server/store";
-import { TODOS_CHANGED, todoSchema, type Todo } from "../shared/model";
+import { TODOS_CHANGED, isUnseen, todoSchema, type Todo } from "../shared/model";
 import { UI_SWITCHES } from "../shared/ui-settings";
 
 const THREAD = { threadId: "thr_a", projectId: "proj_1" };
@@ -1791,6 +1791,18 @@ describe("the queue across threads", () => {
 
     await tool("user_todo_update", { id: 1, note: "raised", priority: "high" });
     expect(await only()).toMatchObject({ revision: 2, seenRevision: 1 });
+  });
+
+  it("marks a todo the user has seen as unread again", async () => {
+    const { tool, rpc, only } = await setup();
+    await tool("user_todo_add", decide);
+    await rpc("markSeen", { ids: [1] });
+    expect(isUnseen(await only())).toBe(false);
+
+    expect(await rpc("markUnseen", { id: 1 })).toEqual({ updated: 1 });
+    expect(isUnseen(await only())).toBe(true);
+    await rpc("markSeen", { ids: [1] });
+    expect(isUnseen(await only())).toBe(false);
   });
 
   it("pushes a notification for an urgent todo, and when one becomes urgent", async () => {

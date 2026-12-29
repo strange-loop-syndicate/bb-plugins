@@ -159,6 +159,12 @@ function renderWith(
         }
         return { updated: input.ids.length };
       },
+      markUnseen: (input: { id: number }) => {
+        backend.todos = backend.todos.map((todo) =>
+          todo.id === input.id ? { ...todo, replyUnseen: true } : todo,
+        );
+        return { updated: 1 };
+      },
       keymap: () => ({ keymap: backend.keymap }),
       setKeymap: (input: { keymap: Record<string, string> }) => {
         backend.savedKeymaps.push(input.keymap);
@@ -1331,6 +1337,37 @@ describe("the feed", () => {
     expect(rows(slot)).toEqual(["filed 2"]);
   });
 
+  it("greys the dot of a read todo, and a click turns it unread again", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot, backend } = renderPage([
+      makeTodo({
+        id: 1,
+        title: "Keep me",
+        createdAtMs: 1,
+        seenRevision: 0,
+        history: [historyEntry({ atMs: 3, revision: null })],
+      }),
+    ]);
+    backend.keepSeen = true;
+    const read = { name: "Mark todo 1 as read" };
+    const unread = { name: "Mark todo 1 as unread" };
+    const [newest] = await slot.findAllByRole("button", { name: "Open todo 1: Keep me" });
+    // Only the agent's newest row has a dot.
+    expect(slot.getAllByRole("button", read)).toHaveLength(1);
+
+    fireEvent.click(newest!);
+    await waitFor(() => expect(backend.seen).toEqual([[1]]), { timeout: 4_000 });
+    fireEvent.click(slot.getByRole("button", { name: "Close" }));
+    fireEvent.click(await slot.findByRole("button", unread));
+    await slot.findByRole("button", read);
+
+    // Opened once more it counts as read again, though nothing in it changed.
+    fireEvent.click(newest!);
+    await waitFor(() => expect(backend.seen).toEqual([[1], [1]]), { timeout: 4_000 });
+    fireEvent.click(slot.getByRole("button", { name: "Close" }));
+    await slot.findByRole("button", unread);
+  }, 20_000);
+
   it("says beside each title where the todo stands now", async () => {
     window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
     const { slot } = renderPage([
@@ -1449,6 +1486,9 @@ describe("the board", () => {
     const board = slot.getByRole("region", { name: "Open" });
     expect(within(board).queryAllByRole("radio")).toHaveLength(0);
 
+    // Its arrow takes no space: it is there for the keyboard alone.
+    const arrow = within(board).getByRole("button", { name: "Expand todo 1" });
+    expect(arrow.className.split(" ")).toContain("sr-only");
     // Anywhere on the card opens it, not only its title.
     fireEvent.click(within(board).getByRole("article"));
     const modal = slot.getByRole("dialog", { name: "Todo #1" });
@@ -1494,6 +1534,35 @@ describe("the board", () => {
     expect(slot.queryByRole("dialog")).not.toBeNull();
     fireEvent.pointerDown(modal.parentElement!);
     expect(slot.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    ["status", /Deferred$/u],
+    ["project", /Platform ›/u],
+    ["thread", /Queue work/u],
+    ["type", /Decide/u],
+    ["priority", /High/u],
+  ])("leaves the %s out of the cards when the columns say it", async (group, said) => {
+    window.localStorage.setItem(
+      "todo-queue:view:page",
+      JSON.stringify({ layout: "board", boardGroup: group, status: "deferred" }),
+    );
+    const { slot } = renderPage([
+      makeTodo({
+        priority: "high",
+        deferredUntilMs: Date.now() + 3_600_000,
+      }),
+    ]);
+    const card = await slot.findByRole("article");
+    const parts = () =>
+      Array.from(slot.getAllByRole("article").at(-1)!.querySelectorAll("header > *")).map(
+        (part) => part.textContent ?? "",
+      );
+    const shows = () => parts().some((part) => said.test(part));
+    expect(shows()).toBe(false);
+    // The window over the board has no column to say it.
+    fireEvent.click(card);
+    expect(shows()).toBe(true);
   });
 
   it("counts a todo as seen once its modal is open", async () => {
@@ -2264,7 +2333,9 @@ describe("counts and grouping", () => {
       "Platform",
     ]);
     expect(within(sections[1]!).getAllByRole("article")).toHaveLength(2);
-    expect(sections[0]!.querySelector("article header")?.textContent).toContain("Ops › Deploy");
+    expect(sections[0]!.querySelector("article header")?.textContent).toContain("Deploy");
+    // The heading says the project.
+    expect(sections[0]!.querySelector("article header")?.textContent).not.toContain("Ops ›");
   });
 });
 

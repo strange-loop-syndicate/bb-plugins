@@ -67,6 +67,7 @@ interface FeedProps {
   /** Send the todo's thread a question; rejects when it did not go out. */
   onReply(todo: Todo, text: string): Promise<void>;
   onRead(todo: Todo): void;
+  onUnread(todo: Todo): void;
   /** The user opened the todo's newest message in full, or folded it again. */
   onReading(todo: Todo, reading: boolean): void;
 }
@@ -80,6 +81,7 @@ function FeedRow({
   onOpenThread,
   onReply,
   onRead,
+  onUnread,
   onReading,
 }: FeedProps & { event: FeedEvent }) {
   const row = useRef<HTMLLIElement>(null);
@@ -99,6 +101,7 @@ function FeedRow({
     });
   };
   const place = placeLabel(todo);
+  const unseen = isUnseen(todo);
   const { messageSeq } = entry;
   return (
     <li
@@ -115,19 +118,24 @@ function FeedRow({
       />
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-1.5 text-[11px]">
-          {newest && isUnseen(todo) ? (
+          {newest ? (
             <button
               type="button"
-              aria-label={`Mark todo ${todo.id} as read`}
-              title="Unread. Click to mark as read"
-              onClick={() => onRead(todo)}
+              aria-label={`Mark todo ${todo.id} as ${unseen ? "read" : "unread"}`}
+              title={unseen ? "Unread. Click to mark as read" : "Read. Click to mark as unread"}
+              onClick={() => (unseen ? onRead(todo) : onUnread(todo))}
               // Larger than the dot it shows, to be easy to hit.
               className={cn(
                 LINK,
                 "group -m-1.5 flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-state-hover",
               )}
             >
-              <span className="size-2 rounded-full bg-destructive transition-transform group-hover:scale-125" />
+              <span
+                className={cn(
+                  "size-2 rounded-full transition-transform group-hover:scale-125",
+                  unseen ? "bg-destructive" : "bg-muted-foreground/40",
+                )}
+              />
             </button>
           ) : null}
           <span className="shrink-0">
