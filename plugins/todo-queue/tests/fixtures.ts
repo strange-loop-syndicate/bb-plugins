@@ -59,6 +59,7 @@ export function makeTodo(overrides: Partial<Todo> = {}): Todo {
     revision: 1,
     seenRevision: 1,
     replyUnseen: false,
+    keptUnread: [],
     deferredUntilMs: null,
     changeNote: null,
     history: [],

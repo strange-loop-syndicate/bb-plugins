@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { Icon } from "@/components/ui/icon";
 import { relativeTime, splitChoices, type FeedEvent, type FeedKind } from "@/lib/queue";
 import { cn } from "@/lib/utils";
-import { isDeferred, isUnseen, previewLine, type Todo } from "../shared/model";
+import { isDeferred, previewLine, type Todo } from "../shared/model";
 import { ReplyBox, ReplyPill, useQuotableSelection, type QuoteSpot } from "./quote-reply";
 import { RichText, type LinkContext } from "./rich-text";
 import {
@@ -66,15 +66,14 @@ interface FeedProps {
   onOpenThread(todo: Todo, messageSeq?: number): void;
   /** Send the todo's thread a question; rejects when it did not go out. */
   onReply(todo: Todo, text: string): Promise<void>;
-  pendingMark(todo: Todo): PendingMark | null;
-  onRead(todo: Todo): void;
-  onUnread(todo: Todo): void;
-  /** The user opened the todo's newest message in full, or folded it again. */
-  onReading(todo: Todo, reading: boolean): void;
+  pendingMark(event: FeedEvent): PendingMark | null;
+  onMark(event: FeedEvent, unread: boolean): void;
+  /** The user opened a message of the agent in full, or folded it again. */
+  onReading(event: FeedEvent, reading: boolean): void;
 }
 
 function FeedRow({
-  event: { todo, kind, entry, newest },
+  event,
   nowMs,
   links,
   placeLabel,
@@ -82,10 +81,11 @@ function FeedRow({
   onOpenThread,
   onReply,
   pendingMark,
-  onRead,
-  onUnread,
+  onMark,
   onReading,
 }: FeedProps & { event: FeedEvent }) {
+  const { todo, kind, entry } = event;
+  const fromAgent = entry.by === "agent";
   const row = useRef<HTMLLIElement>(null);
   const [spot, clearSpot] = useQuotableSelection(row, true);
   const [replying, setReplying] = useState<QuoteSpot | null>(null);
@@ -103,9 +103,9 @@ function FeedRow({
     });
   };
   const place = placeLabel(todo);
-  const pending = newest ? pendingMark(todo) : null;
+  const pending = pendingMark(event);
   // Shown as asked for at once; it blinks until the server agrees.
-  const unseen = pending?.unseen ?? isUnseen(todo);
+  const unread = pending?.unread ?? event.unread;
   const { messageSeq } = entry;
   return (
     <li
@@ -126,28 +126,26 @@ function FeedRow({
         aria-hidden
       />
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-1.5 text-[11px] @max-lg:pl-5.5">
-          {newest ? (
+        <p className="flex items-center gap-1.5 text-[11px] @max-lg:pl-6.5">
+          {fromAgent ? (
             <button
               type="button"
-              aria-label={`Mark todo ${todo.id} as ${unseen ? "read" : "unread"}`}
-              title={unseen ? "Unread. Click to mark as read" : "Read. Click to mark as unread"}
+              aria-label={`Mark todo ${todo.id} as ${unread ? "read" : "unread"}`}
+              title={unread ? "Unread. Click to mark as read" : "Read. Click to mark as unread"}
               aria-busy={pending === null ? undefined : true}
               onClick={() => {
-                if (pending !== null) return;
-                if (unseen) onRead(todo);
-                else onUnread(todo);
+                if (pending === null) onMark(event, !unread);
               }}
               // Larger than the dot it shows, to be easy to hit.
               className={cn(
                 LINK,
-                "group -m-1.5 flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-state-hover",
+                "group -my-1.5 -ml-1.5 flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-state-hover",
               )}
             >
               <span
                 className={cn(
                   "size-2 rounded-full transition-transform group-hover:scale-125",
-                  unseen ? "bg-destructive" : "bg-muted-foreground/40",
+                  unread ? "bg-destructive" : "bg-muted-foreground/60",
                   pending === null ? "" : "animate-pulse",
                 )}
               />
@@ -207,8 +205,7 @@ function FeedRow({
                   })
                 }
                 roomy
-                // Older rows say nothing about what is new.
-                onExpand={newest ? (expanded) => onReading(todo, expanded) : undefined}
+                onExpand={fromAgent ? (expanded) => onReading(event, expanded) : undefined}
               />
             )}
           </div>
@@ -256,8 +253,8 @@ function FeedRow({
 
 /** A click on a dot the server has not confirmed yet. */
 export interface PendingMark {
-  /** What the todo is about to be. */
-  unseen: boolean;
+  /** What the message is about to be. */
+  unread: boolean;
   /** True when the filters will then drop the row. */
   leaves: boolean;
 }

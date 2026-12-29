@@ -36,7 +36,7 @@ import {
   recordAnswers,
   summarizeNote,
 } from "./format";
-import type { QueueSummary, TodoStore } from "./store";
+import type { MessageMark, QueueSummary, TodoStore } from "./store";
 
 export type TodoErrorCode = "invalid" | "not_found" | "conflict" | "forbidden";
 
@@ -388,8 +388,8 @@ export class TodoService {
     return this.deps.store.markSeen(ids);
   }
 
-  markUnseen(id: number): number {
-    return this.deps.store.markUnseen(id);
+  markMessage(input: MessageMark): number {
+    return this.deps.store.markMessage(input);
   }
 
   /** Record the user's answer and send it to the thread that asked. */

@@ -453,6 +453,16 @@ describe("feedOf", () => {
     expect(marked(makeTodo())).toEqual(["filed"]);
   });
 
+  it("tells unread rows: the newest while it is news, and those kept unread", () => {
+    const history = [historyEntry({ atMs: 300 }), historyEntry({ atMs: 400, kind: "reply" })];
+    const unread = (todo: Todo) =>
+      feedOf([todo]).filter((event) => event.unread).map((event) => event.entry.atMs);
+    const base = { createdAtMs: 100, history };
+    expect(unread(makeTodo(base))).toEqual([]);
+    expect(unread(makeTodo({ ...base, replyUnseen: true }))).toEqual([400]);
+    expect(unread(makeTodo({ ...base, replyUnseen: true, keptUnread: [100] }))).toEqual([400, 100]);
+  });
+
   it("is a layout the view remembers", () => {
     expect(parseView({ layout: "feed" }).layout).toBe("feed");
   });

@@ -1702,6 +1702,7 @@ describe("upgrading stored todos", () => {
       hostId: null,
       deferredUntilMs: null,
       replyUnseen: false,
+      keptUnread: [],
     });
     // The upgraded rows satisfy the same schema the app reads.
     for (const id of [1, 2, 3, 4]) {
@@ -1793,15 +1794,26 @@ describe("the queue across threads", () => {
     expect(await only()).toMatchObject({ revision: 2, seenRevision: 1 });
   });
 
-  it("marks a todo the user has seen as unread again", async () => {
+  it("keeps single messages unread until the user reads them", async () => {
     const { tool, rpc, only } = await setup();
     await tool("user_todo_add", decide);
-    await rpc("markSeen", { ids: [1] });
-    expect(isUnseen(await only())).toBe(false);
+    const mark = (atMs: number, unread: boolean, newest: boolean) =>
+      rpc("markMessage", { id: 1, atMs, unread, newest });
 
-    expect(await rpc("markUnseen", { id: 1 })).toEqual({ updated: 1 });
+    // Reading an older message leaves the news on the todo.
+    await mark(5, true, false);
+    await mark(5, true, false);
+    await mark(6, true, false);
+    expect((await only()).keptUnread).toEqual([5, 6]);
+    expect(await mark(5, false, false)).toEqual({ updated: 1 });
+    expect(await only()).toMatchObject({ keptUnread: [6], seenRevision: 0 });
+    // Reading the newest one leaves what was kept.
+    await mark(7, false, true);
+    expect(await only()).toMatchObject({ keptUnread: [6], seenRevision: 1 });
     expect(isUnseen(await only())).toBe(true);
-    await rpc("markSeen", { ids: [1] });
+
+    // Opening the todo reads everything in it.
+    expect(await rpc("markSeen", { ids: [1] })).toEqual({ updated: 1 });
     expect(isUnseen(await only())).toBe(false);
   });
 

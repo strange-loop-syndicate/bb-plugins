@@ -125,9 +125,17 @@ export const rpcContract = defineRpcContract({
     input: z.object({ ids: z.array(todoId).max(500) }).strict(),
     output: z.object({ updated: z.number().int().nonnegative() }),
   },
-  /** The user wants to come back to a todo they have seen. */
-  markUnseen: {
-    input: z.object({ id: todoId }).strict(),
+  /** Mark one message of the agent, named by its time, read or unread. */
+  markMessage: {
+    input: z
+      .object({
+        id: todoId,
+        atMs: z.number().int().nonnegative(),
+        unread: z.boolean(),
+        /** The agent's newest message: reading it is seeing the todo's news. */
+        newest: z.boolean(),
+      })
+      .strict(),
     output: z.object({ updated: z.number().int().nonnegative() }),
   },
   /**

@@ -536,7 +536,7 @@ export default async function plugin(bb: BbPluginApi) {
     redeliver: ({ id }) => runRpc(() => service.redeliver(id)),
     markSeen: ({ ids }) =>
       runRpc(() => ({ updated: service.markSeen(ids) })),
-    markUnseen: ({ id }) => runRpc(() => ({ updated: service.markUnseen(id) })),
+    markMessage: (input) => runRpc(() => ({ updated: service.markMessage(input) })),
     requestSave: async (input) => {
       const saved = await requests.save(input, Date.now());
       return { id: saved.id };

@@ -83,6 +83,8 @@ export const MIGRATIONS: string[] = [
       'messageSeq', NULL) ORDER BY entry.key)
     FROM json_each(todos.history) AS entry)
   WHERE history <> '[]';`,
+  // Messages the user marked unread again, by their time.
+  `ALTER TABLE todos ADD COLUMN kept_unread TEXT NOT NULL DEFAULT '[]';`,
 ];
 
 /** Whether the user has answered a todo or sent a note on it. */
@@ -92,6 +94,15 @@ function hasUserInput(row: TodoRow): boolean {
     row.reply_pending !== null ||
     toTodo(row).history.some((entry) => entry.by === "user")
   );
+}
+
+/** The user marks one message, named by its time, read or unread. */
+export interface MessageMark {
+  id: number;
+  atMs: number;
+  unread: boolean;
+  /** The agent's newest message: reading it is seeing the todo's news. */
+  newest: boolean;
 }
 
 /** Where a todo stands in getting the agent's chat reply into its history. */
@@ -119,6 +130,7 @@ interface TodoRow {
   revision: number;
   seen_revision: number;
   reply_unseen: number;
+  kept_unread: string;
   reply_pending: ReplyPending | null;
   deferred_until_ms: number | null;
   change_note: string | null;
@@ -151,6 +163,7 @@ function toTodo(row: TodoRow): Todo {
     revision: row.revision,
     seenRevision: row.seen_revision,
     replyUnseen: row.reply_unseen === 1,
+    keptUnread: JSON.parse(row.kept_unread) as number[],
     deferredUntilMs: row.deferred_until_ms,
     changeNote: row.change_note,
     history: JSON.parse(row.history) as TodoHistoryEntry[],
@@ -436,7 +449,7 @@ export class TodoStore {
         .prepare(
           `UPDATE todos SET
             history = ?, updated_at_ms = ?, seen_revision = revision,
-            reply_unseen = 0
+            reply_unseen = 0, kept_unread = '[]'
            WHERE id = ? AND status = 'open'`,
         )
         .run(JSON.stringify(history), input.nowMs, input.id);
@@ -470,7 +483,7 @@ export class TodoStore {
         .prepare(
           `UPDATE todos SET
             history = ?, updated_at_ms = ?, seen_revision = revision,
-            reply_unseen = 0
+            reply_unseen = 0, kept_unread = '[]'
            WHERE id = ?`,
         )
         .run(JSON.stringify(history), input.nowMs, input.id);
@@ -620,7 +633,7 @@ export class TodoStore {
       .prepare(
         `UPDATE todos SET
           status = 'answered', answers = ?, closed_at_ms = ?,
-          updated_at_ms = ?, seen_revision = revision, reply_unseen = 0
+          updated_at_ms = ?, seen_revision = revision, reply_unseen = 0, kept_unread = '[]'
          WHERE id = ? AND status = 'open' AND revision = ?`,
       )
       .run(
@@ -663,17 +676,24 @@ export class TodoStore {
     const placeholders = ids.map(() => "?").join(", ");
     const result = this.db
       .prepare(
-        `UPDATE todos SET seen_revision = revision, reply_unseen = 0
+        `UPDATE todos SET seen_revision = revision, reply_unseen = 0, kept_unread = '[]'
          WHERE id IN (${placeholders})
-           AND (seen_revision < revision OR reply_unseen = 1)`,
+           AND (seen_revision < revision OR reply_unseen = 1 OR kept_unread <> '[]')`,
       )
       .run(...ids);
     return result.changes;
   }
 
-  /** Mark a todo as not seen, as a new reply does. Returns rows changed. */
-  markUnseen(id: number): number {
-    return this.db.prepare("UPDATE todos SET reply_unseen = 1 WHERE id = ?").run(id).changes;
+  /** Mark one message of the agent read or unread. Returns rows changed. */
+  markMessage({ id, atMs, unread, newest }: MessageMark): number {
+    const todo = this.get(id);
+    if (todo === null) return 0;
+    const kept = todo.keptUnread.filter((other) => other !== atMs);
+    if (unread) kept.push(atMs);
+    const news = !unread && newest ? ", seen_revision = revision, reply_unseen = 0" : "";
+    return this.db
+      .prepare(`UPDATE todos SET kept_unread = ?${news} WHERE id = ?`)
+      .run(JSON.stringify(kept), id).changes;
   }
 
   list(input: { threadId?: string; status: StatusScope }): {
