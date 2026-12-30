@@ -292,13 +292,13 @@
 }
 
 /* BB puts plugin controls at the end of this row. The role belongs beside the model, so the group takes the free space. */
-:has(> [data-plugin-composer-action-plugin="project-kit"]) {
+[data-pk-role-group] {
   flex-grow: 1;
 }
-:has(> * > [data-plugin-composer-action-plugin="project-kit"]) {
+[data-pk-role-row] {
   flex-wrap: nowrap;
 }
-:has(> * > [data-plugin-composer-action-plugin="project-kit"]) > :first-child {
+[data-pk-role-lead] {
   flex: 0 1 auto;
 }
 [data-plugin-composer-action-plugin="project-kit"] > * {

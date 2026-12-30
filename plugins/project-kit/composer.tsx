@@ -5,7 +5,7 @@ import {
   useRpc,
   type ExperimentalThreadInfoProps,
 } from "@get-bb/plugin-sdk/app";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   CHANGED,
   messageOf,
@@ -56,10 +56,31 @@ function useComposerThread() {
 /** The role beside the model picker. */
 export function RoleAction() {
   const { composer, state } = useComposerThread();
+  const ref = useRef<HTMLSpanElement>(null);
   const name = state?.missing ? "Role missing" : state?.role?.name;
+  useLayoutEffect(() => {
+    const slot = ref.current?.closest(
+      '[data-plugin-composer-action-plugin="project-kit"][data-plugin-composer-action-placement="inline"]',
+    );
+    const group = slot?.parentElement;
+    const row = group?.parentElement;
+    if (!group || !row) return;
+    const lead =
+      group.previousElementSibling instanceof HTMLElement
+        ? group.previousElementSibling
+        : null;
+    group.dataset.pkRoleGroup = "";
+    row.dataset.pkRoleRow = "";
+    if (lead) lead.dataset.pkRoleLead = "";
+    return () => {
+      delete group.dataset.pkRoleGroup;
+      delete row.dataset.pkRoleRow;
+      if (lead) delete lead.dataset.pkRoleLead;
+    };
+  }, [name]);
   if (!name) return null;
   return (
-    <span className="pk pk-action">
+    <span ref={ref} className="pk pk-action">
       <button
         className={state?.missing ? "pk-error" : undefined}
         title={name}
