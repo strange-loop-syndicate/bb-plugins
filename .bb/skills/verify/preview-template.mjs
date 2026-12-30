@@ -35,20 +35,25 @@ ${hasZod ? 'import * as zod from "zod";' : "const zod = undefined;"}
 
 const REPLIES = ${JSON.stringify(replies)};
 const SLOT_ID = ${JSON.stringify(slotId)};
+const noop = () => {};
+const rpcClient = {
+  call: async (method) => {
+    if (Object.hasOwn(REPLIES, method)) return structuredClone(REPLIES[method]);
+    throw new Error("Unmocked RPC method: " + method);
+  },
+};
+const settingsStub = { value: {}, set: async () => {} };
+const bbContext = {};
+const sdkStub = {};
 const runtime = {
   react: React, jsxRuntime, ...(zod ? { zod } : {}),
   loadRuntimeSlot: async (name) => runtime[name],
   pluginSdkApp: {
     definePluginApp: (fn) => fn,
-    useRpc: () => ({
-      call: async (method) => {
-        if (Object.hasOwn(REPLIES, method)) return structuredClone(REPLIES[method]);
-        throw new Error("Unmocked RPC method: " + method);
-      },
-    }),
-    useRealtime: () => {}, useRealtimeConnectionState: () => "connected",
-    useSettings: () => ({ value: {}, set: async () => {} }),
-    useBbContext: () => ({}), useBbNavigate: () => () => {}, useSdk: () => ({}),
+    useRpc: () => rpcClient,
+    useRealtime: noop, useRealtimeConnectionState: () => "connected",
+    useSettings: () => settingsStub,
+    useBbContext: () => bbContext, useBbNavigate: () => noop, useSdk: () => sdkStub,
     experimental_usePluginId: () => "example-plugin",
   },
 };
@@ -75,7 +80,7 @@ if (!chosen?.component) {
 `;
 
 const html = `<!doctype html><html lang="en"><head><meta charset="utf-8" /><title>Plugin Preview (example.test)</title>
-<style>:root{--background:#fff;--foreground:#111827;--border:#d1d5db;--popover:#fff;--accent:#f3f4f6;--muted-foreground:#6b7280;--destructive:#b91c1c;--radius-md:6px;--radius-lg:8px;--shadow-md:0 4px 12px rgba(0,0,0,.1)}body{margin:0;font-family:system-ui,sans-serif;background:var(--background);color:var(--foreground)}</style>
+<style>:root{--background:#fff;--foreground:#111827;--border:#d1d5db;--popover:#fff;--accent:#f3f4f6;--muted-foreground:#6b7280;--destructive:#b91c1c;--radius:8px;--radius-md:6px;--radius-lg:8px;--shadow-md:0 4px 12px rgba(0,0,0,.1)}body{margin:0;font-family:system-ui,sans-serif;background:var(--background);color:var(--foreground)}</style>
 <link rel="stylesheet" href="/@plugin-app.css" /></head>
 <body><main id="root" data-bb-plugin-root></main><script type="module" src="/@preview-entry.mjs"></script></body></html>`;
 
