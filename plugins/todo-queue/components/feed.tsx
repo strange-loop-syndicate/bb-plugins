@@ -15,14 +15,14 @@ import {
   Pill,
 } from "./todo-card";
 
-const WHO: Record<FeedKind, string> = {
+export const FEED_WHO: Record<FeedKind, string> = {
   ...HISTORY_WHO,
   filed: "New todo",
   dismiss: "You dismissed",
   withdraw: "Agent withdrew",
 };
 
-const ICON: Record<FeedKind, string> = {
+export const FEED_ICON: Record<FeedKind, string> = {
   ...HISTORY_ICON,
   filed: "ListTodo",
   note: "Sent",
@@ -119,7 +119,7 @@ function FeedRow({
       )}
     >
       <Icon
-        name={ICON[kind]}
+        name={FEED_ICON[kind]}
         fallback="MessageSquare"
         // In a narrow feed the text goes under the icon, over the full width.
         className="mt-0.5 size-3.5 shrink-0 @max-lg:absolute @max-lg:left-4 @max-lg:top-5"
@@ -152,7 +152,7 @@ function FeedRow({
             </button>
           ) : null}
           <span className="shrink-0">
-            <span className="font-medium text-foreground">{WHO[kind]}</span> ·{" "}
+            <span className="font-medium text-foreground">{FEED_WHO[kind]}</span> ·{" "}
             {relativeTime(entry.atMs, nowMs)}
           </span>
           {place === null ? null : (

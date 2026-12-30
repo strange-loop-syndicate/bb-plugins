@@ -1254,6 +1254,72 @@ describe("the feed", () => {
     expect(rows(slot)).toHaveLength(3);
   });
 
+  it("filters rows by what they tell, together with the other filters", async () => {
+    window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed"}');
+    const { slot, backend } = renderPage([
+      makeTodo({
+        id: 1,
+        type: "review",
+        createdAtMs: 100,
+        revision: 2,
+        keptUnread: [100],
+        history: [
+          historyEntry({ atMs: 400 }),
+          historyEntry({ atMs: 500, by: "user", kind: "note" }),
+        ],
+      }),
+      makeTodo({ id: 2, createdAtMs: 200, seenRevision: 0 }),
+      makeTodo({ id: 3, createdAtMs: 300 }),
+    ]);
+    await slot.findByRole("list", { name: "Feed" });
+    openOptions(slot);
+    const names = () =>
+      within(slot.getByRole("group", { name: "Updates" }))
+        .getAllByRole("button")
+        .map((button) => `${button.textContent}`);
+    const choose = (group: string, name: RegExp) =>
+      fireEvent.click(within(slot.getByRole("group", { name: group })).getByRole("button", { name }));
+    const count = (group: string, name: RegExp) =>
+      countOn(within(slot.getByRole("group", { name: group })).getByRole("button", { name }));
+    // Only what there is; the counts are rows.
+    expect(names()).toEqual(["New todo3", "Agent updated1", "You sent1"]);
+    choose("Updates", /^Agent updated/u);
+    expect(rows(slot)).toEqual(["update 1"]);
+    slot.getByRole("button", { name: "View options, 1 filter on" });
+    // The other filters count what these rows leave.
+    expect(count("Type", /^Review/u)).toBe("1");
+    expect(count("Type", /^Decide/u)).toBe("0");
+    choose("Updates", /^You sent/u);
+    expect(rows(slot)).toEqual(["note 1", "update 1"]);
+    choose("Updates", /^Agent updated/u);
+    choose("Updates", /^You sent/u);
+
+    choose("Show", /^Unread/u);
+    expect(rows(slot)).toEqual(["update 1", "filed 2", "filed 1"]);
+    expect(names()).toEqual(["New todo2", "Agent updated1"]);
+    choose("Updates", /^New todo/u);
+    expect(rows(slot)).toEqual(["filed 2", "filed 1"]);
+
+    // The hidden update of the first todo stays unread.
+    fireEvent.click(slot.getByRole("button", { name: "Mark all read" }));
+    await waitFor(() => expect(slot.queryByRole("list", { name: "Feed" })).toBeNull(), {
+      timeout: 4_000,
+    });
+    expect(backend.seen).toEqual([]);
+    choose("Updates", /^New todo/u);
+    expect(rows(slot)).toEqual(["update 1"]);
+
+    // The list and the board have no rows to filter.
+    choose("Updates", /^Agent updated/u);
+    fireEvent.click(slot.getByRole("button", { name: "List view" }));
+    expect(await slot.findAllByRole("article")).toHaveLength(3);
+    expect(slot.queryByRole("group", { name: "Updates" })).toBeNull();
+    slot.getByRole("button", { name: "View options" });
+    showFeed(slot);
+    fireEvent.click(slot.getByRole("button", { name: "Clear filters" }));
+    expect(rows(slot)).toHaveLength(5);
+  }, 20_000);
+
   it("keeps the unread filter to itself: the list and the board show all", async () => {
     window.localStorage.setItem("todo-queue:view:page", '{"layout":"feed","seen":"unread"}');
     const { slot } = renderPage([makeTodo({ id: 1, seenRevision: 0 }), makeTodo({ id: 2 })]);

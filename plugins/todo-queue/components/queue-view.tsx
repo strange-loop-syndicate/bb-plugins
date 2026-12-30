@@ -27,6 +27,7 @@ import {
   countFacets,
   feedOf,
   type FeedEvent,
+  type FeedKind,
   filterTodos,
   foldAllTodos,
   foldTodo,
@@ -224,13 +225,14 @@ export function QueueView({
           sort: view.sort === "thread" ? "priority" : view.sort,
         }
       : view;
-    // Read and unread are the feed's: the list and the board show both.
-    if (shown.layout === "list") return { ...shown, seen: "all" };
+    // What a row tells and whether it was read are the feed's filters alone.
+    if (shown.layout === "list") return { ...shown, seen: "all", kinds: [] };
     // The feed tells what happened to every todo, by time alone.
     if (shown.layout === "feed") return { ...shown, group: "none", status: "all" };
     return {
       ...shown,
       seen: "all",
+      kinds: [],
       group: shown.boardGroup,
       status: shown.boardGroup === "status" ? "all" : shown.status,
     };
@@ -285,23 +287,21 @@ export function QueueView({
     [projectNames],
   );
 
-  const { groups, events, shownCount, projects, threads, facets } = useMemo(() => {
+  const { groups, events, kindCounts, shownCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
-    const { seen } = effectiveView;
-    const readingIds = new Set([...reading.keys()].map((key) => Number.parseInt(key, 10)));
-    const isUnread = (todo: Todo) => readingIds.has(todo.id) || isUnseen(todo);
-    // In the feed a todo with an unread row has read ones too.
-    const todoView =
-      seen === "read" ? { ...effectiveView, seen: "all" as const } : effectiveView;
+    const { seen, kinds } = effectiveView;
+    // Read or unread is a matter of single rows, so todos pass either way.
     const filtered = focused
       ? all.filter((todo) => todo.id === focusId)
-      : filterTodos(all, todoView, threadLabel, nowMs, isUnread);
-    const events = feed
-      ? feedOf(filtered).filter(
-          ({ key, unread }) =>
-            seen === "all" || (seen === "unread") === (unread || reading.has(key)),
-        )
+      : filterTodos(all, { ...effectiveView, seen: "all" }, threadLabel, nowMs);
+    const isUnread = ({ key, unread }: FeedEvent) => unread || reading.has(key);
+    const inKinds = ({ kind }: FeedEvent) => kinds.length === 0 || kinds.includes(kind);
+    const passing = feed
+      ? feedOf(filtered).filter((row) => seen === "all" || (seen === "unread") === isUnread(row))
       : [];
+    const events = passing.filter(inKinds);
+    const kindCounts = new Map<FeedKind, number>();
+    for (const { kind } of passing) kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1);
     const sorted = sortTodos(filtered, effectiveView.sort, threadLabel);
     const projectChoices = new Map<string, FilterChoice>();
     const threadChoices = new Map<string, FilterChoice>();
@@ -315,8 +315,20 @@ export function QueueView({
         label: threadLabel(todo),
       });
     }
+    // In the feed a todo counts for the rows of the picked kinds.
+    const rows = feed ? feedOf(all).filter(inKinds) : [];
+    const withRows = new Set(rows.map(({ todo }) => todo.id));
+    const withUnread = new Set(rows.filter(isUnread).map(({ todo }) => todo.id));
     const facets =
-      todos === null ? null : countFacets(all, todoView, threadLabel, nowMs, isUnread);
+      todos === null
+        ? null
+        : countFacets(
+            feed ? all.filter(({ id }) => withRows.has(id)) : all,
+            seen === "read" ? { ...effectiveView, seen: "all" } : effectiveView,
+            threadLabel,
+            nowMs,
+            ({ id }) => withUnread.has(id),
+          );
     const byLabel = (a: FilterChoice, b: FilterChoice) =>
       a.label.localeCompare(b.label);
     const inThread = (choice: FilterChoice) => facets?.threads.get(choice.id) ?? 0;
@@ -334,6 +346,7 @@ export function QueueView({
       // An empty column stays in its place; an empty group of a list is noise.
       groups: board ? grouped : grouped.filter((group) => group.todos.length > 0),
       events,
+      kindCounts,
       shownCount: feed ? events.length : sorted.length,
       projects: [...projectChoices.values()].sort(byLabel),
       threads: [...threadChoices.values()].sort(
@@ -510,12 +523,10 @@ export function QueueView({
         setMarking((current) => new Map([...current].filter(([key]) => !keys.includes(key)))),
       );
   };
-  const markMessage = (event: FeedEvent, unread: boolean) => {
-    const { todo, entry, newest } = event;
-    mark([event], unread, () =>
-      rpc.call("markMessage", { id: todo.id, atMs: entry.atMs, unread, newest }),
-    );
-  };
+  const sendMark = ({ todo, entry, newest }: FeedEvent, unread: boolean) =>
+    rpc.call("markMessage", { id: todo.id, atMs: entry.atMs, unread, newest });
+  const markMessage = (event: FeedEvent, unread: boolean) =>
+    mark([event], unread, () => sendMark(event, unread));
   const pendingMark = ({ key }: FeedEvent): PendingMark | null => {
     const open = reading.get(key);
     const unread = marking.get(key) ?? (open === false ? false : undefined);
@@ -1007,6 +1018,7 @@ export function QueueView({
           threads={threads}
           statusCounts={statusCounts}
           facets={facets}
+          kindCounts={kindCounts}
           folds={folds}
         />
       )}
@@ -1032,7 +1044,12 @@ export function QueueView({
               disabled={marking.size > 0}
               onClick={() =>
                 mark(unreadRows, false, () =>
-                  rpc.call("markSeen", { ids: [...new Set(unreadRows.map(({ todo }) => todo.id))] }),
+                  effectiveView.kinds.length === 0
+                    ? rpc.call("markSeen", {
+                        ids: [...new Set(unreadRows.map(({ todo }) => todo.id))],
+                      })
+                    : // Unread rows of other kinds are out of sight: they stay so.
+                      Promise.all(unreadRows.map((row) => sendMark(row, false))),
                 )
               }
               className={cn(
