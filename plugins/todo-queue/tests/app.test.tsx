@@ -1345,7 +1345,20 @@ describe("the feed", () => {
     expect(backend.marked).toEqual([{ id: 1, atMs: 3, unread: false, newest: true }]);
     // Still there to read; only its dot is gone.
     expect(rows(slot)).toEqual(["filed 2", "reply 1"]);
+    const leaving = () =>
+      slot.getAllByRole("listitem").map((row) => row.getAttribute("data-leaving"));
+    await waitFor(() => expect(slot.container.querySelector("[aria-busy]")).toBeNull());
+    expect(leaving()).toEqual([null, null]);
+    // Folded, it fades like a row whose dot was clicked. Opened again, it stays.
     fireEvent.click(slot.getByRole("button", { name: "Less" }));
+    expect(leaving()).toEqual([null, "true"]);
+    fireEvent.click(slot.getByRole("button", { name: "More" }));
+    expect(leaving()).toEqual([null, null]);
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(rows(slot)).toEqual(["filed 2", "reply 1"]);
+
+    fireEvent.click(slot.getByRole("button", { name: "Less" }));
+    expect(leaving()).toEqual([null, "true"]);
     await waitFor(() => expect(rows(slot)).toEqual(["filed 2"]), { timeout: 4_000 });
   });
 

@@ -172,10 +172,11 @@ export function QueueView({
     else clearDrafts(pluginId);
   }, [pluginId, prefs.keepDrafts]);
   // Feed rows opened in full: read, but kept in the unread rows until folded.
-  const [reading, setReading] = useState<ReadonlySet<string>>(new Set());
+  // False while a folded one fades.
+  const [reading, setReading] = useState<ReadonlyMap<string, boolean>>(new Map());
   const changeView = useCallback(
     (patch: Partial<View>) => {
-      setReading(new Set());
+      setReading(new Map());
       setView((current) => {
         const next = { ...current, ...patch };
         saveView(storageKey, next);
@@ -287,7 +288,7 @@ export function QueueView({
   const { groups, events, shownCount, projects, threads, facets } = useMemo(() => {
     const all = todos ?? [];
     const { seen } = effectiveView;
-    const readingIds = new Set([...reading].map((key) => Number.parseInt(key, 10)));
+    const readingIds = new Set([...reading.keys()].map((key) => Number.parseInt(key, 10)));
     const isUnread = (todo: Todo) => readingIds.has(todo.id) || isUnseen(todo);
     // In the feed a todo with an unread row has read ones too.
     const todoView =
@@ -516,12 +517,13 @@ export function QueueView({
     );
   };
   const pendingMark = ({ key }: FeedEvent): PendingMark | null => {
-    const unread = marking.get(key);
+    const open = reading.get(key);
+    const unread = marking.get(key) ?? (open === false ? false : undefined);
     if (unread === undefined) return null;
     const { seen } = effectiveView;
     return {
       unread,
-      leaves: seen === "unread" ? !unread && !reading.has(key) : seen === "read" && unread,
+      leaves: seen === "unread" ? !unread && open !== true : seen === "read" && unread,
     };
   };
   const unreadRows = events.filter(({ unread }) => unread);
@@ -941,11 +943,20 @@ export function QueueView({
           pendingMark={pendingMark}
           onMark={markMessage}
           onReading={(event, open) => {
-            const next = new Set(reading);
-            if (open) next.add(event.key);
-            else next.delete(event.key);
-            setReading(next);
-            if (open && event.unread) markMessage(event, false);
+            const { key } = event;
+            const drop = () =>
+              setReading((current) => {
+                const next = new Map(current);
+                if (next.get(key) === false) next.delete(key);
+                return next;
+              });
+            setReading((current) => new Map(current).set(key, open));
+            if (open) {
+              if (event.unread) markMessage(event, false);
+            } else if (effectiveView.seen === "unread" && !(marking.get(key) ?? event.unread)) {
+              // It fades first, as after a click on its dot.
+              window.setTimeout(drop, MARK_SHOWN_MS);
+            } else drop();
           }}
         />
         {more > 0 ? (
