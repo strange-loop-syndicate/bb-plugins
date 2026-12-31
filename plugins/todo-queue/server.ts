@@ -63,6 +63,7 @@ const DELIVERY_MODES = ["auto", "steer-if-active", "queue-if-active"] as const;
 const agentInstructions = (allowReopen: boolean) => [
   "Todo Queue is the only way to ask the user, including FYIs. Ask only through a todo, and only for what the user alone can give or a written rule requires. Do not ask in chat, question tools or UI controls. Use UI blocks and other plugins only to show things. Report filing in one line.",
   `One todo per topic. Related asks go in one todo as \`questions\` (up to ${MAX_QUESTIONS}). Recommend an option for each choice.`,
+  "Write each todo for a reader with no context: the title, recommendation and points must be enough to answer. Use plain words and explain each name. Decide small reversible points yourself.",
   "When facts change, call user_todo_update on the existing todo. Send no follow-up chat. Close it with user_todo_close if no longer needed or answered in chat. Act on answers.",
   ...(allowReopen
     ? [

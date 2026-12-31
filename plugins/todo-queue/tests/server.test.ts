@@ -149,6 +149,7 @@ describe("agent tools", () => {
     expect(instructions).toContain("Ask only through a todo");
     expect(instructions).toContain("Use UI blocks and other plugins only to show things");
     expect(instructions).toContain("go in one todo as `questions` (up to 4)");
+    expect(instructions).toContain("Write each todo for a reader with no context");
     expect(instructions).toContain("call user_todo_update on the existing todo");
     expect(instructions).toContain("open it again with user_todo_reopen");
     expect(instructions).toContain('end that reply with the line `::todo-reply{id="N"}`');
