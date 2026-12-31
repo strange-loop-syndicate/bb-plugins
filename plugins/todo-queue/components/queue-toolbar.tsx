@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import {
   BOARD_GROUP_KEYS,
   DEFAULT_VIEW,
+  FEED_KINDS,
   GROUP_KEYS,
   GROUP_LABELS,
   GROUP_SORT_KEYS,
@@ -19,6 +20,7 @@ import {
   VIEW_STATUSES,
   countActiveFilters,
   type FacetCounts,
+  type FeedKind,
   type Layout,
   type QueueView,
   type ViewStatus,
@@ -29,6 +31,7 @@ import {
   TODO_TYPES,
   TYPE_INFO,
 } from "../shared/model";
+import { FEED_ICON, FEED_WHO } from "./feed";
 
 export interface FilterChoice {
   id: string;
@@ -194,6 +197,7 @@ export function QueueToolbar({
   threads,
   statusCounts,
   facets,
+  kindCounts,
   folds,
 }: {
   view: QueueView;
@@ -206,6 +210,8 @@ export function QueueToolbar({
   statusCounts: Record<ViewStatus, number> | null;
   /** What each filter value would show; null until the list has loaded. */
   facets: FacetCounts | null;
+  /** Rows of the feed per kind, under every other filter. */
+  kindCounts: ReadonlyMap<FeedKind, number>;
   /** Buttons that fold every group or todo; null when nothing folds. */
   folds: ReactNode;
 }) {
@@ -213,6 +219,10 @@ export function QueueToolbar({
   const feed = view.layout === "feed";
   // Columns per status show every status, and so does the feed.
   const picksStatus = !feed && (!board || view.group !== "status");
+  // What the other filters leave empty is out of the way, unless picked.
+  const kinds = FEED_KINDS.filter(
+    (kind) => kindCounts.has(kind) || view.kinds.includes(kind),
+  );
   // The search box is in sight; what the panel hides is counted on its button.
   const hidden =
     countActiveFilters({ ...view, query: "" }) +
@@ -384,6 +394,28 @@ export function QueueToolbar({
               </div>
             </Field>
           ) : null}
+          {kinds.length > 0 ? (
+            <Field label="Updates">
+              <div role="group" aria-label="Updates" className="flex flex-wrap gap-1">
+                {kinds.map((kind) => (
+                  <Toggle
+                    key={kind}
+                    pressed={view.kinds.includes(kind)}
+                    onToggle={() => onChange({ kinds: toggled(view.kinds, kind) })}
+                  >
+                    <Icon
+                      name={FEED_ICON[kind]}
+                      fallback="MessageSquare"
+                      className="size-3"
+                      aria-hidden
+                    />
+                    {FEED_WHO[kind]}
+                    <Count value={kindCounts.get(kind) ?? 0} />
+                  </Toggle>
+                ))}
+              </div>
+            </Field>
+          ) : null}
           <Field label="Type">
             <div role="group" aria-label="Type" className="flex flex-wrap gap-1">
               {TODO_TYPES.map((type) => (
@@ -456,7 +488,7 @@ export function QueueToolbar({
                       projectIds: DEFAULT_VIEW.projectIds,
                       threadIds: DEFAULT_VIEW.threadIds,
                       // Of the feed alone: elsewhere it is out of sight.
-                      ...(feed ? { seen: DEFAULT_VIEW.seen } : {}),
+                      ...(feed ? { seen: DEFAULT_VIEW.seen, kinds: DEFAULT_VIEW.kinds } : {}),
                       query: DEFAULT_VIEW.query,
                     })
                   }

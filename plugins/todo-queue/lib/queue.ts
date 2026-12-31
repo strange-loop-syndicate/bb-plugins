@@ -104,6 +104,8 @@ export interface QueueView {
   status: ViewStatus;
   /** Empty means every type. */
   types: TodoType[];
+  /** What the feed's rows tell; empty means all of it. */
+  kinds: FeedKind[];
   /** Empty means every priority. */
   priorities: TodoPriority[];
   /** Empty means every project. */
@@ -137,6 +139,7 @@ export const DEFAULT_VIEW: QueueView = {
   layout: "list",
   status: "open",
   types: [],
+  kinds: [],
   priorities: [],
   projectIds: [],
   threadIds: [],
@@ -185,6 +188,7 @@ export function parseView(raw: unknown): QueueView {
     layout: pick(stored.layout, LAYOUTS, DEFAULT_VIEW.layout),
     status: pick(stored.status, VIEW_STATUSES, DEFAULT_VIEW.status),
     types: pickMany(stored.types, TODO_TYPES),
+    kinds: pickMany(stored.kinds, FEED_KINDS),
     priorities: pickMany(stored.priorities, TODO_PRIORITIES),
     projectIds: pickStrings(stored.projectIds),
     threadIds: pickStrings(stored.threadIds),
@@ -266,6 +270,7 @@ export function moveColumn(
 export function countActiveFilters(view: QueueView): number {
   return (
     (view.types.length > 0 ? 1 : 0) +
+    (view.kinds.length > 0 ? 1 : 0) +
     (view.priorities.length > 0 ? 1 : 0) +
     (view.projectIds.length > 0 ? 1 : 0) +
     (view.threadIds.length > 0 ? 1 : 0) +
@@ -336,7 +341,17 @@ function matchesView(
 }
 
 /** What a row of the feed tells: a history entry, or how a todo came or went. */
-export type FeedKind = TodoHistoryEntry["kind"] | "filed" | "dismiss" | "withdraw";
+export const FEED_KINDS = [
+  "filed",
+  "update",
+  "reply",
+  "reopen",
+  "withdraw",
+  "answer",
+  "note",
+  "dismiss",
+] as const satisfies readonly (TodoHistoryEntry["kind"] | "filed" | "dismiss" | "withdraw")[];
+export type FeedKind = (typeof FEED_KINDS)[number];
 
 export interface FeedEvent {
   key: string;
@@ -484,7 +499,7 @@ export function countFacets(
     if (passes("priority")) counts.priorities[todo.priority] += 1;
     if (passes("project")) bump(counts.projects, todo.projectId);
     if (passes("thread")) bump(counts.threads, todo.threadId);
-    if (passes("seen")) counts.seen[isUnseen(todo) ? "unread" : "read"] += 1;
+    if (passes("seen")) counts.seen[isUnread(todo) ? "unread" : "read"] += 1;
   }
   return counts;
 }

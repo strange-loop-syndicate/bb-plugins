@@ -199,6 +199,7 @@ describe("parseView", () => {
     const stored = view({
       status: "done",
       types: ["ask"],
+      kinds: ["filed", "reply"],
       priorities: ["high"],
       sort: "newest",
       group: "thread",
@@ -221,6 +222,7 @@ describe("parseView", () => {
     expect(
       parseView({ status: "weird", types: ["ask", "nope"], sort: 7, query: 3 }),
     ).toEqual(view({ types: ["ask"] }));
+    expect(parseView({ kinds: ["reply", "nope"] }).kinds).toEqual(["reply"]);
     expect(parseView({ collapsed: ["thread:thr_a", 7, null] }).collapsed).toEqual([
       "thread:thr_a",
     ]);
@@ -335,6 +337,7 @@ describe("the read and unread filter", () => {
       read: 1,
     });
     expect(countActiveFilters(view({ seen: "unread" }))).toBe(1);
+    expect(countActiveFilters(view({ kinds: ["filed", "reply"] }))).toBe(1);
     expect(parseView({ seen: "unread" }).seen).toBe("unread");
     expect(parseView({ seen: "maybe" }).seen).toBe("all");
   });
