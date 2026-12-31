@@ -843,6 +843,7 @@ export function QueueView({
     );
 
   const filtersActive = countActiveFilters(effectiveView) > 0;
+  const onBoard = board && todos !== null && shownCount > 0;
   let body: ReactNode;
   if (todos === null) {
     body = error === null ? <Notice>Loading todos…</Notice> : null;
@@ -868,10 +869,15 @@ export function QueueView({
               : "No todos here yet."}
       </Notice>
     );
-  } else if (board) {
+  } else if (onBoard) {
     body = (
-      // The page drops its reading width while this is in it.
-      <div data-todo-board className="flex items-start gap-3 overflow-x-auto pb-1">
+      // While this is in it, the page drops its reading width and is as high as
+      // the window, so that each column scrolls by itself. In a very low window
+      // the page scrolls too.
+      <div
+        data-todo-board
+        className="flex min-h-64 flex-1 items-start gap-3 overflow-x-auto pb-1"
+      >
         {groups.map((column) => {
           const shut = isFolded(column.key);
           const id = groupId(effectiveView.group, column.key);
@@ -894,8 +900,8 @@ export function QueueView({
               }}
               onDrop={(event) => dropColumn(event, id)}
               className={cn(
-                "relative space-y-2 rounded-lg bg-muted/40 p-2",
-                shut ? "shrink-0" : "min-w-64 flex-1",
+                "relative rounded-lg bg-muted/40 p-2",
+                shut ? "shrink-0" : "flex max-h-full min-w-64 flex-1 flex-col gap-2",
                 drag?.id === id ? "opacity-50" : "",
               )}
             >
@@ -910,24 +916,30 @@ export function QueueView({
                 />
               ) : null}
               {renderHeading(column, shut, `${column.todos.length}${cut ? "+" : ""}`)}
-              {cardsOf(column).map(renderBoardCard)}
-              {column.todos.length === 0 && !shut ? (
-                <p className="px-1 pb-1 text-xs text-muted-foreground">None</p>
-              ) : null}
-              {more > 0 && !shut ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setColumnLimits((current) => ({
-                      ...current,
-                      [id]: limitOf(column.key) + COLUMN_STEP,
-                    }))
-                  }
-                  className={cn(FOLD_BUTTON, "px-1")}
-                >
-                  Show {Math.min(more, COLUMN_STEP)} more
-                </button>
-              ) : null}
+              {shut ? null : (
+                // Out to the column's edges: room for the scrollbar and for the
+                // ring of a selected card.
+                <div className="-mx-2 -mb-2 min-h-0 space-y-2 overflow-y-auto overscroll-y-contain px-2 pb-2 pt-px">
+                  {cardsOf(column).map(renderBoardCard)}
+                  {column.todos.length === 0 ? (
+                    <p className="px-1 pb-1 text-xs text-muted-foreground">None</p>
+                  ) : null}
+                  {more > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setColumnLimits((current) => ({
+                          ...current,
+                          [id]: limitOf(column.key) + COLUMN_STEP,
+                        }))
+                      }
+                      className={cn(FOLD_BUTTON, "px-1")}
+                    >
+                      Show {Math.min(more, COLUMN_STEP)} more
+                    </button>
+                  ) : null}
+                </div>
+              )}
             </section>
           );
         })}
@@ -997,7 +1009,11 @@ export function QueueView({
   }
 
   return (
-    <div ref={root} className="space-y-3" onKeyDown={onListKey}>
+    <div
+      ref={root}
+      className={onBoard ? "flex h-full flex-col gap-3" : "space-y-3"}
+      onKeyDown={onListKey}
+    >
       {focused ? (
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>Todo #{focusId}</span>
