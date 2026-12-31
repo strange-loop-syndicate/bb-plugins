@@ -86,7 +86,7 @@ function TodosPage({ subPath }: PluginNavPanelProps) {
   const navigate = useBbNavigate();
   return (
     <div className="h-full min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto box-border w-full max-w-3xl px-4 pb-6 pt-3 has-[[data-todo-board]]:max-w-none md:px-5 md:pt-4">
+      <div className="mx-auto box-border w-full max-w-3xl px-4 pb-6 pt-3 has-[[data-todo-board]]:h-full has-[[data-todo-board]]:max-w-none md:px-5 md:pt-4">
         <QueueView
           visible
           focusId={todoIdOf(subPath)}
@@ -119,7 +119,7 @@ function ThreadTodosTab({ threadId }: ExperimentalThreadTabProps) {
     // the scroll box: the hotkey legend sticks to the box's content edge and
     // would otherwise float above a strip of scrolling cards.
     <div className="h-full min-h-0 overflow-y-auto px-3 pt-3">
-      <div className="pb-3">
+      <div className="box-border pb-3 has-[[data-todo-board]]:h-full">
         <QueueView
           threadId={threadId}
           visible={visible}
