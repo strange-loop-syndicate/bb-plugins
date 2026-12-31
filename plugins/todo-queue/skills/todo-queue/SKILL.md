@@ -39,15 +39,38 @@ know.
 Priority: `urgent` only when work has stopped, `high` when it soon will,
 `normal` otherwise. Urgent todos send the user a push notification.
 
-## Write it as a pyramid
+## Write it for a reader with no context
 
-1. **Title is the ask.** `Approve the 02:00 schema migration`, not `Migration`.
-2. **Recommendation is your answer** in one sentence, with the main reason.
-3. **Up to 3 points** that support it. Each makes one claim. No overlap
-   between them, no gap a reader would ask about.
-4. **Options are MECE.** They do not overlap, and together they cover every
-   sensible choice. Never add "Other": the user can always type an answer.
-5. **Mark `recommended`** (1-based) whenever you give 2 or more options.
+The user has many open todos and can read yours days later. They must be able
+to answer from the title, the recommendation and the points. `details` is for
+checking, not for understanding.
+
+1. **Title: the question in plain words.** `May agents get their own Linear
+   account, for about $12 a month? (M-12)`, not `Choose the Linear identity`.
+   Put an issue key last.
+2. **Recommendation: your answer and what the user gets from it,** in one
+   sentence.
+3. **Points, in this order:** what happens today and why you ask now; what
+   changes after a yes; the main risk or cost. Say so if the gain is small.
+4. **Options: what happens next.** They do not overlap, and together they
+   cover every sensible choice. Never add "Other": the user can always type
+   an answer. Mark `recommended` (1-based).
+
+Check before you file:
+
+- **One decision.** Decide small and reversible points yourself. Name them in
+  `details` under "I decided myself".
+- **No unexplained name.** Explain a tool, thread, stage or issue in the same
+  sentence, or leave it out. An issue key explains nothing.
+- **No work history at the top.** Review rounds, test counts and commit IDs go
+  into `details`, unless they change the answer.
+- **An example.** Start `details` with one real case.
+- **A step for the user** names the place, the account and the exact action.
+- **Read it as a stranger.** What is it about? Why now? What do I get? What can
+  go wrong? If the title, recommendation and points do not say it, write again.
+
+A todo that is open for two days: read it again when you next work in the
+thread. Is it still needed, true and clear? Update it or close it.
 
 ## Several questions on one topic
 
@@ -64,8 +87,8 @@ the recommendation sums up your picks.
 ```json
 {
   "type": "decide",
-  "title": "Pricing page launch",
-  "recommendation": "Ship Pro first, after the audit.",
+  "title": "Pricing page: which plan do we show first, and when?",
+  "recommendation": "Show Pro first, after the audit: most customers choose it, and the audit finds errors before they do.",
   "questions": [
     {
       "ask": "Which plan goes live first?",
@@ -85,12 +108,16 @@ the recommendation sums up your picks.
 {
   "type": "decide",
   "priority": "high",
-  "title": "Pick the queue backend",
-  "recommendation": "Use pg-boss: it runs on the Postgres we already operate.",
-  "points": ["No new infrastructure", "Measured 2k jobs/s; we need 300"],
+  "title": "May the job queue run on the database we already have?",
+  "recommendation": "Yes, with pg-boss. You get background jobs this week and no new server to run.",
+  "points": [
+    "Today a long import blocks the page. A job queue runs it in the background.",
+    "pg-boss did 2,000 jobs a second in our test. We need 300.",
+    "Risk: a very large import can slow the database."
+  ],
   "options": [
-    { "label": "pg-boss", "detail": "Ships this week" },
-    { "label": "BullMQ", "detail": "Needs a Redis instance, +3 days" }
+    { "label": "Yes, pg-boss", "detail": "Ships this week" },
+    { "label": "No, use BullMQ", "detail": "Needs a new Redis server, 3 days more" }
   ],
   "recommended": 1
 }
@@ -102,10 +129,10 @@ Every field has a hard length limit that the user sets. An over-long todo is
 rejected with each overage (`title is 91 characters; the limit is 80.`). Cut the
 text; do not move it into another field.
 
-`details` is optional markdown shown folded under the todo. Use it only when
-the user cannot answer without a diagram, a table, a UI card (` ```ui `,
-` ```mermaid `) or references. It renders the same blocks a chat message does.
-The user can turn `details` off.
+`details` is optional markdown shown folded under the todo. Put there the
+real example and each diagram, table, UI card (` ```ui `, ` ```mermaid `) or
+reference that the user may want to check. It renders the same blocks a chat
+message does. The user can turn `details` off.
 
 ## Make every reference checkable
 
@@ -145,8 +172,8 @@ becomes a link:
 Carry on with work that does not depend on the answer. The answer arrives as:
 
 ```
-[Todo #12 answered] decide: "Pick the queue backend"
-Choice: option 2, "BullMQ" (not your recommendation; you recommended option 1, "pg-boss")
+[Todo #12 answered] decide: "May the job queue run on the database we already have?"
+Choice: option 2, "No, use BullMQ" (not your recommendation; you recommended option 1, "Yes, pg-boss")
 Note: We already pay for Redis.
 End your reply in chat with the line ::todo-reply{id="12"}, alone on its line after a blank line, so that it is saved to this todo.
 ```
@@ -154,7 +181,7 @@ End your reply in chat with the line ::todo-reply{id="12"}, alone on its line af
 With several questions, each one is answered in turn:
 
 ```
-[Todo #13 answered] decide: "Pricing page launch"
+[Todo #13 answered] decide: "Pricing page: which plan do we show first, and when?"
 Q1. Which plan goes live first?
   Choice: option 1, "Pro" (your recommendation)
 Q2. When do we ship?
@@ -192,8 +219,8 @@ The user can send a pick or a note and keep the todo open, to follow the
 outcome in the todo:
 
 ```
-[Todo #12 note] decide: "Pick the queue backend"
-Choice: option 1, "pg-boss" (your recommendation)
+[Todo #12 note] decide: "May the job queue run on the database we already have?"
+Choice: option 1, "Yes, pg-boss" (your recommendation)
 Note: Go ahead, and tell me when it is live
 The todo stays open: the user wants to follow this in the todo. …
 ```

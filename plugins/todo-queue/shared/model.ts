@@ -330,18 +330,18 @@ export const todoDraftSchema = z
         "urgent = you are blocked and it cannot wait, high = needed today, normal = everything else (default).",
       ),
     title: line.describe(
-      "The ask in one line, starting with a verb: what the user must do.",
+      "The question in plain words, clear without the details. Put an issue key last.",
     ),
     recommendation: line
       .optional()
       .describe(
-        "Your recommended answer in one sentence, with the reason. Required except for fyi.",
+        "Your answer and what the user gets from it, in one sentence. Required except for fyi.",
       ),
     points: z
       .array(line)
       .optional()
       .describe(
-        `Up to ${MAX_POINTS} supporting points for the recommendation. Each one line; no overlap between points, no gaps (MECE).`,
+        `Up to ${MAX_POINTS} lines, in this order: what happens today and why you ask, what changes, the main risk or cost.`,
       ),
     options: z
       .array(optionInputSchema)
@@ -367,7 +367,7 @@ export const todoDraftSchema = z
       .max(20_000)
       .optional()
       .describe(
-        "Optional Markdown shown folded under the todo: a diagram, a UI card, a table, links. Leave out unless the user needs it to answer.",
+        "Optional Markdown shown folded under the todo, for checking: one real example first, then tables, links or a diagram. Leave it out if the top part says it all.",
       ),
   })
   .strict();
