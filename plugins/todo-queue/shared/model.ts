@@ -871,14 +871,14 @@ export function previewLine(text: string): string {
     .trim();
 }
 
-// Blocks the card renders the way chat does; other code is cut from replies.
-const SHOWN_BLOCK = /^```(?:ui|mermaid)[ \t]*\n[\s\S]*\n```$/u;
+// A closed code block, which the card renders the way chat does.
+const SHOWN_BLOCK = /^```[^\n]*\n(?:[\s\S]*\n)?[ \t]*```$/u;
 export const MAX_SHOWN_BLOCK = 8000;
 
 /**
- * A chat reply cut down to what the history keeps. Its words are capped; ui
- * and mermaid blocks stay whole, apart from the cap, unless one is huge.
- * Other code blocks become "[block]".
+ * A chat reply cut down to what the history keeps. Its words are capped; code
+ * blocks stay whole, apart from the cap. One that is huge or never closed
+ * becomes "[block]".
  */
 export function excerptReply(text: string): string {
   const plain = stripReplyMarkers(stripDirectives(text))

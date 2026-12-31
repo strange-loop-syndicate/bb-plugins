@@ -893,8 +893,7 @@ describe("the agent's chat reply", () => {
         atMs: expect.any(Number),
         by: "agent",
         kind: "reply",
-        // Code blocks are left out of the excerpt.
-        text: "Done: pg-boss is wired in.\n\n[block]",
+        text: "Done: pg-boss is wired in.\n\n```ts\nconst queue = boss();\n```",
         revision: null,
         messageSeq: null,
       },
