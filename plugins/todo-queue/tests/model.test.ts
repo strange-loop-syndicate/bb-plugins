@@ -452,13 +452,14 @@ describe("excerptReply", () => {
     expect(excerptReply("word ".repeat(700)).endsWith("…")).toBe(true);
   });
 
-  it("keeps the ui and mermaid blocks the card can show, and cuts other code", () => {
+  it("keeps code blocks whole: ui, diagrams and any other language", () => {
     const ui = '```ui\nCard("Spacing", [Metric("Gap", "48 px")])\n```';
     const diagram = "```mermaid\nflowchart LR\n  A --> B\n```";
     const reply = `Updated the menus.\n\n${ui}\n\nThen:\n\n\`\`\`ts\nconst x = 1;\n\`\`\`\n\n${diagram}`;
-    expect(excerptReply(reply)).toBe(
-      `Updated the menus.\n\n${ui}\n\nThen:\n\n[block]\n\n${diagram}`,
-    );
+    expect(excerptReply(reply)).toBe(reply);
+    // No language, and one inside a list.
+    const steps = "Add this:\n\n```\nalias a='ssh a'\n```\n\n- Then:\n  ```sh\n  a\n  ```\n\nDone.";
+    expect(excerptReply(steps)).toBe(steps);
   });
 
   it("counts only the words toward the length cap, and cuts a huge block", () => {
